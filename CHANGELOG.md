@@ -8,6 +8,16 @@ e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/)
 
 
 
+
+## [1.0.4] - 2026-10-23
+
+- feat(emulator): default emulator window scale to 0.7 for desktop testing
+- fix(build): add x86_64 architecture and configure swiftshader for emulator stability
+
+### Dettagli Tecnici
+- Ottimizzato per Android TV / Leanback launcher
+- Supporto flussi multi-bitrate HLS ed ExoPlayer
+
 ## [1.0.3] - 2026-10-23
 
 - fix(emulator): configure QT_QPA_PLATFORM=xcb and host GPU mode for Linux Wayland
