@@ -336,6 +336,13 @@ if [ ! -d "${ROOT_DIR}/android" ]; then
   npx expo prebuild --platform android --no-install
 fi
 
+# Ensure permanent release keystore is copied into android/app
+if [ -f "${ROOT_DIR}/credentials/kurotv-release.keystore" ]; then
+  mkdir -p "${ROOT_DIR}/android/app"
+  cp -f "${ROOT_DIR}/credentials/kurotv-release.keystore" "${ROOT_DIR}/android/app/release.keystore"
+  log_info "Release keystore permanente sincronizzata in android/app/release.keystore."
+fi
+
 cd "${ROOT_DIR}/android"
 chmod +x ./gradlew 2>/dev/null || true
 log_info "Esecuzione Gradle assembleRelease..."
@@ -396,12 +403,17 @@ cat "${MANIFEST_FILE}"
 echo ""
 log_info "Caricamento su Cloudflare R2 (sovrascrittura 'latest.apk' e 'manifest.json')..."
 
-if [ "${R2_TOOL}" = "wrangler" ] || [ "${R2_TOOL}" = "npx wrangler" ]; then
+if [ -f "${ROOT_DIR}/scripts/upload-r2.mjs" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ]; then
+  log_info "Caricamento diretto tramite Node.js S3 Client..."
+  node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_BUCKET_NAME}" "latest.apk" "${APK_PATH}" "application/vnd.android.package-archive"
+  node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_BUCKET_NAME}" "manifest.json" "${MANIFEST_FILE}" "application/json"
+  log_success "File caricati su R2 con successo!"
+elif [ "${R2_TOOL}" = "wrangler" ] || [ "${R2_TOOL}" = "npx wrangler" ]; then
   log_info "Caricamento tramite Cloudflare Wrangler (${R2_TOOL})..."
-  ${R2_TOOL} r2 object put "${R2_BUCKET_NAME}/latest.apk" --file="${APK_PATH}" --content-type="application/vnd.android.package-archive"
-  ${R2_TOOL} r2 object put "${R2_BUCKET_NAME}/manifest.json" --file="${MANIFEST_FILE}" --content-type="application/json"
+  npx wrangler r2 object put "${R2_BUCKET_NAME}/latest.apk" --file="${APK_PATH}" --content-type="application/vnd.android.package-archive"
+  npx wrangler r2 object put "${R2_BUCKET_NAME}/manifest.json" --file="${MANIFEST_FILE}" --content-type="application/json"
   log_success "File caricati su R2 con Wrangler!"
-elif [ "${R2_TOOL}" = "aws" ] && [ -n "${R2_ENDPOINT_URL:-}" ]; then
+elif [ "${R2_TOOL}" = "aws" ] && command -v aws >/dev/null 2>&1 && [ -n "${R2_ENDPOINT_URL:-}" ]; then
   log_info "Caricamento tramite AWS CLI S3 endpoint..."
   AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}" \
   AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:-}" \

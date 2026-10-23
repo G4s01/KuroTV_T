@@ -43,6 +43,7 @@
     "react-tv-space-navigation": "^6.0.0-beta1"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1156.0",
     "@types/react": "~19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-expo": "^58.0.4",
