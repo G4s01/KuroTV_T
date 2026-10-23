@@ -16,9 +16,7 @@ function withTVOrientation(config) {
     return modConfig;
   });
 
-  // 2. Optimize native architectures: target armeabi-v7a (32-bit) and arm64-v8a (64-bit).
-  // Excludes x86 and x86_64 emulator architectures to reduce APK size by ~40-50%
-  // while maintaining 100% compatibility across all physical Android TV devices (Fire TV, Chromecast, Shield).
+  // 2. Optimize native architectures: target armeabi-v7a, arm64-v8a (real TV devices) and x86_64 (PC Emulators).
   config = withGradleProperties(config, (modConfig) => {
     const existingIndex = modConfig.modResults.findIndex(
       (item) => item.type === 'property' && item.key === 'reactNativeArchitectures'
@@ -26,7 +24,7 @@ function withTVOrientation(config) {
     const archProperty = {
       type: 'property',
       key: 'reactNativeArchitectures',
-      value: 'armeabi-v7a,arm64-v8a',
+      value: 'armeabi-v7a,arm64-v8a,x86_64',
     };
 
     if (existingIndex >= 0) {

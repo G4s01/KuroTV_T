@@ -8,7 +8,7 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "node --import ./scripts/register-loader.mjs --experimental-strip-types --test tests/*.test.ts",
-    "tv:emulator": "env QT_QPA_PLATFORM=xcb emulator @KuroTV_Emulator -gpu host",
+    "tv:emulator": "env QT_QPA_PLATFORM=xcb emulator @KuroTV_Emulator -gpu swiftshader",
     "tv:install": "adb install -r android/app/build/outputs/apk/release/app-release.apk && adb shell am start -n com.kurotv.app/.MainActivity",
     "tv:start": "adb shell am start -n com.kurotv.app/.MainActivity"
   },
