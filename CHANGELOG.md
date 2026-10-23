@@ -7,6 +7,16 @@ e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/)
 
 
 
+
+## [1.0.3] - 2026-10-23
+
+- fix(emulator): configure QT_QPA_PLATFORM=xcb and host GPU mode for Linux Wayland
+- chore: add tv:emulator and tv:install npm scripts and refine upload-r2
+
+### Dettagli Tecnici
+- Ottimizzato per Android TV / Leanback launcher
+- Supporto flussi multi-bitrate HLS ed ExoPlayer
+
 ## [1.0.2] - 2026-10-23 |
 -------------------------
 
