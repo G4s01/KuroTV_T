@@ -89,3 +89,4 @@ Lo script automatizza l'intero ciclo di vita del rilascio con un unico comando:
    - Esegue il commit delle modifiche di versione e changelog.
    - Genera il tag git annotato `vX.Y.Z` e ne effettua il push.
    - Invia la GitHub Release con `gh release create`, allegando l'APK e il changelog estratto.
+

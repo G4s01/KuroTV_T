@@ -26,3 +26,4 @@ Benvenuto nella documentazione tecnica e architetturale di **KuroTV**, un'applic
 - **Storage Locale**: `react-native-mmkv` per letture e scritture sincrone a zero latenza di cronologia, preferiti e progressi video.
 - **Video Playback**: `react-native-video` (ExoPlayer) con OSD custom, time scrubbing e gestione automatica dei cambi episodio.
 - **Delivery & OTA**: Cloudflare R2 (S3-compatible) con storage a costo zero per l'ultima build (`latest.apk` + `manifest.json`) e GitHub Releases.
+

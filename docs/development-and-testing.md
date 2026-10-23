@@ -91,3 +91,4 @@ npx expo prebuild --platform android --no-install
 # Avvio su emulatore Android TV o dispositivo connesso via adb
 npx expo run:android
 ```
+

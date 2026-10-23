@@ -136,3 +136,4 @@ Le Smart TV e i dongle HDMI (es. Fire TV Stick Lite) dispongono spesso di CPU qu
    - I caroselli della Home riutilizzano i componenti cella (`recycling`) anziché istanziarne di nuovi durante lo scorrimento, azzerando le pause del Garbage Collector.
 4. **Lookup $O(1)$ nei Render di Griglia**:
    - Nella schermata di dettaglio con lotti fino a 25 episodi, l'avanzamento di visione (`watchProgress`) viene indicizzato in una mappa memoizzata in memoria, evitando chiamate ripetute a `JSON.parse` durante la navigazione D-Pad.
+

@@ -87,3 +87,4 @@ flowchart TD
   - Se un episodio supera il 90% di visione, viene marcato come `isCompleted: true`. Se l'utente decide di rigiocare l'episodio dal minuto 00:00, lo stato `isCompleted` viene mantenuto in cronologia.
 - **Carosello "Continua a Guardare"**:
   - Gli anime visti di recente compaiono in ordine cronologico sulla Home, con barra di progresso e ripresa con singolo clic sul D-Pad.
+

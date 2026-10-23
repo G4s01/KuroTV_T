@@ -115,3 +115,4 @@ Tutte le icone dell'interfaccia (`phosphor-react-native`) adottano la convenzion
 />
 ```
 Il passaggio da contorno (`regular`) a forma piena (`fill`) fornisce un indicatore visivo immediato della selezione.
+

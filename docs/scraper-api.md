@@ -100,3 +100,4 @@ Per garantire una resa grafica mozzafiato a 1080p/4K su Android TV, KuroTV arric
    - Se `#anilist-button` non è presente o la query per ID fallisce, il titolo viene sanitizzato rimuovendo i suffissi italiani (`[SUB-ITA]`, `(Serie Doppiata)`, `(Movie)`).
    - Viene eseguita la query di ricerca `Media(search: $title, type: ANIME)`.
 3. **Banner HD 16:9**: Il campo `bannerImage` ottenuto da AniList viene utilizzato come sfondo a tutto schermo per l'Hero Backdrop dinamico della Home e del Dettaglio.
+
