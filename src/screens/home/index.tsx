@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { View, Text, ActivityIndicator } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useRouter } from 'expo-router';
+import { useRouter, useIsFocused } from 'expo-router';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
@@ -20,6 +20,7 @@ import {
   useAnimeHome,
   useAniListMedia,
   AppStorage,
+  type ContinueWatchingItem,
 } from '@/services';
 import { AnimeItem } from '@/types';
 
@@ -93,6 +94,10 @@ export const HomeScreen: React.FC = () => {
   const { theme } = useUnistyles();
 
   const { data: homeData, isLoading, isError, refetch } = useAnimeHome();
+  const isScreenFocused = useIsFocused();
+  const continueWatching = useMemo(() => {
+    return isScreenFocused ? AppStorage.getContinueWatching() : [];
+  }, [isScreenFocused]);
 
   // Active focused anime for dynamic backdrop and hero panel
   const [focusedAnimeOverride, setFocusedAnimeOverride] = useState<AnimeItem | null>(null);
@@ -129,6 +134,17 @@ export const HomeScreen: React.FC = () => {
         id: anime.id,
         slug: anime.id,
         title: anime.title,
+      },
+    });
+  };
+
+  const handleResumeContinueWatching = (item: ContinueWatchingItem) => {
+    router.push({
+      pathname: '/player',
+      params: {
+        slug: item.animeId,
+        episodeId: item.episodeId,
+        episodeNumber: String(item.episodeNumber),
       },
     });
   };
@@ -349,6 +365,14 @@ export const HomeScreen: React.FC = () => {
           )}
         </View>
 
+        {/* Continue Watching Carousel */}
+        {continueWatching.length > 0 && (
+          <ContinueWatchingRow
+            items={continueWatching}
+            onResume={handleResumeContinueWatching}
+          />
+        )}
+
         {/* Category Carousels using @shopify/flash-list */}
         {homeData.all?.length > 0 && (
           <CarouselRow
@@ -438,6 +462,66 @@ const CarouselRow: React.FC<{
           contentContainerStyle={styles.carouselContent}
         />
       </SpatialNavigationView>
+    </View>
+  );
+};
+
+// Reusable Continue Watching Carousel Row
+const ContinueWatchingRow: React.FC<{
+  items: ContinueWatchingItem[];
+  onResume: (item: ContinueWatchingItem) => void;
+}> = ({ items, onResume }) => {
+  return (
+    <View style={styles.carouselSection}>
+      <Text style={styles.carouselTitle}>Continua a Guardare</Text>
+      <SpatialNavigationScrollView
+        horizontal
+        offsetFromStart={20}
+        contentContainerStyle={styles.continueStrip}
+      >
+        {items.map((item) => (
+          <TVFocusable
+            key={`${item.animeId}-${item.episodeNumber}`}
+            onSelect={() => onResume(item)}
+            style={styles.continueCard}
+          >
+            {({ isFocused }) => (
+              <View
+                style={[
+                  styles.continueCardInner,
+                  isFocused && styles.continueCardFocused,
+                ]}
+              >
+                <Image
+                  source={{ uri: item.thumbnail }}
+                  style={styles.continueCardImage}
+                  contentFit="cover"
+                  cachePolicy="disk"
+                />
+                <View style={styles.continueProgressBackground}>
+                  <View
+                    style={[
+                      styles.continueProgressBar,
+                      { width: `${Math.min(100, Math.max(0, item.percentage))}%` },
+                    ]}
+                  />
+                </View>
+                <LinearGradient
+                  colors={['transparent', 'rgba(0,0,0,0.92)']}
+                  style={styles.continueOverlay}
+                >
+                  <Text numberOfLines={1} style={styles.continueTitle}>
+                    {item.title}
+                  </Text>
+                  <Text style={styles.continueEpisode}>
+                    Episodio {item.episodeNumber} • {item.percentage}%
+                  </Text>
+                </LinearGradient>
+              </View>
+            )}
+          </TVFocusable>
+        ))}
+      </SpatialNavigationScrollView>
     </View>
   );
 };
@@ -660,5 +744,62 @@ const styles = StyleSheet.create((theme) => ({
   },
   carouselContent: {
     paddingRight: theme.spacing.screenHorizontal,
+  },
+  continueStrip: {
+    paddingRight: theme.spacing.screenHorizontal,
+    gap: theme.spacing.md,
+  },
+  continueCard: {
+    width: 250,
+    height: 145,
+    borderRadius: theme.radius.md,
+  },
+  continueCardInner: {
+    flex: 1,
+    borderRadius: theme.radius.md,
+    overflow: 'hidden',
+    backgroundColor: theme.colors.card,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  continueCardFocused: {
+    borderColor: theme.colors.focusRing,
+  },
+  continueCardImage: {
+    width: '100%',
+    height: '100%',
+  },
+  continueProgressBackground: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    zIndex: 10,
+  },
+  continueProgressBar: {
+    height: '100%',
+    backgroundColor: theme.colors.primary,
+  },
+  continueOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: '65%',
+    justifyContent: 'flex-end',
+    padding: theme.spacing.sm,
+    paddingBottom: 8,
+  },
+  continueTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: 'bold',
+  },
+  continueEpisode: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 11,
+    marginTop: 2,
   },
 }));

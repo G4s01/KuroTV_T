@@ -15,6 +15,14 @@ function isFile(p) {
 export async function resolve(specifier, context, nextResolve) {
   let target = specifier;
 
+  // Handle react-native-mmkv mock in test environment
+  if (specifier === 'react-native-mmkv') {
+    return {
+      shortCircuit: true,
+      url: pathToFileURL(fsResolve(BASE_DIR, 'scripts/mocks/react-native-mmkv.mjs')).href,
+    };
+  }
+
   // Handle @/ alias
   if (target.startsWith('@/')) {
     target = fsResolve(BASE_DIR, 'src', target.substring(2));
