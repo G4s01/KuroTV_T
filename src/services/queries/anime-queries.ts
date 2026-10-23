@@ -3,7 +3,7 @@ import {
   queryOptions,
   useQuery,
   type UseQueryResult,
-} from '@tanstack/react-query';
+} from "@tanstack/react-query";
 import type {
   AnimeDetail,
   AnimeHomePage,
@@ -12,22 +12,22 @@ import type {
   DirectVideoSource,
   Episode,
   SearchFilter,
-} from '@/types';
-import { AnimeWorldScraper } from '../scraper';
-import type { SearchResult } from '../scraper/parsers/search.parser';
-import { AniListService } from '../anilist';
+} from "@/types";
+import { AnimeWorldScraper } from "../scraper";
+import type { SearchResult } from "../scraper/parsers/search.parser";
+import { AniListService } from "../anilist";
 
 export const animeQueryKeys = {
-  all: ['anime'] as const,
-  home: () => [...animeQueryKeys.all, 'home'] as const,
-  latest: (page = 1) => [...animeQueryKeys.all, 'latest', page] as const,
-  detail: (id: string) => [...animeQueryKeys.all, 'detail', id] as const,
+  all: ["anime"] as const,
+  home: () => [...animeQueryKeys.all, "home"] as const,
+  latest: (page = 1) => [...animeQueryKeys.all, "latest", page] as const,
+  detail: (id: string) => [...animeQueryKeys.all, "detail", id] as const,
   search: (filter: SearchFilter | string) =>
-    [...animeQueryKeys.all, 'search', filter] as const,
-  video: (episodeDataId: string, serverId = '9') =>
-    [...animeQueryKeys.all, 'video', episodeDataId, serverId] as const,
+    [...animeQueryKeys.all, "search", filter] as const,
+  video: (episodeDataId: string, serverId = "9") =>
+    [...animeQueryKeys.all, "video", episodeDataId, serverId] as const,
   anilist: (id?: number | null, title?: string | null) =>
-    [...animeQueryKeys.all, 'anilist', id ?? null, title ?? null] as const,
+    [...animeQueryKeys.all, "anilist", id ?? null, title ?? null] as const,
 };
 
 // 1. Home Page Query Options
@@ -69,10 +69,10 @@ export const animeSearchQueryOptions = (filter: SearchFilter | string) =>
 // 5. Episode Video Stream Query Options
 export const episodeVideoQueryOptions = (
   episode: Episode | null | undefined,
-  serverId = '9'
+  serverId = "9",
 ) =>
   queryOptions({
-    queryKey: animeQueryKeys.video(episode?.dataId || '', serverId),
+    queryKey: animeQueryKeys.video(episode?.dataId || "", serverId),
     queryFn: () =>
       episode ? AnimeWorldScraper.resolveEpisodeVideo(episode, serverId) : null,
     enabled: Boolean(episode?.dataId),
@@ -83,14 +83,15 @@ export const episodeVideoQueryOptions = (
 // 6. AniList Media Metadata Query Options
 export const aniListMediaQueryOptions = (
   anilistId?: number | null,
-  fallbackTitle?: string | null
+  fallbackTitle?: string | null,
 ) =>
   queryOptions({
     queryKey: animeQueryKeys.anilist(anilistId, fallbackTitle),
-    queryFn: () => AniListService.fetchMediaWithFallback(anilistId, fallbackTitle),
+    queryFn: () =>
+      AniListService.fetchMediaWithFallback(anilistId, fallbackTitle),
     enabled: Boolean(
       (anilistId && anilistId > 0) ||
-        (fallbackTitle && fallbackTitle.trim().length > 0)
+      (fallbackTitle && fallbackTitle.trim().length > 0),
     ),
     staleTime: 24 * 60 * 60 * 1000, // 24 hours
     gcTime: 48 * 60 * 60 * 1000,
@@ -106,24 +107,24 @@ export function useAnimeLatest(page = 1): UseQueryResult<AnimeItem[], Error> {
 }
 
 export function useAnimeDetail(
-  id: string
+  id: string,
 ): UseQueryResult<AnimeDetail | null, Error> {
   return useQuery(animeDetailQueryOptions(id));
 }
 
 export function useAnimeSearch(
   filter: SearchFilter | string,
-  options?: { enabled?: boolean }
+  options?: { enabled?: boolean },
 ): UseQueryResult<SearchResult, Error> {
   const hasFilter =
-    typeof filter === 'string'
+    typeof filter === "string"
       ? filter.trim().length > 0
       : Boolean(
           (filter.query && filter.query.trim().length > 0) ||
-            (filter.keyword && filter.keyword.trim().length > 0) ||
-            filter.genre !== undefined ||
-            filter.year !== undefined ||
-            filter.type !== undefined
+          (filter.keyword && filter.keyword.trim().length > 0) ||
+          filter.genre !== undefined ||
+          filter.year !== undefined ||
+          filter.type !== undefined,
         );
 
   return useQuery({
@@ -134,8 +135,8 @@ export function useAnimeSearch(
 
 export function useEpisodeVideo(
   episode: Episode | null | undefined,
-  serverId = '9',
-  options?: { enabled?: boolean }
+  serverId = "9",
+  options?: { enabled?: boolean },
 ): UseQueryResult<DirectVideoSource | null, Error> {
   return useQuery({
     ...episodeVideoQueryOptions(episode, serverId),
@@ -145,7 +146,7 @@ export function useEpisodeVideo(
 
 export function useAniListMedia(
   anilistId?: number | null,
-  fallbackTitle?: string | null
+  fallbackTitle?: string | null,
 ): UseQueryResult<AniListMedia | null, Error> {
   return useQuery(aniListMediaQueryOptions(anilistId, fallbackTitle));
 }
@@ -153,7 +154,7 @@ export function useAniListMedia(
 // Prefetch helpers for fast TV remote navigation
 export async function prefetchAnimeDetail(
   queryClient: QueryClient,
-  id: string
+  id: string,
 ): Promise<void> {
   if (!id) return;
   await queryClient.prefetchQuery(animeDetailQueryOptions(id));
@@ -162,7 +163,7 @@ export async function prefetchAnimeDetail(
 export async function prefetchEpisodeVideo(
   queryClient: QueryClient,
   episode: Episode,
-  serverId = '9'
+  serverId = "9",
 ): Promise<void> {
   if (!episode?.dataId) return;
   await queryClient.prefetchQuery(episodeVideoQueryOptions(episode, serverId));

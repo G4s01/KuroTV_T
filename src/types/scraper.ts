@@ -1,4 +1,4 @@
-import type { AnimeItem, Episode } from './anime';
+import type { AnimeItem, Episode } from "./anime";
 
 export interface AnimeHomePage {
   sliders: AnimeItem[];
@@ -27,7 +27,7 @@ export interface DirectVideoQuality {
 
 export interface DirectVideoSource {
   url: string;
-  format: 'mp4' | 'hls';
+  format: "mp4" | "hls";
   headers: Record<string, string>;
   serverName: string;
   serverId: string;

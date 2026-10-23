@@ -100,6 +100,9 @@ export default function RootLayout() {
           <Stack.Screen name="detail" />
           <Stack.Screen name="player" />
           <Stack.Screen name="settings" />
+          <Stack.Screen name="search" />
+          <Stack.Screen name="favorites" />
+          <Stack.Screen name="history" />
         </Stack>
       </SpatialNavigationDeviceTypeProvider>
     </QueryClientProvider>

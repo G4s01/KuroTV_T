@@ -104,3 +104,4 @@ describe('React Query Anime Queries', () => {
     assert.deepStrictEqual(prefetchedKey, ['anime', 'video', 'aw-ep-1', '9']);
   });
 });
+

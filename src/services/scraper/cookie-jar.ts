@@ -1,4 +1,4 @@
-import { scraperConfig } from './config';
+import { scraperConfig } from "./config";
 
 export interface CookieEntry {
   name: string;
@@ -17,9 +17,11 @@ export class CookieJar {
     name: string,
     value: string,
     domain?: string,
-    path = '/'
+    path = "/",
   ): void {
-    const cleanDomain = this.normalizeDomain(domain || scraperConfig.getHostname());
+    const cleanDomain = this.normalizeDomain(
+      domain || scraperConfig.getHostname(),
+    );
     if (!this.cookies.has(cleanDomain)) {
       this.cookies.set(cleanDomain, new Map());
     }
@@ -33,7 +35,7 @@ export class CookieJar {
 
   public setCookie(
     cookieHeader: string | string[] | undefined | null,
-    requestUrl?: string
+    requestUrl?: string,
   ): void {
     if (!cookieHeader) return;
 
@@ -63,7 +65,7 @@ export class CookieJar {
   }
 
   public getCookie(name: string, domain?: string): string | undefined {
-    const cleanDomain = this.normalizeDomain(domain || '');
+    const cleanDomain = this.normalizeDomain(domain || "");
     if (cleanDomain && this.cookies.has(cleanDomain)) {
       const entry = this.cookies.get(cleanDomain)?.get(name);
       if (entry && (!entry.expires || entry.expires > Date.now())) {
@@ -83,12 +85,12 @@ export class CookieJar {
   }
 
   public getCookieString(targetUrl: string): string {
-    let hostname = '';
-    let pathname = '/';
+    let hostname = "";
+    let pathname = "/";
     try {
       const parsed = new URL(targetUrl);
       hostname = this.normalizeDomain(parsed.hostname);
-      pathname = parsed.pathname || '/';
+      pathname = parsed.pathname || "/";
     } catch {
       hostname = this.normalizeDomain(targetUrl);
     }
@@ -110,7 +112,7 @@ export class CookieJar {
       }
     }
 
-    return matchedCookies.join('; ');
+    return matchedCookies.join("; ");
   }
 
   public clear(): void {
@@ -128,7 +130,7 @@ export class CookieJar {
   }
 
   private normalizeDomain(domain: string): string {
-    return domain.trim().toLowerCase().replace(/^\.+/, '');
+    return domain.trim().toLowerCase().replace(/^\.+/, "");
   }
 
   private isDomainMatch(cookieDomain: string, targetHost: string): boolean {
@@ -140,11 +142,14 @@ export class CookieJar {
     return false;
   }
 
-  private parseCookieString(raw: string, defaultDomain: string): CookieEntry | null {
-    const parts = raw.split(';').map((s) => s.trim());
-    if (parts.length === 0 || !parts[0].includes('=')) return null;
+  private parseCookieString(
+    raw: string,
+    defaultDomain: string,
+  ): CookieEntry | null {
+    const parts = raw.split(";").map((s) => s.trim());
+    if (parts.length === 0 || !parts[0].includes("=")) return null;
 
-    const firstEq = parts[0].indexOf('=');
+    const firstEq = parts[0].indexOf("=");
     const name = parts[0].substring(0, firstEq).trim();
     const value = parts[0].substring(firstEq + 1).trim();
 
@@ -154,40 +159,42 @@ export class CookieJar {
       name,
       value,
       domain: defaultDomain,
-      path: '/',
+      path: "/",
     };
 
     for (let i = 1; i < parts.length; i++) {
       const part = parts[i];
-      const eqIdx = part.indexOf('=');
-      const key = (eqIdx !== -1 ? part.substring(0, eqIdx) : part).trim().toLowerCase();
-      const val = eqIdx !== -1 ? part.substring(eqIdx + 1).trim() : '';
+      const eqIdx = part.indexOf("=");
+      const key = (eqIdx !== -1 ? part.substring(0, eqIdx) : part)
+        .trim()
+        .toLowerCase();
+      const val = eqIdx !== -1 ? part.substring(eqIdx + 1).trim() : "";
 
       switch (key) {
-        case 'domain':
+        case "domain":
           entry.domain = this.normalizeDomain(val);
           break;
-        case 'path':
-          entry.path = val || '/';
+        case "path":
+          entry.path = val || "/";
           break;
-        case 'max-age': {
+        case "max-age": {
           const maxAge = parseInt(val, 10);
           if (!isNaN(maxAge)) {
             entry.expires = Date.now() + maxAge * 1000;
           }
           break;
         }
-        case 'expires': {
+        case "expires": {
           const expTime = Date.parse(val);
           if (!isNaN(expTime)) {
             entry.expires = expTime;
           }
           break;
         }
-        case 'secure':
+        case "secure":
           entry.secure = true;
           break;
-        case 'httponly':
+        case "httponly":
           entry.httpOnly = true;
           break;
       }
@@ -201,7 +208,7 @@ export class CookieJar {
     let start = 0;
 
     for (let i = 0; i < headerStr.length; i++) {
-      if (headerStr[i] === ',') {
+      if (headerStr[i] === ",") {
         // Look behind to check if this comma is after a 3-letter weekday (Expires attribute like "Wed,")
         const prefix = headerStr.substring(Math.max(0, i - 4), i).trim();
         const isDayOfWeek = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/i.test(prefix);
@@ -224,4 +231,3 @@ export class CookieJar {
     return cookies.filter(Boolean);
   }
 }
-

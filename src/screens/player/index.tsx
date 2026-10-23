@@ -9,8 +9,11 @@ export const PlayerScreen: React.FC = () => {
   const router = useRouter();
   const params = useLocalSearchParams<{
     episodeId?: string;
+    slug?: string;
     animeId?: string;
     episodeNumber?: string;
+    serverId?: string;
+    dataId?: string;
   }>();
 
   return (

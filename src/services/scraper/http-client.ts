@@ -1,8 +1,8 @@
-import { create } from 'axios';
-import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
-import { CookieJar } from './cookie-jar';
-import { scraperConfig } from './config';
-import { resolveUrl } from './utils';
+import { create } from "axios";
+import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from "axios";
+import { CookieJar } from "./cookie-jar";
+import { scraperConfig } from "./config";
+import { resolveUrl } from "./utils";
 
 export interface HttpClientOptions {
   cookieJar?: CookieJar;
@@ -29,58 +29,64 @@ export class HttpClient {
 
   public async getPage(
     url: string,
-    customHeaders?: Record<string, string>
+    customHeaders?: Record<string, string>,
   ): Promise<string> {
     const response = await this.request<string>(url, {
-      method: 'GET',
+      method: "GET",
       headers: customHeaders,
-      responseType: 'text',
+      responseType: "text",
     });
     return response.data;
   }
 
   public async get<T = unknown>(
     url: string,
-    config?: AxiosRequestConfig
+    config?: AxiosRequestConfig,
   ): Promise<AxiosResponse<T>> {
-    return this.request<T>(url, { ...config, method: 'GET' });
+    return this.request<T>(url, { ...config, method: "GET" });
   }
 
   public async post<T = unknown>(
     url: string,
     data?: unknown,
-    config?: AxiosRequestConfig
+    config?: AxiosRequestConfig,
   ): Promise<AxiosResponse<T>> {
-    return this.request<T>(url, { ...config, method: 'POST', data });
+    return this.request<T>(url, { ...config, method: "POST", data });
   }
 
   public async request<T = unknown>(
     initialUrl: string,
     config: AxiosRequestConfig = {},
-    redirectCount = 0
+    redirectCount = 0,
   ): Promise<AxiosResponse<T>> {
     let currentUrl = initialUrl;
-    if (!currentUrl.startsWith('http://') && !currentUrl.startsWith('https://')) {
+    if (
+      !currentUrl.startsWith("http://") &&
+      !currentUrl.startsWith("https://")
+    ) {
       currentUrl = resolveUrl(currentUrl, scraperConfig.getBaseUrl());
     }
 
     if (redirectCount > this.maxRedirects) {
-      throw new Error(`[HttpClient] Too many redirects (max: ${this.maxRedirects})`);
+      throw new Error(
+        `[HttpClient] Too many redirects (max: ${this.maxRedirects})`,
+      );
     }
 
     const cookieString = this.cookieJar.getCookieString(currentUrl);
 
     const mergedHeaders: Record<string, string> = {
-      'User-Agent': scraperConfig.getUserAgent(),
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-      'Accept-Language': 'it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7',
-      DNT: '1',
-      Connection: 'keep-alive',
+      "User-Agent": scraperConfig.getUserAgent(),
+      Accept:
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      "Accept-Language": "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7",
+      DNT: "1",
+      Connection: "keep-alive",
       ...(config.headers as Record<string, string> | undefined),
     };
 
     if (cookieString) {
-      mergedHeaders['Cookie'] = cookieString;
+      mergedHeaders["Cookie"] = cookieString;
     }
 
     let response: AxiosResponse<T>;
@@ -93,7 +99,11 @@ export class HttpClient {
     } catch (err: unknown) {
       // If axios threw on 3xx redirect status code when validateStatus isn't applied
       const axiosErr = err as { response?: AxiosResponse<T> };
-      if (axiosErr.response && axiosErr.response.status >= 300 && axiosErr.response.status < 400) {
+      if (
+        axiosErr.response &&
+        axiosErr.response.status >= 300 &&
+        axiosErr.response.status < 400
+      ) {
         response = axiosErr.response;
       } else {
         throw err;
@@ -105,15 +115,22 @@ export class HttpClient {
 
     // 1. Handle HTTP 3xx Redirects
     if (response.status >= 300 && response.status < 400) {
-      const location = response.headers['location'] as string | undefined;
+      const location = response.headers["location"] as string | undefined;
       if (location) {
         let nextUrl = resolveUrl(location, currentUrl);
-        if (nextUrl.startsWith('http://www.animeworld.') || nextUrl.startsWith('http://animeworld.')) {
-          nextUrl = nextUrl.replace(/^http:/i, 'https:');
+        if (
+          nextUrl.startsWith("http://www.animeworld.") ||
+          nextUrl.startsWith("http://animeworld.")
+        ) {
+          nextUrl = nextUrl.replace(/^http:/i, "https:");
         }
         const nextConfig: AxiosRequestConfig = { ...config };
-        if (response.status === 301 || response.status === 302 || response.status === 303) {
-          nextConfig.method = 'GET';
+        if (
+          response.status === 301 ||
+          response.status === 302 ||
+          response.status === 303
+        ) {
+          nextConfig.method = "GET";
           nextConfig.data = undefined;
         }
         return this.request<T>(nextUrl, nextConfig, redirectCount + 1);
@@ -123,15 +140,15 @@ export class HttpClient {
     // 2. Handle AnimeWorld JavaScript Challenge Bypass
     // When AnimeWorld returns a small HTML payload with document.cookie and location.href redirect
     if (
-      typeof response.data === 'string' &&
+      typeof response.data === "string" &&
       response.data.length < 800 &&
-      response.data.includes('document.cookie')
+      response.data.includes("document.cookie")
     ) {
       const bypassed = await this.handleJsChallenge<T>(
         response.data,
         currentUrl,
         config,
-        redirectCount
+        redirectCount,
       );
       if (bypassed) {
         return bypassed;
@@ -141,9 +158,13 @@ export class HttpClient {
     return response;
   }
 
-  private extractAndSaveCookies(response: AxiosResponse, currentUrl: string): void {
+  private extractAndSaveCookies(
+    response: AxiosResponse,
+    currentUrl: string,
+  ): void {
     const rawSetCookie =
-      response.headers['set-cookie'] || (response.headers['Set-Cookie'] as string[] | string | undefined);
+      response.headers["set-cookie"] ||
+      (response.headers["Set-Cookie"] as string[] | string | undefined);
     if (rawSetCookie) {
       this.cookieJar.setCookie(rawSetCookie, currentUrl);
     }
@@ -153,13 +174,12 @@ export class HttpClient {
     html: string,
     currentUrl: string,
     config: AxiosRequestConfig,
-    redirectCount: number
+    redirectCount: number,
   ): Promise<AxiosResponse<T> | null> {
     // Matches patterns like:
     // document.cookie="cookieName=cookieValue; path=/; domain=.animeworld.so"; location.href="/";
     // document.cookie = "cookieName=cookieValue; ..."; window.location.href = "https://...";
-    const cookieRegex =
-      /document\.cookie\s*=\s*["']([^"']+)["'];?/i;
+    const cookieRegex = /document\.cookie\s*=\s*["']([^"']+)["'];?/i;
     const locationRegex =
       /(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*["']([^"'\)]+)["']/i;
 
@@ -170,12 +190,15 @@ export class HttpClient {
       const rawCookie = cookieMatch[1].trim();
       this.cookieJar.setCookie(rawCookie, currentUrl);
 
-      const targetPathOrUrl = locationMatch && locationMatch[1] ? locationMatch[1].trim() : currentUrl;
+      const targetPathOrUrl =
+        locationMatch && locationMatch[1]
+          ? locationMatch[1].trim()
+          : currentUrl;
       const redirectUrl = resolveUrl(targetPathOrUrl, currentUrl);
 
       const nextConfig: AxiosRequestConfig = {
         ...config,
-        method: 'GET',
+        method: "GET",
         data: undefined,
       };
 

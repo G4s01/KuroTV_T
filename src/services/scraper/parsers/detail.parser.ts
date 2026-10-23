@@ -1,5 +1,5 @@
-import * as cheerio from 'cheerio';
-import type { AnimeDetail, AnimeItem, Episode, VideoServer } from '@/types';
+import * as cheerio from "cheerio";
+import type { AnimeDetail, AnimeItem, Episode, VideoServer } from "@/types";
 import {
   cleanSynopsis,
   extractAniListId,
@@ -7,108 +7,107 @@ import {
   extractSlugFromUrl,
   resolveUrl,
   sanitizeText,
-} from '../utils';
+} from "../utils";
 
 const SERVER_NAMES: Record<string, string> = {
-  '9': 'AnimeWorld Server',
-  '8': 'Streamtape',
-  '6': 'Server 2',
-  '2': 'DoodStream',
-  '3': 'VVVVID',
-  '4': 'YouTube',
-  '17': 'Userload',
-  '18': 'VUP',
-  '25': 'Streamlare',
+  "9": "AnimeWorld Server",
+  "8": "Streamtape",
+  "6": "Server 2",
+  "2": "DoodStream",
+  "3": "VVVVID",
+  "4": "YouTube",
+  "17": "Userload",
+  "18": "VUP",
+  "25": "Streamlare",
 };
 
 export function parseDetailPage(
   html: string,
   pageUrl: string,
-  baseUrl: string
+  baseUrl: string,
 ): AnimeDetail {
   const $ = cheerio.load(html);
 
   // 1. Title
   const title =
-    sanitizeText($('h2.title, h1.title, .anime-title, .title').first().text()) ||
-    'Anime Senza Titolo';
+    sanitizeText(
+      $("h2.title, h1.title, .anime-title, .title").first().text(),
+    ) || "Anime Senza Titolo";
 
   // 2. Poster / Thumbnail
   const thumbnail =
-    $('#thumbnail-watch > img, .poster img, .thumb img')
+    $("#thumbnail-watch > img, .poster img, .thumb img")
       .first()
-      .attr('data-src') ||
-    $('#thumbnail-watch > img, .poster img, .thumb img')
-      .first()
-      .attr('src') ||
-    '';
+      .attr("data-src") ||
+    $("#thumbnail-watch > img, .poster img, .thumb img").first().attr("src") ||
+    "";
 
   // 3. Synopsis
   const rawSynopsis =
-    $('div.desc, .synopsis, .description').first().html() ||
-    $('div.desc, .synopsis, .description').first().text();
+    $("div.desc, .synopsis, .description").first().html() ||
+    $("div.desc, .synopsis, .description").first().text();
   const synopsis = cleanSynopsis(rawSynopsis);
 
   // 4. Anime ID & Link
-  const animeIdAttr = $('#animeId').attr('data-id');
+  const animeIdAttr = $("#animeId").attr("data-id");
   const slugFromUrl = extractSlugFromUrl(pageUrl);
   const animeId = animeIdAttr || slugFromUrl || title;
   const link = resolveUrl(pageUrl, baseUrl);
 
   // 5. Metadata extraction (both via DT labels and fallback dd index)
-  let category = '';
-  let audio = '';
-  let releaseDate = '';
-  let season = '';
+  let category = "";
+  let audio = "";
+  let releaseDate = "";
+  let season = "";
   const studios: string[] = [];
   const genres: string[] = [];
-  let rating = '';
-  let duration = '';
-  let totalEpisodesStr = '';
-  let status = '';
-  let views = '';
+  let rating = "";
+  let duration = "";
+  let totalEpisodesStr = "";
+  let status = "";
+  let views = "";
 
   const infoRow = $(
-    '#main > div > div.widget.info > div > div > div.info.col-md-9 > div.row, .widget.info .info .row, .widget.info'
+    "#main > div > div.widget.info > div > div > div.info.col-md-9 > div.row, .widget.info .info .row, .widget.info",
   );
 
-  const dtElements = infoRow.find('dt');
-  const ddElements = infoRow.find('dd');
+  const dtElements = infoRow.find("dt");
+  const ddElements = infoRow.find("dd");
 
   if (dtElements.length > 0) {
     dtElements.each((i, dt) => {
       const $dt = $(dt);
       const dtText = $dt.text().toLowerCase().trim();
-      let dd = $dt.next('dd');
+      let dd = $dt.next("dd");
       if (dd.length === 0) {
-        dd = $dt.parent().find('dd');
+        dd = $dt.parent().find("dd");
       }
       if (dd.length === 0 && ddElements.length > i) {
         dd = ddElements.eq(i);
       }
       const ddText = sanitizeText(dd.text());
 
-      if (dtText.includes('categoria')) category = ddText;
-      else if (dtText.includes('audio')) audio = ddText;
-      else if (dtText.includes('data')) releaseDate = ddText;
-      else if (dtText.includes('stagione')) season = ddText;
-      else if (dtText.includes('studio')) {
-        dd.find('a').each((_, a) => {
+      if (dtText.includes("categoria")) category = ddText;
+      else if (dtText.includes("audio")) audio = ddText;
+      else if (dtText.includes("data")) releaseDate = ddText;
+      else if (dtText.includes("stagione")) season = ddText;
+      else if (dtText.includes("studio")) {
+        dd.find("a").each((_, a) => {
           const s = sanitizeText($(a).text());
           if (s) studios.push(s);
         });
         if (studios.length === 0 && ddText) studios.push(ddText);
-      } else if (dtText.includes('gener')) {
-        dd.find('a').each((_, a) => {
+      } else if (dtText.includes("gener")) {
+        dd.find("a").each((_, a) => {
           const g = sanitizeText($(a).text());
           if (g) genres.push(g);
         });
         if (genres.length === 0 && ddText) genres.push(ddText);
-      } else if (dtText.includes('voto')) rating = ddText;
-      else if (dtText.includes('durata')) duration = ddText;
-      else if (dtText.includes('episod')) totalEpisodesStr = ddText;
-      else if (dtText.includes('stato')) status = ddText;
-      else if (dtText.includes('visualizzazion')) views = ddText;
+      } else if (dtText.includes("voto")) rating = ddText;
+      else if (dtText.includes("durata")) duration = ddText;
+      else if (dtText.includes("episod")) totalEpisodesStr = ddText;
+      else if (dtText.includes("stato")) status = ddText;
+      else if (dtText.includes("visualizzazion")) views = ddText;
     });
   }
 
@@ -121,7 +120,7 @@ export function parseDetailPage(
 
     ddElements
       .eq(4)
-      .find('a')
+      .find("a")
       .each((_, a) => {
         const s = sanitizeText($(a).text());
         if (s) studios.push(s);
@@ -132,7 +131,7 @@ export function parseDetailPage(
 
     ddElements
       .eq(5)
-      .find('a')
+      .find("a")
       .each((_, a) => {
         const g = sanitizeText($(a).text());
         if (g) genres.push(g);
@@ -149,32 +148,37 @@ export function parseDetailPage(
   }
 
   // 6. External Links & IDs
-  const anilistEl = $('#anilist-button');
-  const anilistHref = anilistEl.attr('href') || anilistEl.find('a').attr('href') || undefined;
-  const anilistDataId = anilistEl.attr('data-id') || anilistEl.attr('data-anilist-id');
-  const anilistId = anilistDataId ? parseInt(anilistDataId, 10) : extractAniListId(anilistHref);
+  const anilistEl = $("#anilist-button");
+  const anilistHref =
+    anilistEl.attr("href") || anilistEl.find("a").attr("href") || undefined;
+  const anilistDataId =
+    anilistEl.attr("data-id") || anilistEl.attr("data-anilist-id");
+  const anilistId = anilistDataId
+    ? parseInt(anilistDataId, 10)
+    : extractAniListId(anilistHref);
 
-  const malEl = $('#mal-button');
-  const malHref = malEl.attr('href') || malEl.find('a').attr('href') || undefined;
-  const malDataId = malEl.attr('data-id') || malEl.attr('data-mal-id');
+  const malEl = $("#mal-button");
+  const malHref =
+    malEl.attr("href") || malEl.find("a").attr("href") || undefined;
+  const malDataId = malEl.attr("data-id") || malEl.attr("data-mal-id");
   const malId = malDataId ? parseInt(malDataId, 10) : extractMalId(malHref);
 
   // 7. Next Episode Calendar Info
-  const nextEpEl = $('#next-episode');
+  const nextEpEl = $("#next-episode");
   let nextEpisode: string | undefined = undefined;
   if (nextEpEl.length > 0) {
-    const calDate = nextEpEl.attr('data-calendar-date') || '';
-    const calTime = nextEpEl.attr('data-calendar-time') || '';
+    const calDate = nextEpEl.attr("data-calendar-date") || "";
+    const calTime = nextEpEl.attr("data-calendar-time") || "";
     if (calDate || calTime) {
       nextEpisode = `${calDate} ${calTime}`.trim();
     }
   }
 
   // 8. Comment Info
-  const commentToken = $('meta#csrf-token').attr('content') || '';
+  const commentToken = $("meta#csrf-token").attr("content") || "";
   const commentId =
-    $('#player').attr('data-anime-id') ||
-    $('#loveButton').attr('data-id') ||
+    $("#player").attr("data-anime-id") ||
+    $("#loveButton").attr("data-id") ||
     animeId;
   const commentInfo = commentToken
     ? {
@@ -188,31 +192,34 @@ export function parseDetailPage(
   const servers: VideoServer[] = [];
   const totalEpCount = parseInt(totalEpisodesStr, 10);
 
-  const serverContainers = $('div.server');
+  const serverContainers = $("div.server");
 
   serverContainers.each((_, serverEl) => {
     const $server = $(serverEl);
-    const serverId = $server.attr('data-name') || '';
+    const serverId = $server.attr("data-name") || "";
     if (!serverId) return;
 
     const serverName = SERVER_NAMES[serverId] || `Server ${serverId}`;
-    const canDownload = serverId !== '4'; // Server 4 is YouTube
+    const canDownload = serverId !== "4"; // Server 4 is YouTube
 
     const serverEpisodes: Episode[] = [];
 
-    $server.find('a').each((i, epEl) => {
+    $server.find("a").each((i, epEl) => {
       const $ep = $(epEl);
       const epTitle = sanitizeText($ep.text());
-      const epAttrNum = $ep.attr('data-episode-num') || $ep.attr('data-episode') || $ep.attr('data-num');
+      const epAttrNum =
+        $ep.attr("data-episode-num") ||
+        $ep.attr("data-episode") ||
+        $ep.attr("data-num");
       let epNumber = epAttrNum ? parseInt(epAttrNum, 10) : NaN;
       if (isNaN(epNumber)) {
         const match = epTitle.match(/\b\d+\b/);
         epNumber = match ? parseInt(match[0], 10) : i + 1;
       }
 
-      const dataId = $ep.attr('data-id') || '';
-      const commentEpId = $ep.attr('data-episode-id') || '';
-      const epHref = $ep.attr('href') || '';
+      const dataId = $ep.attr("data-id") || "";
+      const commentEpId = $ep.attr("data-episode-id") || "";
+      const epHref = $ep.attr("href") || "";
       const epReferer = resolveUrl(epHref, baseUrl);
       const isFinal = !isNaN(totalEpCount) && totalEpCount === epNumber;
 
@@ -248,14 +255,14 @@ export function parseDetailPage(
 
   // Sort servers so Server 9 is first (priority)
   servers.sort((a, b) => {
-    if (a.id === '9') return -1;
-    if (b.id === '9') return 1;
+    if (a.id === "9") return -1;
+    if (b.id === "9") return 1;
     return 0;
   });
 
   // Build unified primary episode list:
   // Server 9 episodes take precedence, with servers array populated with all available servers for each episode
-  const primaryServer = servers.find((s) => s.id === '9') || servers[0];
+  const primaryServer = servers.find((s) => s.id === "9") || servers[0];
   const primaryEpisodes: Episode[] = [];
 
   if (primaryServer && primaryServer.episodes) {
@@ -285,12 +292,12 @@ export function parseDetailPage(
     const list: AnimeItem[] = [];
     $(selector).each((_, el) => {
       const $el = $(el);
-      const nameEl = $el.find('a.name, .title a, a').first();
+      const nameEl = $el.find("a.name, .title a, a").first();
       const relTitle = sanitizeText(nameEl.text());
-      const relHref = nameEl.attr('href') || '';
+      const relHref = nameEl.attr("href") || "";
       const relLink = resolveUrl(relHref, baseUrl);
       const relThumb =
-        $el.find('img').attr('data-src') || $el.find('img').attr('src') || '';
+        $el.find("img").attr("data-src") || $el.find("img").attr("src") || "";
       const relId = extractSlugFromUrl(relLink);
 
       if (relTitle && relLink) {
@@ -306,8 +313,8 @@ export function parseDetailPage(
     return list;
   };
 
-  const similar = parseRelatedList('div.film-list > div.item');
-  const related = parseRelatedList('div.related > div.item');
+  const similar = parseRelatedList("div.film-list > div.item");
+  const related = parseRelatedList("div.related > div.item");
 
   // Parse release year
   let releaseYear: number | undefined = undefined;

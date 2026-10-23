@@ -8,7 +8,7 @@ import {
   ArrowsClockwise,
   UserCircle,
 } from 'phosphor-react-native';
-import { TVScreen, TVHeader, TVFocusable } from '@/components';
+import { TVScreen, TVFocusable } from '@/components';
 import { AppStorage, StorageKeys, UpdaterService, AppRelease } from '@/services';
 
 export const SettingsScreen: React.FC = () => {
@@ -35,8 +35,7 @@ export const SettingsScreen: React.FC = () => {
   };
 
   return (
-    <TVScreen>
-      <TVHeader />
+    <TVScreen withSidebar>
       <SpatialNavigationScrollView
         offsetFromStart={40}
         contentContainerStyle={styles.content}

@@ -1,8 +1,8 @@
-import axios from 'axios';
-import type { AniListMedia } from '@/types';
-import { cleanSynopsis, sanitizeTitleForSearch } from '../scraper/utils';
+import axios from "axios";
+import type { AniListMedia } from "@/types";
+import { cleanSynopsis, sanitizeTitleForSearch } from "../scraper/utils";
 
-export const ANILIST_GRAPHQL_ENDPOINT = 'https://graphql.anilist.co';
+export const ANILIST_GRAPHQL_ENDPOINT = "https://graphql.anilist.co";
 
 export interface AniListUser {
   id: number;
@@ -175,11 +175,11 @@ export const AniListService = {
         },
         {
           headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
+            "Content-Type": "application/json",
+            Accept: "application/json",
           },
           timeout: 10000,
-        }
+        },
       );
 
       const raw = response.data?.data?.Media;
@@ -206,17 +206,20 @@ export const AniListService = {
         },
         {
           headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
+            "Content-Type": "application/json",
+            Accept: "application/json",
           },
           timeout: 10000,
-        }
+        },
       );
 
       const raw = response.data?.data?.Media;
       return raw ? mapAniListMedia(raw) : null;
     } catch (error) {
-      console.warn(`[AniListService] fetchMediaByTitle("${title}") error:`, error);
+      console.warn(
+        `[AniListService] fetchMediaByTitle("${title}") error:`,
+        error,
+      );
       return null;
     }
   },
@@ -228,7 +231,7 @@ export const AniListService = {
    */
   async fetchMediaWithFallback(
     anilistId?: number | null,
-    title?: string | null
+    title?: string | null,
   ): Promise<AniListMedia | null> {
     if (anilistId && anilistId > 0) {
       const result = await this.fetchMediaById(anilistId);
@@ -272,16 +275,16 @@ export const AniListService = {
         {
           headers: {
             Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
+            "Content-Type": "application/json",
+            Accept: "application/json",
           },
           timeout: 10000,
-        }
+        },
       );
 
       return res.data?.data?.Viewer ?? null;
     } catch (error) {
-      console.warn('[AniListService] fetchUserProfile error:', error);
+      console.warn("[AniListService] fetchUserProfile error:", error);
       return null;
     }
   },
@@ -292,7 +295,7 @@ export const AniListService = {
   async updateProgress(
     token: string,
     mediaId: number,
-    progress: number
+    progress: number,
   ): Promise<boolean> {
     try {
       const mutation = `
@@ -311,15 +314,15 @@ export const AniListService = {
         {
           headers: {
             Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
+            "Content-Type": "application/json",
           },
           timeout: 10000,
-        }
+        },
       );
 
       return true;
     } catch (error) {
-      console.warn('[AniListService] updateProgress error:', error);
+      console.warn("[AniListService] updateProgress error:", error);
       return false;
     }
   },

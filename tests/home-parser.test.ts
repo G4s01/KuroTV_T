@@ -1,6 +1,6 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert';
-import { parseHomePage } from '../src/services/scraper/parsers/home.parser';
+import { describe, it } from "node:test";
+import assert from "node:assert";
+import { parseHomePage } from "../src/services/scraper/parsers/home.parser";
 
 const MOCK_HOME_HTML = `
 <!DOCTYPE html>
@@ -140,71 +140,80 @@ const MOCK_HOME_HTML = `
 </html>
 `;
 
-describe('Home Page Parser', () => {
-  it('should parse 16:9 widescreen sliders accurately with style image URL', () => {
-    const home = parseHomePage(MOCK_HOME_HTML, 'https://www.animeworld.so');
+describe("Home Page Parser", () => {
+  it("should parse 16:9 widescreen sliders accurately with style image URL", () => {
+    const home = parseHomePage(MOCK_HOME_HTML, "https://www.animeworld.so");
 
     assert.strictEqual(home.sliders.length, 2);
-    assert.strictEqual(home.sliders[0].title, 'Solo Leveling Season 2');
+    assert.strictEqual(home.sliders[0].title, "Solo Leveling Season 2");
     assert.strictEqual(
       home.sliders[0].thumbnail,
-      'https://img.animeworld.so/backdrop/solo-leveling-s2.jpg'
+      "https://img.animeworld.so/backdrop/solo-leveling-s2.jpg",
     );
     assert.strictEqual(
       home.sliders[0].banner,
-      'https://img.animeworld.so/backdrop/solo-leveling-s2.jpg'
+      "https://img.animeworld.so/backdrop/solo-leveling-s2.jpg",
     );
     assert.strictEqual(
       home.sliders[0].link,
-      'https://www.animeworld.so/play/solo-leveling-season-2.abc12'
+      "https://www.animeworld.so/play/solo-leveling-season-2.abc12",
     );
-    assert.strictEqual(home.sliders[0].id, 'solo-leveling-season-2.abc12');
-    assert.strictEqual(home.sliders[0].badge, 'Episodio 12');
+    assert.strictEqual(home.sliders[0].id, "solo-leveling-season-2.abc12");
+    assert.strictEqual(home.sliders[0].badge, "Episodio 12");
   });
 
-  it('should parse Hot New tabs (All, Sub ITA, Dubbed, Trending)', () => {
-    const home = parseHomePage(MOCK_HOME_HTML, 'https://www.animeworld.so');
+  it("should parse Hot New tabs (All, Sub ITA, Dubbed, Trending)", () => {
+    const home = parseHomePage(MOCK_HOME_HTML, "https://www.animeworld.so");
 
     assert.strictEqual(home.all.length, 2);
-    assert.strictEqual(home.all[0].title, 'Jujutsu Kaisen');
-    assert.strictEqual(home.all[0].thumbnail, 'https://img.animeworld.so/thumb/jjk.jpg');
-    assert.strictEqual(home.all[0].badge, 'Ep. 24');
+    assert.strictEqual(home.all[0].title, "Jujutsu Kaisen");
+    assert.strictEqual(
+      home.all[0].thumbnail,
+      "https://img.animeworld.so/thumb/jjk.jpg",
+    );
+    assert.strictEqual(home.all[0].badge, "Ep. 24");
 
     // Data-src thumbnail fallback
-    assert.strictEqual(home.all[1].thumbnail, 'https://img.animeworld.so/thumb/ds.jpg');
+    assert.strictEqual(
+      home.all[1].thumbnail,
+      "https://img.animeworld.so/thumb/ds.jpg",
+    );
 
     assert.strictEqual(home.subITA.length, 1);
-    assert.strictEqual(home.subITA[0].title, 'Chainsaw Man (SUB ITA)');
+    assert.strictEqual(home.subITA[0].title, "Chainsaw Man (SUB ITA)");
 
     assert.strictEqual(home.dubbed.length, 1);
     assert.strictEqual(home.dubbed[0].title, "L'Attacco dei Giganti (ITA)");
 
     assert.strictEqual(home.trending.length, 1);
-    assert.strictEqual(home.trending[0].title, 'One Piece');
+    assert.strictEqual(home.trending[0].title, "One Piece");
   });
 
-  it('should parse Ongoing, New Added, and Upcoming sections', () => {
-    const home = parseHomePage(MOCK_HOME_HTML, 'https://www.animeworld.so');
+  it("should parse Ongoing, New Added, and Upcoming sections", () => {
+    const home = parseHomePage(MOCK_HOME_HTML, "https://www.animeworld.so");
 
     assert.strictEqual(home.ongoing.length, 1);
-    assert.strictEqual(home.ongoing[0].title, 'Bleach: Thousand-Year Blood War');
+    assert.strictEqual(
+      home.ongoing[0].title,
+      "Bleach: Thousand-Year Blood War",
+    );
 
     assert.strictEqual(home.newAdded.length, 1);
-    assert.strictEqual(home.newAdded[0].title, 'Dr. Stone Science Future');
+    assert.strictEqual(home.newAdded[0].title, "Dr. Stone Science Future");
 
     assert.strictEqual(home.upcoming.length, 1);
-    assert.strictEqual(home.upcoming[0].title, 'My Hero Academia Finale');
-    assert.strictEqual(home.upcomingTitle, 'Prossime Uscite 2026');
+    assert.strictEqual(home.upcoming[0].title, "My Hero Academia Finale");
+    assert.strictEqual(home.upcomingTitle, "Prossime Uscite 2026");
   });
 
-  it('should parse Ranking Top Anime with ranks', () => {
-    const home = parseHomePage(MOCK_HOME_HTML, 'https://www.animeworld.so');
+  it("should parse Ranking Top Anime with ranks", () => {
+    const home = parseHomePage(MOCK_HOME_HTML, "https://www.animeworld.so");
 
     assert.strictEqual(home.topAnime.length, 1);
     assert.strictEqual(home.topAnime[0].length, 2);
-    assert.strictEqual(home.topAnime[0][0].title, 'Anime Numero Uno');
-    assert.strictEqual(home.topAnime[0][0].rank, '1');
-    assert.strictEqual(home.topAnime[0][1].title, 'Anime Numero Due');
-    assert.strictEqual(home.topAnime[0][1].rank, '2');
+    assert.strictEqual(home.topAnime[0][0].title, "Anime Numero Uno");
+    assert.strictEqual(home.topAnime[0][0].rank, "1");
+    assert.strictEqual(home.topAnime[0][1].title, "Anime Numero Due");
+    assert.strictEqual(home.topAnime[0][1].rank, "2");
   });
 });

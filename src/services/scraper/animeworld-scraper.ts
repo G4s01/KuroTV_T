@@ -7,15 +7,15 @@ import type {
   EpisodeInfoApiResponse,
   ScraperConfig,
   SearchFilter,
-} from '@/types';
-import { HttpClient, defaultHttpClient } from './http-client';
-import { scraperConfig } from './config';
-import { parseHomePage } from './parsers/home.parser';
-import { parseDetailPage } from './parsers/detail.parser';
-import { buildFilterQuery, parseSearchPage } from './parsers/search.parser';
-import type { SearchResult } from './parsers/search.parser';
-import { resolveVideoSource } from './parsers/video.parser';
-import { resolveUrl } from './utils';
+} from "@/types";
+import { HttpClient, defaultHttpClient } from "./http-client";
+import { scraperConfig } from "./config";
+import { parseHomePage } from "./parsers/home.parser";
+import { parseDetailPage } from "./parsers/detail.parser";
+import { buildFilterQuery, parseSearchPage } from "./parsers/search.parser";
+import type { SearchResult } from "./parsers/search.parser";
+import { resolveVideoSource } from "./parsers/video.parser";
+import { resolveUrl } from "./utils";
 
 export class AnimeWorldScraperService {
   private httpClient: HttpClient;
@@ -57,7 +57,7 @@ export class AnimeWorldScraperService {
       const html = await this.httpClient.getPage(endpoints.sitePrefixNoS);
       return parseHomePage(html, endpoints.sitePrefixNoS);
     } catch (error) {
-      console.warn('[AnimeWorldScraper] getHomePage error:', error);
+      console.warn("[AnimeWorldScraper] getHomePage error:", error);
       return {
         sliders: [],
         all: [],
@@ -67,7 +67,7 @@ export class AnimeWorldScraperService {
         ongoing: [],
         newAdded: [],
         upcoming: [],
-        upcomingTitle: 'Prossime Uscite',
+        upcomingTitle: "Prossime Uscite",
         topAnime: [],
       };
     }
@@ -84,7 +84,7 @@ export class AnimeWorldScraperService {
       const result = parseSearchPage(html, endpoints.sitePrefixNoS);
       return result.items;
     } catch (error) {
-      console.warn('[AnimeWorldScraper] getLatestEpisodes error:', error);
+      console.warn("[AnimeWorldScraper] getLatestEpisodes error:", error);
       return [];
     }
   }
@@ -93,13 +93,13 @@ export class AnimeWorldScraperService {
    * Searches anime by keyword or advanced filter options
    */
   public async searchAnime(
-    filter: SearchFilter | string
+    filter: SearchFilter | string,
   ): Promise<SearchResult> {
     try {
       const endpoints = scraperConfig.getEndpoints();
-      let url = '';
+      let url = "";
 
-      if (typeof filter === 'string') {
+      if (typeof filter === "string") {
         url = `${endpoints.searchPageUrl}${encodeURIComponent(filter.trim())}`;
       } else {
         const queryParams = buildFilterQuery(filter);
@@ -109,7 +109,7 @@ export class AnimeWorldScraperService {
       const html = await this.httpClient.getPage(url);
       return parseSearchPage(html, endpoints.sitePrefixNoS);
     } catch (error) {
-      console.warn('[AnimeWorldScraper] searchAnime error:', error);
+      console.warn("[AnimeWorldScraper] searchAnime error:", error);
       return {
         items: [],
         currentPage: 1,
@@ -121,17 +121,24 @@ export class AnimeWorldScraperService {
   /**
    * Fetches and parses Anime Detail page
    */
-  public async getAnimeDetail(animeIdOrUrl: string): Promise<AnimeDetail | null> {
+  public async getAnimeDetail(
+    animeIdOrUrl: string,
+  ): Promise<AnimeDetail | null> {
     try {
       if (!animeIdOrUrl) return null;
 
       const endpoints = scraperConfig.getEndpoints();
       let targetUrl = animeIdOrUrl.trim();
 
-      if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
+      if (
+        !targetUrl.startsWith("http://") &&
+        !targetUrl.startsWith("https://")
+      ) {
         let cleanPath = targetUrl;
-        if (!cleanPath.startsWith('/')) {
-          cleanPath = cleanPath.startsWith('play/') ? `/${cleanPath}` : `/play/${cleanPath}`;
+        if (!cleanPath.startsWith("/")) {
+          cleanPath = cleanPath.startsWith("play/")
+            ? `/${cleanPath}`
+            : `/play/${cleanPath}`;
         }
         targetUrl = resolveUrl(cleanPath, endpoints.sitePrefixNoS);
       }
@@ -139,7 +146,7 @@ export class AnimeWorldScraperService {
       const html = await this.httpClient.getPage(targetUrl);
       return parseDetailPage(html, targetUrl, endpoints.sitePrefixNoS);
     } catch (error) {
-      console.warn('[AnimeWorldScraper] getAnimeDetail error:', error);
+      console.warn("[AnimeWorldScraper] getAnimeDetail error:", error);
       return null;
     }
   }
@@ -149,14 +156,20 @@ export class AnimeWorldScraperService {
    */
   public async resolveEpisodeVideo(
     episode: Episode,
-    preferredServerId = '9'
+    preferredServerId = "9",
   ): Promise<DirectVideoSource | null> {
     try {
       // 1. Build server candidates list: preferred server first, followed by remaining available servers
-      const candidateServers: { serverId: string; dataId: string; referer?: string }[] = [];
+      const candidateServers: {
+        serverId: string;
+        dataId: string;
+        referer?: string;
+      }[] = [];
 
       if (episode.servers && episode.servers.length > 0) {
-        const preferred = episode.servers.find((s) => s.id === preferredServerId);
+        const preferred = episode.servers.find(
+          (s) => s.id === preferredServerId,
+        );
         if (preferred && preferred.dataId) {
           candidateServers.push({
             serverId: preferred.id,
@@ -185,7 +198,9 @@ export class AnimeWorldScraperService {
       }
 
       if (candidateServers.length === 0) {
-        console.warn('[AnimeWorldScraper] Episode missing dataId for video resolution');
+        console.warn(
+          "[AnimeWorldScraper] Episode missing dataId for video resolution",
+        );
         return null;
       }
 
@@ -195,12 +210,15 @@ export class AnimeWorldScraperService {
       for (const candidate of candidateServers) {
         try {
           const apiUrl = `${endpoints.apiEpisode}${candidate.dataId}`;
-          const res = await this.httpClient.get<EpisodeInfoApiResponse>(apiUrl, {
-            headers: {
-              'X-Requested-With': 'XMLHttpRequest',
-              Referer: candidate.referer || endpoints.sitePrefixS,
+          const res = await this.httpClient.get<EpisodeInfoApiResponse>(
+            apiUrl,
+            {
+              headers: {
+                "X-Requested-With": "XMLHttpRequest",
+                Referer: candidate.referer || endpoints.sitePrefixS,
+              },
             },
-          });
+          );
 
           const data = res.data;
           if (data && data.grabber) {
@@ -214,7 +232,7 @@ export class AnimeWorldScraperService {
               data.grabber,
               candidate.serverId,
               candidateEpisode,
-              this.httpClient
+              this.httpClient,
             );
 
             if (source && source.url) {
@@ -224,14 +242,14 @@ export class AnimeWorldScraperService {
         } catch (candidateError) {
           console.warn(
             `[AnimeWorldScraper] Video resolution failed for server ${candidate.serverId}:`,
-            candidateError
+            candidateError,
           );
         }
       }
 
       return null;
     } catch (error) {
-      console.warn('[AnimeWorldScraper] resolveEpisodeVideo error:', error);
+      console.warn("[AnimeWorldScraper] resolveEpisodeVideo error:", error);
       return null;
     }
   }
@@ -247,13 +265,13 @@ export class AnimeWorldScraperService {
         validateStatus: (s) => s >= 200 && s < 400,
       });
 
-      const location = res.headers['location'] as string | undefined;
+      const location = res.headers["location"] as string | undefined;
       if (location) {
         return resolveUrl(location, endpoints.sitePrefixNoS);
       }
       return endpoints.sitePrefixNoS;
     } catch (error) {
-      console.warn('[AnimeWorldScraper] getRandomAnime error:', error);
+      console.warn("[AnimeWorldScraper] getRandomAnime error:", error);
       return scraperConfig.getBaseUrl();
     }
   }

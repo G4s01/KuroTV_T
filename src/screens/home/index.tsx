@@ -1,104 +1,278 @@
-import React from 'react';
-import { View, Text } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { View, Text, ActivityIndicator } from 'react-native';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withTiming,
+} from 'react-native-reanimated';
 import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
-import { Play, Info } from 'phosphor-react-native';
-import { TVScreen, TVHeader, AnimeCard, TVFocusable } from '@/components';
+import { Play, Info, Heart, Star, Sparkle } from 'phosphor-react-native';
+import { TVScreen, TVFocusable, AnimeCard } from '@/components';
+import {
+  useAnimeHome,
+  useAniListMedia,
+  AppStorage,
+} from '@/services';
 import { AnimeItem } from '@/types';
 
-const MOCK_FEATURED: AnimeItem = {
-  id: 'solo-leveling',
-  title: 'Solo Leveling Season 2: Arise from the Shadow',
-  synopsis:
-    'Dopo gli eventi travolgenti dell’isola di Jeju, Sung Jinwoo continua la sua ascesa come il Cacciatore più potente dell’umanità.',
-  thumbnail: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=800',
-  genres: ['Azione', 'Fantasy', 'Soprannaturale'],
-  link: '/play/solo-leveling',
-};
+// Dynamic Fullscreen Hero Backdrop with Reanimated Crossfade
+const HeroBackdrop: React.FC<{ imageUrl?: string }> = ({ imageUrl }) => {
+  const [imageState, setImageState] = useState({ current: imageUrl || '', prev: '' });
+  const fadeAnim = useSharedValue(1);
+  const currentRef = useRef(imageState.current);
 
-const MOCK_ANIME_LIST: AnimeItem[] = [
-  {
-    id: 'frieren',
-    title: 'Frieren: Oltre la Fine del Viaggio',
-    thumbnail: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=400',
-    genres: ['Avventura', 'Drammatico'],
-    link: '/play/frieren',
-  },
-  {
-    id: 'jujutsu-kaisen',
-    title: 'Jujutsu Kaisen',
-    thumbnail: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=400',
-    genres: ['Azione', 'Soprannaturale'],
-    link: '/play/jujutsu-kaisen',
-  },
-  {
-    id: 'demon-slayer',
-    title: 'Demon Slayer: Hashira Training Arc',
-    thumbnail: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=400',
-    genres: ['Azione', 'Demoni'],
-    link: '/play/demon-slayer',
-  },
-  {
-    id: 'attack-on-titan',
-    title: 'L’Attacco dei Giganti',
-    thumbnail: 'https://images.unsplash.com/photo-1618336753974-aae8e04506aa?w=400',
-    genres: ['Azione', 'Mistero'],
-    link: '/play/attack-on-titan',
-  },
-  {
-    id: 'chainsaw-man',
-    title: 'Chainsaw Man',
-    thumbnail: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=400',
-    genres: ['Azione', 'Splatter'],
-    link: '/play/chainsaw-man',
-  },
-];
+  useEffect(() => {
+    if (imageUrl && imageUrl !== currentRef.current) {
+      const prev = currentRef.current;
+      currentRef.current = imageUrl;
+      setImageState({ current: imageUrl, prev });
+      fadeAnim.value = 0;
+      fadeAnim.value = withTiming(1, { duration: 450 });
+    }
+  }, [imageUrl, fadeAnim]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: fadeAnim.value,
+  }));
+
+  const { current: currentUrl, prev: prevUrl } = imageState;
+
+  return (
+    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+      {/* Previous image layer */}
+      {prevUrl ? (
+        <Image
+          source={{ uri: prevUrl }}
+          style={StyleSheet.absoluteFillObject}
+          contentFit="cover"
+          cachePolicy="disk"
+        />
+      ) : null}
+
+      {/* Current crossfading image layer */}
+      {currentUrl ? (
+        <Animated.View style={[StyleSheet.absoluteFillObject, animatedStyle]}>
+          <Image
+            source={{ uri: currentUrl }}
+            style={StyleSheet.absoluteFillObject}
+            contentFit="cover"
+            cachePolicy="disk"
+          />
+        </Animated.View>
+      ) : null}
+
+      {/* Vertical vignette gradient */}
+      <LinearGradient
+        colors={['rgba(0,0,0,0.15)', 'rgba(0,0,0,0.65)', '#000000']}
+        locations={[0, 0.45, 0.95]}
+        style={StyleSheet.absoluteFillObject}
+      />
+
+      {/* Horizontal contrast gradient for UI text on the left */}
+      <LinearGradient
+        colors={['rgba(0,0,0,0.95)', 'rgba(0,0,0,0.7)', 'rgba(0,0,0,0.15)']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0.8, y: 0 }}
+        locations={[0, 0.45, 1.0]}
+        style={StyleSheet.absoluteFillObject}
+      />
+    </View>
+  );
+};
 
 export const HomeScreen: React.FC = () => {
   const router = useRouter();
+  const { theme } = useUnistyles();
+
+  const { data: homeData, isLoading, isError, refetch } = useAnimeHome();
+
+  // Active focused anime for dynamic backdrop and hero panel
+  const [focusedAnimeOverride, setFocusedAnimeOverride] = useState<AnimeItem | null>(null);
+  const focusedAnime = focusedAnimeOverride || homeData?.sliders?.[0] || null;
+
+  const [favoriteOverride, setFavoriteOverride] = useState<boolean | null>(null);
+  const isFav =
+    favoriteOverride !== null
+      ? favoriteOverride
+      : focusedAnime?.id
+      ? AppStorage.isFavorite(focusedAnime.id)
+      : false;
+
+  // Enrich metadata with AniList GraphQL
+  const { data: aniListData } = useAniListMedia(
+    undefined,
+    focusedAnime?.title || null,
+  );
+
+  // Determine highest quality backdrop image
+  const backdropImageUrl = useMemo(() => {
+    return (
+      aniListData?.bannerImage ||
+      focusedAnime?.banner ||
+      focusedAnime?.thumbnail ||
+      ''
+    );
+  }, [aniListData, focusedAnime]);
 
   const handleSelectAnime = (anime: AnimeItem) => {
     router.push({
       pathname: '/detail',
-      params: { id: anime.id, title: anime.title },
+      params: {
+        id: anime.id,
+        slug: anime.id,
+        title: anime.title,
+      },
     });
   };
 
+  const handleFocusAnime = (anime: AnimeItem) => {
+    setFocusedAnimeOverride(anime);
+    setFavoriteOverride(null);
+  };
+
+  const handleToggleFavorite = () => {
+    if (!focusedAnime) return;
+    const added = AppStorage.toggleFavorite(focusedAnime);
+    setFavoriteOverride(added);
+  };
+
+  if (isLoading) {
+    return (
+      <TVScreen withSidebar>
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.loadingText}>Caricamento KuroTV...</Text>
+        </View>
+      </TVScreen>
+    );
+  }
+
+  if (isError || !homeData) {
+    return (
+      <TVScreen withSidebar>
+        <View style={styles.centerContainer}>
+          <Text style={styles.errorTitle}>Errore di caricamento</Text>
+          <Text style={styles.errorSubtitle}>
+            Impossibile recuperare i contenuti da AnimeWorld.
+          </Text>
+          <TVFocusable onSelect={() => refetch()} style={styles.retryButton}>
+            {() => <Text style={styles.retryText}>Riprova</Text>}
+          </TVFocusable>
+        </View>
+      </TVScreen>
+    );
+  }
+
+  const sliders = homeData.sliders || [];
+  const topAnimeList = homeData.topAnime?.[0] || homeData.topAnime?.flat() || [];
+
+  const scoreText = aniListData?.averageScore
+    ? `${(aniListData.averageScore / 10).toFixed(1)}`
+    : focusedAnime?.score
+    ? `${focusedAnime.score}`
+    : null;
+
+  const studioText = aniListData?.studios?.[0];
+  const yearText = aniListData?.seasonYear || focusedAnime?.releaseYear;
+
   return (
-    <TVScreen>
-      <TVHeader />
+    <TVScreen withSidebar>
+      {/* Fullscreen Dynamic Crossfade Backdrop */}
+      <HeroBackdrop imageUrl={backdropImageUrl} />
+
+      {/* Main Spatial Scroll View */}
       <SpatialNavigationScrollView
-        offsetFromStart={40}
+        offsetFromStart={30}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Hero Section */}
+        {/* Hero Section (16:9 widescreen in testata) */}
         <View style={styles.heroSection}>
-          <Text style={styles.heroBadge}>IN PRIMA VISIONE</Text>
-          <Text style={styles.heroTitle}>{MOCK_FEATURED.title}</Text>
-          <Text style={styles.heroSynopsis} numberOfLines={3}>
-            {MOCK_FEATURED.synopsis}
+          {/* Badge Row */}
+          <View style={styles.badgeRow}>
+            <View style={styles.featuredBadge}>
+              <Sparkle size={14} color="#FFFFFF" weight="fill" />
+              <Text style={styles.featuredBadgeText}>IN PRIMA VISIONE</Text>
+            </View>
+
+            {scoreText ? (
+              <View style={styles.metaBadge}>
+                <Star size={14} color="#F59E0B" weight="fill" />
+                <Text style={styles.metaBadgeText}>{scoreText}</Text>
+              </View>
+            ) : null}
+
+            {yearText ? (
+              <View style={styles.metaBadge}>
+                <Text style={styles.metaBadgeText}>{yearText}</Text>
+              </View>
+            ) : null}
+
+            {studioText ? (
+              <View style={styles.metaBadge}>
+                <Text style={styles.metaBadgeText}>{studioText}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Hero Title */}
+          <Text numberOfLines={2} style={styles.heroTitle}>
+            {focusedAnime?.title || 'Seleziona un titolo'}
           </Text>
 
-          <View style={styles.heroActions}>
+          {/* Genres row */}
+          {focusedAnime?.genres && focusedAnime.genres.length > 0 && (
+            <View style={styles.genresRow}>
+              {focusedAnime.genres.slice(0, 4).map((g) => (
+                <View key={g} style={styles.genreChip}>
+                  <Text style={styles.genreChipText}>{g}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {/* Synopsis */}
+          <Text numberOfLines={3} style={styles.heroSynopsis}>
+            {focusedAnime?.synopsis ||
+              aniListData?.description?.replace(/<[^>]+>/g, '') ||
+              'Nessuna sinossi disponibile.'}
+          </Text>
+
+          {/* Action Buttons */}
+          <SpatialNavigationView direction="horizontal" style={styles.heroActions}>
             <TVFocusable
               autoFocus
-              onSelect={() => handleSelectAnime(MOCK_FEATURED)}
+              onSelect={() => focusedAnime && handleSelectAnime(focusedAnime)}
               style={styles.heroPlayButton}
             >
-              {() => (
+              {({ isFocused }) => (
                 <View style={styles.heroButtonContent}>
-                  <Play size={22} weight="fill" color="#FFFFFF" />
-                  <Text style={styles.heroPlayText}>Guarda Ora</Text>
+                  <Play
+                    size={22}
+                    weight="fill"
+                    color={isFocused ? '#000000' : '#FFFFFF'}
+                  />
+                  <Text
+                    style={[
+                      styles.heroPlayText,
+                      isFocused && styles.heroPlayTextFocused,
+                    ]}
+                  >
+                    Guarda Ora
+                  </Text>
                 </View>
               )}
             </TVFocusable>
 
             <TVFocusable
-              onSelect={() => handleSelectAnime(MOCK_FEATURED)}
+              onSelect={() => focusedAnime && handleSelectAnime(focusedAnime)}
               style={styles.heroDetailButton}
             >
               {() => (
@@ -108,62 +282,287 @@ export const HomeScreen: React.FC = () => {
                 </View>
               )}
             </TVFocusable>
-          </View>
+
+            <TVFocusable
+              onSelect={handleToggleFavorite}
+              style={styles.heroFavoriteButton}
+            >
+              {() => (
+                <View style={styles.heroButtonContent}>
+                  <Heart
+                    size={22}
+                    weight={isFav ? 'fill' : 'regular'}
+                    color={isFav ? theme.colors.primary : '#FFFFFF'}
+                  />
+                  <Text style={styles.heroDetailText}>
+                    {isFav ? 'Nei Preferiti' : 'Salva'}
+                  </Text>
+                </View>
+              )}
+            </TVFocusable>
+          </SpatialNavigationView>
+
+          {/* Widescreen Hero Slider Thumbnails Strip */}
+          {sliders.length > 0 && (
+            <View style={styles.sliderStripContainer}>
+              <Text style={styles.sliderStripLabel}>TITOLI IN EVIDENZA</Text>
+              <SpatialNavigationScrollView
+                horizontal
+                offsetFromStart={20}
+                contentContainerStyle={styles.sliderStrip}
+              >
+                {sliders.map((item) => {
+                  const isCurrent = focusedAnime?.id === item.id;
+                  return (
+                    <TVFocusable
+                      key={item.id}
+                      onFocus={() => handleFocusAnime(item)}
+                      onSelect={() => handleSelectAnime(item)}
+                      style={[
+                        styles.sliderMiniCard,
+                        isCurrent && styles.sliderMiniCardSelected,
+                      ]}
+                    >
+                      {() => (
+                        <View style={styles.sliderMiniInner}>
+                          <Image
+                            source={{ uri: item.thumbnail }}
+                            style={styles.sliderMiniImage}
+                            contentFit="cover"
+                            cachePolicy="disk"
+                          />
+                          <LinearGradient
+                            colors={['transparent', 'rgba(0,0,0,0.85)']}
+                            style={styles.sliderMiniOverlay}
+                          >
+                            <Text numberOfLines={1} style={styles.sliderMiniTitle}>
+                              {item.title}
+                            </Text>
+                          </LinearGradient>
+                        </View>
+                      )}
+                    </TVFocusable>
+                  );
+                })}
+              </SpatialNavigationScrollView>
+            </View>
+          )}
         </View>
 
-        {/* Ultimi Episodi Row with SpatialNavigationScrollView */}
-        <View style={styles.rowSection}>
-          <Text style={styles.rowTitle}>Ultimi Episodi Aggiunti</Text>
-          <SpatialNavigationScrollView
-            horizontal
-            offsetFromStart={56}
-            style={styles.cardsScrollView}
-          >
-            <SpatialNavigationView direction="horizontal" style={styles.cardsRow}>
-              {MOCK_ANIME_LIST.map((item) => (
-                <AnimeCard key={item.id} item={item} onSelect={handleSelectAnime} />
-              ))}
-            </SpatialNavigationView>
-          </SpatialNavigationScrollView>
-        </View>
+        {/* Category Carousels using @shopify/flash-list */}
+        {homeData.all?.length > 0 && (
+          <CarouselRow
+            title="Novità della Settimana"
+            items={homeData.all}
+            onSelect={handleSelectAnime}
+            onFocus={handleFocusAnime}
+          />
+        )}
+
+        {homeData.subITA?.length > 0 && (
+          <CarouselRow
+            title="Sub ITA"
+            items={homeData.subITA}
+            onSelect={handleSelectAnime}
+            onFocus={handleFocusAnime}
+          />
+        )}
+
+        {homeData.dubbed?.length > 0 && (
+          <CarouselRow
+            title="Doppiati in Italiano"
+            items={homeData.dubbed}
+            onSelect={handleSelectAnime}
+            onFocus={handleFocusAnime}
+          />
+        )}
+
+        {homeData.ongoing?.length > 0 && (
+          <CarouselRow
+            title="Anime in Corso"
+            items={homeData.ongoing}
+            onSelect={handleSelectAnime}
+            onFocus={handleFocusAnime}
+          />
+        )}
+
+        {topAnimeList.length > 0 && (
+          <CarouselRow
+            title="Classifica Top Anime"
+            items={topAnimeList}
+            onSelect={handleSelectAnime}
+            onFocus={handleFocusAnime}
+          />
+        )}
       </SpatialNavigationScrollView>
     </TVScreen>
   );
 };
 
+// Reusable Carousel Row rendering @shopify/flash-list
+const CarouselRow: React.FC<{
+  title: string;
+  items: AnimeItem[];
+  onSelect: (item: AnimeItem) => void;
+  onFocus: (item: AnimeItem) => void;
+}> = ({ title, items, onSelect, onFocus }) => {
+  const listRef = useRef<FlashListRef<AnimeItem>>(null);
+
+  return (
+    <View style={styles.carouselSection}>
+      <Text style={styles.carouselTitle}>{title}</Text>
+      <SpatialNavigationView direction="horizontal">
+        <FlashList
+          ref={listRef}
+          horizontal
+          data={items}
+          drawDistance={1000}
+          renderItem={({ item, index }) => (
+            <AnimeCard
+              item={item}
+              onSelect={onSelect}
+              onFocus={(focused) => {
+                onFocus(focused);
+                listRef.current?.scrollToIndex({
+                  index,
+                  animated: true,
+                  viewPosition: 0.15,
+                });
+              }}
+              width={190}
+              height={280}
+            />
+          )}
+          showsHorizontalScrollIndicator={false}
+          ItemSeparatorComponent={() => <View style={{ width: 16 }} />}
+          contentContainerStyle={styles.carouselContent}
+        />
+      </SpatialNavigationView>
+    </View>
+  );
+};
+
 const styles = StyleSheet.create((theme) => ({
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: theme.spacing.xxl,
+    gap: theme.spacing.md,
+  },
+  loadingText: {
+    color: theme.colors.textSecondary,
+    fontSize: theme.typography.body.fontSize,
+  },
+  errorTitle: {
+    color: theme.colors.error,
+    fontSize: theme.typography.title.fontSize,
+    fontWeight: 'bold',
+  },
+  errorSubtitle: {
+    color: theme.colors.textSecondary,
+    fontSize: theme.typography.body.fontSize,
+    textAlign: 'center',
+  },
+  retryButton: {
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: theme.spacing.xl,
+    paddingVertical: theme.spacing.md,
+    borderRadius: theme.radius.sm,
+    marginTop: theme.spacing.md,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+  },
   scrollContent: {
-    paddingBottom: theme.spacing.xxl,
+    paddingBottom: 80,
   },
   heroSection: {
-    paddingHorizontal: theme.spacing.screenHorizontal,
+    paddingLeft: theme.spacing.screenHorizontal,
+    paddingRight: theme.spacing.screenHorizontal,
     paddingTop: theme.spacing.xl,
-    paddingBottom: theme.spacing.xl,
-    maxWidth: 900,
+    paddingBottom: theme.spacing.lg,
+    maxWidth: 950,
   },
-  heroBadge: {
-    color: theme.colors.primary,
-    fontSize: theme.typography.caption.fontSize,
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
+  },
+  featuredBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: theme.radius.sm,
+  },
+  featuredBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
     fontWeight: 'bold',
-    letterSpacing: 2,
-    marginBottom: theme.spacing.xs,
+    letterSpacing: 1.5,
+  },
+  metaBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: theme.radius.sm,
+  },
+  metaBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
   heroTitle: {
-    fontSize: theme.typography.hero.fontSize,
-    lineHeight: theme.typography.hero.lineHeight,
+    fontSize: 40,
+    lineHeight: 48,
     fontWeight: 'bold',
-    color: theme.colors.text,
+    color: '#FFFFFF',
+    marginBottom: theme.spacing.sm,
+    textShadowColor: 'rgba(0,0,0,0.9)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 6,
+  },
+  genresRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     marginBottom: theme.spacing.md,
   },
+  genreChip: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 14,
+  },
+  genreChipText: {
+    color: 'rgba(255, 255, 255, 0.85)',
+    fontSize: 12,
+    fontWeight: '500',
+  },
   heroSynopsis: {
-    fontSize: theme.typography.body.fontSize,
-    lineHeight: theme.typography.body.lineHeight,
-    color: theme.colors.textSecondary,
+    fontSize: 16,
+    lineHeight: 24,
+    color: 'rgba(255, 255, 255, 0.85)',
     marginBottom: theme.spacing.lg,
+    textShadowColor: 'rgba(0,0,0,0.8)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   heroActions: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: theme.spacing.md,
+    marginBottom: theme.spacing.xl,
   },
   heroButtonContent: {
     flexDirection: 'row',
@@ -173,41 +572,93 @@ const styles = StyleSheet.create((theme) => ({
   heroPlayButton: {
     backgroundColor: theme.colors.primary,
     paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
+    paddingVertical: 14,
     borderRadius: theme.radius.md,
   },
   heroPlayText: {
     color: '#FFFFFF',
-    fontSize: theme.typography.body.fontSize,
+    fontSize: 16,
     fontWeight: 'bold',
   },
+  heroPlayTextFocused: {
+    color: '#000000',
+  },
   heroDetailButton: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
     paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
+    paddingVertical: 14,
+    borderRadius: theme.radius.md,
+  },
+  heroFavoriteButton: {
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: 14,
     borderRadius: theme.radius.md,
   },
   heroDetailText: {
-    color: theme.colors.text,
-    fontSize: theme.typography.body.fontSize,
+    color: '#FFFFFF',
+    fontSize: 16,
     fontWeight: '600',
   },
-  rowSection: {
-    paddingLeft: theme.spacing.screenHorizontal,
-    marginTop: theme.spacing.lg,
+  sliderStripContainer: {
+    marginTop: theme.spacing.sm,
   },
-  rowTitle: {
-    fontSize: theme.typography.title.fontSize,
+  sliderStripLabel: {
+    color: 'rgba(255, 255, 255, 0.6)',
+    fontSize: 11,
     fontWeight: 'bold',
-    color: theme.colors.text,
-    marginBottom: theme.spacing.md,
+    letterSpacing: 1.5,
+    marginBottom: 8,
   },
-  cardsScrollView: {
-    overflow: 'visible',
-  },
-  cardsRow: {
+  sliderStrip: {
     flexDirection: 'row',
-    gap: theme.spacing.lg,
+    gap: 12,
+  },
+  sliderMiniCard: {
+    width: 140,
+    height: 80,
+    borderRadius: theme.radius.sm,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  sliderMiniCardSelected: {
+    borderColor: theme.colors.primary,
+  },
+  sliderMiniInner: {
+    flex: 1,
+    backgroundColor: '#111111',
+  },
+  sliderMiniImage: {
+    width: '100%',
+    height: '100%',
+  },
+  sliderMiniOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: '60%',
+    justifyContent: 'flex-end',
+    padding: 6,
+  },
+  sliderMiniTitle: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  carouselSection: {
+    marginTop: theme.spacing.xl,
+    paddingLeft: theme.spacing.screenHorizontal,
+  },
+  carouselTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: '#FFFFFF',
+    marginBottom: theme.spacing.md,
+    letterSpacing: 0.5,
+  },
+  carouselContent: {
     paddingRight: theme.spacing.screenHorizontal,
   },
 }));
