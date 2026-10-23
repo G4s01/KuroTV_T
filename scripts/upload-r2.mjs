@@ -55,3 +55,4 @@ upload().catch((err) => {
   console.error('[R2] Errore durante il caricamento:', err.message || err);
   process.exit(1);
 });
+
