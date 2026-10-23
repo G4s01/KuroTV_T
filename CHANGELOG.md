@@ -6,6 +6,14 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
 
+
+## [1.0.2] - 2026-10-23 |
+-------------------------
+
+### Dettagli Tecnici
+- Ottimizzato per Android TV / Leanback launcher
+- Supporto flussi multi-bitrate HLS ed ExoPlayer
+
 ## [1.0.0] 2026-10-23
 
 - docs: add comprehensive architecture, api, design system, player, and release documentation

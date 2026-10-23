@@ -2,14 +2,14 @@
   "expo": {
     "name": "KuroTV",
     "slug": "kurotv",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "landscape",
     "icon": "./assets/images/icon.png",
     "scheme": "kurotv",
     "userInterfaceStyle": "dark",
     "android": {
       "package": "com.kurotv.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.REQUEST_INSTALL_PACKAGES"
