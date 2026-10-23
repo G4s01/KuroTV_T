@@ -35,3 +35,4 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.background,
   },
 }));
+
