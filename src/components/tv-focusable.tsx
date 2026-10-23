@@ -28,6 +28,10 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
       onSelect={onSelect}
       onFocus={onFocus}
       onBlur={onBlur}
+      viewProps={{
+        onStartShouldSetResponder: () => true,
+        onResponderRelease: () => onSelect?.(),
+      }}
     >
       {({ isFocused }: { isFocused: boolean }) => (
         <FocusableContent

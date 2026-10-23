@@ -1,4 +1,4 @@
-const { withAndroidManifest, withGradleProperties, withAppBuildGradle, AndroidConfig } = require('expo/config-plugins');
+const { withAndroidManifest, withGradleProperties, withAppBuildGradle, withMainActivity, AndroidConfig } = require('expo/config-plugins');
 
 /**
  * Expo Config Plugin to lock Android TV orientation to landscape,
@@ -52,6 +52,29 @@ function withTVOrientation(config) {
         }\n`;
       contents = contents.replace('signingConfigs {', `signingConfigs {\n${releaseSigning}`);
       contents = contents.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release');
+      modConfig.modResults.contents = contents;
+    }
+    return modConfig;
+  });
+
+  // 4. Ensure hardware TV remote events are dispatched to ReactRootView in MainActivity
+  config = withMainActivity(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+    if (!contents.includes('dispatchKeyEvent')) {
+      const dispatchMethod = `  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    val handled = reactDelegate?.reactRootView?.dispatchKeyEvent(event) ?: false
+    return handled || super.dispatchKeyEvent(event)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    reactDelegate?.reactRootView?.let { root ->
+      root.isFocusable = true
+      root.isFocusableInTouchMode = true
+      root.requestFocus()
+    }
+  }\n\n`;
+      contents = contents.replace('class MainActivity : ReactActivity() {', `class MainActivity : ReactActivity() {\n${dispatchMethod}`);
       modConfig.modResults.contents = contents;
     }
     return modConfig;

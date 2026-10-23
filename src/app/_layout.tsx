@@ -7,7 +7,7 @@ import {
   SpatialNavigation,
   SpatialNavigationDeviceTypeProvider,
 } from 'react-tv-space-navigation';
-import { Platform, TVEventHandler } from 'react-native';
+import { Platform, TVEventHandler, DeviceEventEmitter } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { UnistylesRuntime } from 'react-native-unistyles';
 import { AppStorage, StorageKeys, UpdaterService, type UpdateManifest } from '@/services';
@@ -19,6 +19,71 @@ const queryClient = new QueryClient({
       retry: 2,
       staleTime: 1000 * 60 * 5, // 5 minutes
     },
+  },
+});
+
+// Configure Spatial Navigation remote control at module initialization (before any component mounts)
+const nativeKeyMapping: Record<string, Directions> = {
+  right: Directions.RIGHT,
+  left: Directions.LEFT,
+  up: Directions.UP,
+  down: Directions.DOWN,
+  select: Directions.ENTER,
+  enter: Directions.ENTER,
+  dpadRight: Directions.RIGHT,
+  dpadLeft: Directions.LEFT,
+  dpadUp: Directions.UP,
+  dpadDown: Directions.DOWN,
+  dpadCenter: Directions.ENTER,
+};
+
+const webKeyMapping: Record<string, Directions> = {
+  ArrowRight: Directions.RIGHT,
+  ArrowLeft: Directions.LEFT,
+  ArrowUp: Directions.UP,
+  ArrowDown: Directions.DOWN,
+  Enter: Directions.ENTER,
+};
+
+SpatialNavigation.configureRemoteControl({
+  remoteControlSubscriber: (callback) => {
+    if (Platform.OS === 'web') {
+      const listener = (event: KeyboardEvent) => {
+        const dir = webKeyMapping[event.code];
+        if (dir) {
+          callback(dir);
+        }
+      };
+      window.addEventListener('keydown', listener);
+      return listener;
+    }
+
+    const onKey = (event: any) => {
+      if (!event) return;
+      if (event.eventKeyAction === 0 || event.eventKeyAction === undefined) {
+        const dir = nativeKeyMapping[event.eventType];
+        if (dir) {
+          callback(dir);
+        }
+      }
+    };
+
+    const sub1 = TVEventHandler?.addListener?.(onKey);
+    const sub2 = DeviceEventEmitter?.addListener?.('onHWKeyEvent', onKey);
+
+    return {
+      remove: () => {
+        sub1?.remove?.();
+        sub2?.remove?.();
+      },
+    };
+  },
+  remoteControlUnsubscriber: (subscription) => {
+    if (Platform.OS === 'web') {
+      window.removeEventListener('keydown', subscription as any);
+    } else {
+      subscription?.remove?.();
+    }
   },
 });
 
@@ -44,61 +109,6 @@ export default function RootLayout() {
       .catch((err) => {
         console.warn('[RootLayout] Silent update check warning:', err?.message || err);
       });
-
-    // Configure Spatial Navigation remote control
-    if (Platform.OS === 'web') {
-      const webKeyMapping: Record<string, Directions> = {
-        ArrowRight: Directions.RIGHT,
-        ArrowLeft: Directions.LEFT,
-        ArrowUp: Directions.UP,
-        ArrowDown: Directions.DOWN,
-        Enter: Directions.ENTER,
-      };
-
-      SpatialNavigation.configureRemoteControl({
-        remoteControlSubscriber: (callback) => {
-          const listener = (event: KeyboardEvent) => {
-            const dir = webKeyMapping[event.code];
-            if (dir) {
-              callback(dir);
-            }
-          };
-          window.addEventListener('keydown', listener);
-          return listener;
-        },
-        remoteControlUnsubscriber: (listener) => {
-          window.removeEventListener('keydown', listener as any);
-        },
-      });
-    } else {
-      // Native Android TV & tvOS remote control integration
-      const nativeKeyMapping: Record<string, Directions> = {
-        right: Directions.RIGHT,
-        left: Directions.LEFT,
-        up: Directions.UP,
-        down: Directions.DOWN,
-        select: Directions.ENTER,
-      };
-
-      SpatialNavigation.configureRemoteControl({
-        remoteControlSubscriber: (callback) => {
-          const subscription = TVEventHandler?.addListener?.((event: any) => {
-            if (!event) return;
-            // In react-native-tvos: eventKeyAction 0 is ACTION_DOWN
-            if (event.eventKeyAction === 0 || event.eventKeyAction === undefined) {
-              const dir = nativeKeyMapping[event.eventType];
-              if (dir) {
-                callback(dir);
-              }
-            }
-          });
-          return subscription;
-        },
-        remoteControlUnsubscriber: (subscription) => {
-          subscription?.remove?.();
-        },
-      });
-    }
   }, []);
 
   return (

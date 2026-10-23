@@ -129,6 +129,10 @@ export const TVSidebar: React.FC = () => {
                 onFocus={() => handleItemFocus(index)}
                 onBlur={() => handleItemBlur(index)}
                 onSelect={() => handleItemSelect(item.route)}
+                viewProps={{
+                  onStartShouldSetResponder: () => true,
+                  onResponderRelease: () => handleItemSelect(item.route),
+                }}
               >
                 {({ isFocused }) => {
                   const Icon = item.icon;

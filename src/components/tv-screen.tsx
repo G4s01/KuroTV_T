@@ -23,7 +23,7 @@ export const TVScreen: React.FC<TVScreenProps> = ({
 
   return (
     <SpatialNavigationRoot
-      isActive={isFocused}
+      isActive={isFocused !== false}
       onDirectionHandledWithoutMovement={onDirectionHandledWithoutMovement}
     >
       <View style={[styles.container, style]}>
