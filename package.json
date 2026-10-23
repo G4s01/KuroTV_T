@@ -4,14 +4,14 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
+    "android": "expo run:android",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@expo/ui": "~58.0.22",
     "@react-native-tvos/config-tv": "^0.1.7",
-    "@shopify/flash-list": "^2.3.3",
+    "@shopify/flash-list": "2.3.2",
     "@tanstack/react-query": "^5.67.1",
     "axios": "^1.8.2",
     "cheerio": "^1.0.0",
@@ -23,6 +23,7 @@
     "expo-router": "~58.0.25",
     "expo-splash-screen": "~58.0.11",
     "expo-status-bar": "~58.0.4",
+    "expo-system-ui": "~58.0.6",
     "phosphor-react-native": "^2.1.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",

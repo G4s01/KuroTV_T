@@ -1,11 +1,19 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView } from 'react-native';
-import { StyleSheet, UnistylesRuntime } from 'react-native-unistyles';
-import { TVHeader, TVFocusable } from '@/components';
+import { View, Text } from 'react-native';
+import { StyleSheet, useUnistyles, UnistylesRuntime } from 'react-native-unistyles';
+import { SpatialNavigationScrollView, SpatialNavigationView } from 'react-tv-space-navigation';
+import {
+  CheckCircle,
+  Circle,
+  ArrowsClockwise,
+  UserCircle,
+} from 'phosphor-react-native';
+import { TVScreen, TVHeader, TVFocusable } from '@/components';
 import { AppStorage, StorageKeys, UpdaterService, AppRelease } from '@/services';
 
 export const SettingsScreen: React.FC = () => {
-  const currentTheme = UnistylesRuntime.themeName;
+  const { rt, theme } = useUnistyles();
+  const currentTheme = rt.themeName;
   const [updateStatus, setUpdateStatus] = useState<string>('Nessun controllo effettuato');
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
 
@@ -27,9 +35,12 @@ export const SettingsScreen: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <TVScreen>
       <TVHeader />
-      <ScrollView contentContainerStyle={styles.content}>
+      <SpatialNavigationScrollView
+        offsetFromStart={40}
+        contentContainerStyle={styles.content}
+      >
         <Text style={styles.headerTitle}>Impostazioni</Text>
 
         {/* Theme Section */}
@@ -39,18 +50,41 @@ export const SettingsScreen: React.FC = () => {
             Ottimizzato per pannelli TV OLED (Nero Assoluto #000000) e ambienti luminosi (#FFFFFF)
           </Text>
 
-          <View style={styles.row}>
+          <SpatialNavigationView direction="horizontal" style={styles.row}>
             <TVFocusable
+              autoFocus
               onSelect={() => toggleTheme('oled')}
-              style={[styles.optionCard, currentTheme === 'oled' && styles.optionCardActive]}
+              style={[
+                styles.optionCard,
+                currentTheme === 'oled' && styles.optionCardActive,
+              ]}
             >
               {({ isFocused }) => (
-                <View>
-                  <Text style={[styles.optionTitle, isFocused && styles.textFocused]}>
-                    OLED Black (#000000)
-                  </Text>
+                <View style={styles.optionInner}>
+                  <View style={styles.optionHeader}>
+                    {currentTheme === 'oled' ? (
+                      <CheckCircle
+                        size={24}
+                        weight="fill"
+                        color={theme.colors.primary}
+                      />
+                    ) : (
+                      <Circle
+                        size={24}
+                        color={isFocused ? theme.colors.text : theme.colors.textMuted}
+                      />
+                    )}
+                    <Text
+                      style={[
+                        styles.optionTitle,
+                        isFocused && styles.textFocused,
+                      ]}
+                    >
+                      OLED Black (#000000)
+                    </Text>
+                  </View>
                   <Text style={styles.optionDesc}>
-                    Nero puro, contrasto infinito e minimo consumo energetico.
+                    Nero puro, contrasto infinito e minimo consumo energetico su TV OLED.
                   </Text>
                 </View>
               )}
@@ -58,20 +92,42 @@ export const SettingsScreen: React.FC = () => {
 
             <TVFocusable
               onSelect={() => toggleTheme('light')}
-              style={[styles.optionCard, currentTheme === 'light' && styles.optionCardActive]}
+              style={[
+                styles.optionCard,
+                currentTheme === 'light' && styles.optionCardActive,
+              ]}
             >
               {({ isFocused }) => (
-                <View>
-                  <Text style={[styles.optionTitle, isFocused && styles.textFocused]}>
-                    Pure White (#FFFFFF)
-                  </Text>
+                <View style={styles.optionInner}>
+                  <View style={styles.optionHeader}>
+                    {currentTheme === 'light' ? (
+                      <CheckCircle
+                        size={24}
+                        weight="fill"
+                        color={theme.colors.primary}
+                      />
+                    ) : (
+                      <Circle
+                        size={24}
+                        color={isFocused ? theme.colors.text : theme.colors.textMuted}
+                      />
+                    )}
+                    <Text
+                      style={[
+                        styles.optionTitle,
+                        isFocused && styles.textFocused,
+                      ]}
+                    >
+                      Pure White (#FFFFFF)
+                    </Text>
+                  </View>
                   <Text style={styles.optionDesc}>
-                    Tema chiaro ad alta visibilità in ambienti ben illuminati.
+                    Tema chiaro ad alta visibilità per stanze illuminate di giorno.
                   </Text>
                 </View>
               )}
             </TVFocusable>
-          </View>
+          </SpatialNavigationView>
         </View>
 
         {/* AniList Section */}
@@ -83,9 +139,16 @@ export const SettingsScreen: React.FC = () => {
 
           <TVFocusable onSelect={() => {}} style={styles.actionButton}>
             {({ isFocused }) => (
-              <Text style={[styles.actionButtonText, isFocused && styles.textFocused]}>
-                Accedi con codice TV (OAuth)
-              </Text>
+              <View style={styles.buttonInner}>
+                <UserCircle
+                  size={20}
+                  weight={isFocused ? 'fill' : 'regular'}
+                  color={theme.colors.text}
+                />
+                <Text style={[styles.actionButtonText, isFocused && styles.textFocused]}>
+                  Accedi con codice TV (OAuth)
+                </Text>
+              </View>
             )}
           </TVFocusable>
         </View>
@@ -97,22 +160,25 @@ export const SettingsScreen: React.FC = () => {
 
           <TVFocusable onSelect={handleCheckUpdate} style={styles.actionButton}>
             {({ isFocused }) => (
-              <Text style={[styles.actionButtonText, isFocused && styles.textFocused]}>
-                {checkingUpdate ? 'Verifica in corso...' : 'Verifica Aggiornamenti'}
-              </Text>
+              <View style={styles.buttonInner}>
+                <ArrowsClockwise
+                  size={20}
+                  weight={isFocused ? 'bold' : 'regular'}
+                  color={theme.colors.text}
+                />
+                <Text style={[styles.actionButtonText, isFocused && styles.textFocused]}>
+                  {checkingUpdate ? 'Verifica in corso...' : 'Verifica Aggiornamenti'}
+                </Text>
+              </View>
             )}
           </TVFocusable>
         </View>
-      </ScrollView>
-    </View>
+      </SpatialNavigationScrollView>
+    </TVScreen>
   );
 };
 
 const styles = StyleSheet.create((theme) => ({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
   content: {
     paddingHorizontal: theme.spacing.screenHorizontal,
     paddingVertical: theme.spacing.xl,
@@ -152,15 +218,24 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.primary,
     borderWidth: 2,
   },
+  optionInner: {
+    gap: theme.spacing.xs,
+  },
+  optionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   optionTitle: {
     fontSize: theme.typography.subtitle.fontSize,
     fontWeight: 'bold',
     color: theme.colors.text,
-    marginBottom: theme.spacing.xs,
   },
   optionDesc: {
     fontSize: theme.typography.caption.fontSize,
     color: theme.colors.textSecondary,
+    lineHeight: 20,
+    marginTop: theme.spacing.xs,
   },
   textFocused: {
     color: theme.colors.text,
@@ -172,6 +247,11 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing.md,
     borderRadius: theme.radius.sm,
     marginTop: theme.spacing.sm,
+  },
+  buttonInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
   },
   actionButtonText: {
     color: theme.colors.text,

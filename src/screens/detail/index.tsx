@@ -1,60 +1,104 @@
 import React from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { View, Text } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { TVHeader, TVFocusable } from '@/components';
+import { SpatialNavigationScrollView, SpatialNavigationView } from 'react-tv-space-navigation';
+import { Play, ArrowLeft } from 'phosphor-react-native';
+import { TVScreen, TVHeader, TVFocusable } from '@/components';
 
 export const DetailScreen: React.FC = () => {
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string; title?: string }>();
 
   const title = params.title || 'Dettagli Anime';
+  const animeId = params.id || 'anime';
   const episodes = Array.from({ length: 12 }, (_, i) => i + 1);
 
   return (
-    <View style={styles.container}>
+    <TVScreen>
       <TVHeader />
-      <ScrollView contentContainerStyle={styles.content}>
+      <SpatialNavigationScrollView
+        offsetFromStart={40}
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.topActions}>
+          <TVFocusable onSelect={() => router.back()} style={styles.backButton}>
+            {() => (
+              <View style={styles.buttonInner}>
+                <ArrowLeft size={20} color="#FFFFFF" weight="bold" />
+                <Text style={styles.backText}>Torna alla Home</Text>
+              </View>
+            )}
+          </TVFocusable>
+        </View>
+
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.sectionTitle}>Seleziona Episodio</Text>
 
-        <View style={styles.episodesGrid}>
-          {episodes.map((epNum) => (
+        <SpatialNavigationView direction="horizontal" style={styles.episodesGrid}>
+          {episodes.map((epNum, idx) => (
             <TVFocusable
               key={epNum}
+              autoFocus={idx === 0}
               onSelect={() =>
                 router.push({
                   pathname: '/player',
                   params: {
-                    episodeId: `${params.id}-ep-${epNum}`,
-                    animeId: params.id || '',
-                    episodeNumber: epNum,
+                    episodeId: `${animeId}-ep-${epNum}`,
+                    animeId,
+                    episodeNumber: String(epNum),
                   },
                 })
               }
               style={styles.episodeCard}
             >
               {({ isFocused }) => (
-                <Text style={[styles.episodeText, isFocused && styles.episodeTextFocused]}>
-                  Episodio {epNum}
-                </Text>
+                <View style={styles.episodeContent}>
+                  <Play
+                    size={20}
+                    weight="fill"
+                    color={isFocused ? '#FFFFFF' : '#A3A3A3'}
+                  />
+                  <Text
+                    style={[styles.episodeText, isFocused && styles.episodeTextFocused]}
+                  >
+                    Episodio {epNum}
+                  </Text>
+                </View>
               )}
             </TVFocusable>
           ))}
-        </View>
-      </ScrollView>
-    </View>
+        </SpatialNavigationView>
+      </SpatialNavigationScrollView>
+    </TVScreen>
   );
 };
 
 const styles = StyleSheet.create((theme) => ({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
   content: {
     paddingHorizontal: theme.spacing.screenHorizontal,
     paddingVertical: theme.spacing.xl,
+    paddingBottom: theme.spacing.xxl,
+  },
+  topActions: {
+    marginBottom: theme.spacing.lg,
+  },
+  backButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: theme.colors.surface,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radius.sm,
+  },
+  buttonInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  backText: {
+    color: theme.colors.text,
+    fontSize: theme.typography.body.fontSize,
+    fontWeight: '600',
   },
   title: {
     fontSize: theme.typography.hero.fontSize,
@@ -74,12 +118,16 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing.md,
   },
   episodeCard: {
-    width: 160,
+    width: 170,
     height: 90,
     backgroundColor: theme.colors.card,
+    borderRadius: theme.radius.sm,
+  },
+  episodeContent: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: theme.radius.sm,
+    gap: theme.spacing.xs,
   },
   episodeText: {
     fontSize: theme.typography.body.fontSize,
@@ -87,6 +135,7 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: '600',
   },
   episodeTextFocused: {
-    color: theme.colors.text,
+    color: '#FFFFFF',
+    fontWeight: 'bold',
   },
 }));

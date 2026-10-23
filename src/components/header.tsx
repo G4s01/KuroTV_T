@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { House, Gear, Clock } from 'phosphor-react-native';
 import { TVFocusable } from './tv-focusable';
 import { useRouter, usePathname } from 'expo-router';
 
@@ -8,6 +9,7 @@ export const TVHeader: React.FC = () => {
   const router = useRouter();
   const pathname = usePathname();
   const [timeString, setTimeString] = useState('');
+  const { theme } = useUnistyles();
 
   useEffect(() => {
     const updateTime = () => {
@@ -25,7 +27,9 @@ export const TVHeader: React.FC = () => {
     <View style={styles.container}>
       <View style={styles.brandRow}>
         <View style={styles.brandDot} />
-        <Text style={styles.brandTitle}>KURO<Text style={styles.brandAccent}>TV</Text></Text>
+        <Text style={styles.brandTitle}>
+          KURO<Text style={styles.brandAccent}>TV</Text>
+        </Text>
       </View>
 
       <View style={styles.navRow}>
@@ -34,14 +38,25 @@ export const TVHeader: React.FC = () => {
           style={[styles.navButton, pathname === '/' && styles.navButtonActive]}
         >
           {({ isFocused }) => (
-            <Text
-              style={[
-                styles.navText,
-                (isFocused || pathname === '/') && styles.navTextActive,
-              ]}
-            >
-              Home
-            </Text>
+            <View style={styles.navItemContent}>
+              <House
+                size={22}
+                weight={isFocused || pathname === '/' ? 'fill' : 'regular'}
+                color={
+                  isFocused || pathname === '/'
+                    ? theme.colors.text
+                    : theme.colors.textSecondary
+                }
+              />
+              <Text
+                style={[
+                  styles.navText,
+                  (isFocused || pathname === '/') && styles.navTextActive,
+                ]}
+              >
+                Home
+              </Text>
+            </View>
           )}
         </TVFocusable>
 
@@ -50,19 +65,31 @@ export const TVHeader: React.FC = () => {
           style={[styles.navButton, pathname === '/settings' && styles.navButtonActive]}
         >
           {({ isFocused }) => (
-            <Text
-              style={[
-                styles.navText,
-                (isFocused || pathname === '/settings') && styles.navTextActive,
-              ]}
-            >
-              Impostazioni
-            </Text>
+            <View style={styles.navItemContent}>
+              <Gear
+                size={22}
+                weight={isFocused || pathname === '/settings' ? 'fill' : 'regular'}
+                color={
+                  isFocused || pathname === '/settings'
+                    ? theme.colors.text
+                    : theme.colors.textSecondary
+                }
+              />
+              <Text
+                style={[
+                  styles.navText,
+                  (isFocused || pathname === '/settings') && styles.navTextActive,
+                ]}
+              >
+                Impostazioni
+              </Text>
+            </View>
           )}
         </TVFocusable>
       </View>
 
       <View style={styles.clockContainer}>
+        <Clock size={18} color={theme.colors.textMuted} weight="bold" />
         <Text style={styles.clockText}>{timeString}</Text>
       </View>
     </View>
@@ -111,6 +138,11 @@ const styles = StyleSheet.create((theme) => ({
   navButtonActive: {
     backgroundColor: theme.colors.surfaceSubtle,
   },
+  navItemContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   navText: {
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.textSecondary,
@@ -120,6 +152,9 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.text,
   },
   clockContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
     paddingHorizontal: theme.spacing.md,
   },
   clockText: {

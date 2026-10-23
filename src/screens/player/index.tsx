@@ -2,7 +2,8 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { TVFocusable } from '@/components';
+import { ArrowLeft, TelevisionSimple } from 'phosphor-react-native';
+import { TVScreen, TVFocusable } from '@/components';
 
 export const PlayerScreen: React.FC = () => {
   const router = useRouter();
@@ -13,22 +14,30 @@ export const PlayerScreen: React.FC = () => {
   }>();
 
   return (
-    <View style={styles.container}>
+    <TVScreen style={styles.container}>
       <View style={styles.videoPlaceholder}>
+        <TelevisionSimple size={64} color="#E50914" weight="duotone" />
         <Text style={styles.playingTitle}>
           In Riproduzione: Episodio {params.episodeNumber || '1'}
         </Text>
-        <Text style={styles.subtitle}>Player nativo 60fps ExoPlayer (Fase successiva)</Text>
+        <Text style={styles.subtitle}>
+          Player nativo 60fps ExoPlayer (Fase successiva)
+        </Text>
 
-        <TVFocusable onSelect={() => router.back()} style={styles.backButton}>
-          {({ isFocused }) => (
-            <Text style={[styles.backText, isFocused && styles.backTextFocused]}>
-              ⬅ Torna Indietro
-            </Text>
+        <TVFocusable
+          autoFocus
+          onSelect={() => router.back()}
+          style={styles.backButton}
+        >
+          {() => (
+            <View style={styles.buttonInner}>
+              <ArrowLeft size={20} color="#FFFFFF" weight="bold" />
+              <Text style={styles.backText}>Torna Indietro</Text>
+            </View>
           )}
         </TVFocusable>
       </View>
-    </View>
+    </TVScreen>
   );
 };
 
@@ -43,17 +52,17 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     padding: theme.spacing.xxl,
+    gap: theme.spacing.md,
   },
   playingTitle: {
     fontSize: theme.typography.title.fontSize,
     fontWeight: 'bold',
     color: '#FFFFFF',
-    marginBottom: theme.spacing.md,
   },
   subtitle: {
     fontSize: theme.typography.body.fontSize,
     color: '#A0A0A0',
-    marginBottom: theme.spacing.xl,
+    marginBottom: theme.spacing.md,
   },
   backButton: {
     backgroundColor: theme.colors.surface,
@@ -61,12 +70,14 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing.md,
     borderRadius: theme.radius.sm,
   },
+  buttonInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   backText: {
     color: '#FFFFFF',
     fontSize: theme.typography.body.fontSize,
     fontWeight: '600',
-  },
-  backTextFocused: {
-    color: '#FFFFFF',
   },
 }));

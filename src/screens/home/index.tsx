@@ -1,8 +1,13 @@
 import React from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { View, Text } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
-import { TVHeader, AnimeCard, TVFocusable } from '@/components';
+import {
+  SpatialNavigationScrollView,
+  SpatialNavigationView,
+} from 'react-tv-space-navigation';
+import { Play, Info } from 'phosphor-react-native';
+import { TVScreen, TVHeader, AnimeCard, TVFocusable } from '@/components';
 import { AnimeItem } from '@/types';
 
 const MOCK_FEATURED: AnimeItem = {
@@ -11,7 +16,7 @@ const MOCK_FEATURED: AnimeItem = {
   synopsis:
     'Dopo gli eventi travolgenti dell’isola di Jeju, Sung Jinwoo continua la sua ascesa come il Cacciatore più potente dell’umanità.',
   thumbnail: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=800',
-  genres: ['Azione', 'Fantasy'],
+  genres: ['Azione', 'Fantasy', 'Soprannaturale'],
   link: '/play/solo-leveling',
 };
 
@@ -44,6 +49,13 @@ const MOCK_ANIME_LIST: AnimeItem[] = [
     genres: ['Azione', 'Mistero'],
     link: '/play/attack-on-titan',
   },
+  {
+    id: 'chainsaw-man',
+    title: 'Chainsaw Man',
+    thumbnail: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=400',
+    genres: ['Azione', 'Splatter'],
+    link: '/play/chainsaw-man',
+  },
 ];
 
 export const HomeScreen: React.FC = () => {
@@ -57,9 +69,12 @@ export const HomeScreen: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <TVScreen>
       <TVHeader />
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <SpatialNavigationScrollView
+        offsetFromStart={40}
+        contentContainerStyle={styles.scrollContent}
+      >
         {/* Hero Section */}
         <View style={styles.heroSection}>
           <Text style={styles.heroBadge}>IN PRIMA VISIONE</Text>
@@ -70,13 +85,15 @@ export const HomeScreen: React.FC = () => {
 
           <View style={styles.heroActions}>
             <TVFocusable
+              autoFocus
               onSelect={() => handleSelectAnime(MOCK_FEATURED)}
               style={styles.heroPlayButton}
             >
-              {({ isFocused }) => (
-                <Text style={[styles.heroPlayText, isFocused && styles.heroPlayTextFocused]}>
-                  ▶ Guarda Ora
-                </Text>
+              {() => (
+                <View style={styles.heroButtonContent}>
+                  <Play size={22} weight="fill" color="#FFFFFF" />
+                  <Text style={styles.heroPlayText}>Guarda Ora</Text>
+                </View>
               )}
             </TVFocusable>
 
@@ -84,34 +101,37 @@ export const HomeScreen: React.FC = () => {
               onSelect={() => handleSelectAnime(MOCK_FEATURED)}
               style={styles.heroDetailButton}
             >
-              {({ isFocused }) => (
-                <Text style={[styles.heroDetailText, isFocused && styles.heroDetailTextFocused]}>
-                  Dettagli
-                </Text>
+              {() => (
+                <View style={styles.heroButtonContent}>
+                  <Info size={22} weight="bold" color="#FFFFFF" />
+                  <Text style={styles.heroDetailText}>Dettagli</Text>
+                </View>
               )}
             </TVFocusable>
           </View>
         </View>
 
-        {/* Ultimi Episodi Row */}
+        {/* Ultimi Episodi Row with SpatialNavigationScrollView */}
         <View style={styles.rowSection}>
           <Text style={styles.rowTitle}>Ultimi Episodi Aggiunti</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cardsRow}>
-            {MOCK_ANIME_LIST.map((item) => (
-              <AnimeCard key={item.id} item={item} onSelect={handleSelectAnime} />
-            ))}
-          </ScrollView>
+          <SpatialNavigationScrollView
+            horizontal
+            offsetFromStart={56}
+            style={styles.cardsScrollView}
+          >
+            <SpatialNavigationView direction="horizontal" style={styles.cardsRow}>
+              {MOCK_ANIME_LIST.map((item) => (
+                <AnimeCard key={item.id} item={item} onSelect={handleSelectAnime} />
+              ))}
+            </SpatialNavigationView>
+          </SpatialNavigationScrollView>
         </View>
-      </ScrollView>
-    </View>
+      </SpatialNavigationScrollView>
+    </TVScreen>
   );
 };
 
 const styles = StyleSheet.create((theme) => ({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
   scrollContent: {
     paddingBottom: theme.spacing.xxl,
   },
@@ -145,6 +165,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     gap: theme.spacing.md,
   },
+  heroButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   heroPlayButton: {
     backgroundColor: theme.colors.primary,
     paddingHorizontal: theme.spacing.xl,
@@ -155,9 +180,6 @@ const styles = StyleSheet.create((theme) => ({
     color: '#FFFFFF',
     fontSize: theme.typography.body.fontSize,
     fontWeight: 'bold',
-  },
-  heroPlayTextFocused: {
-    color: '#FFFFFF',
   },
   heroDetailButton: {
     backgroundColor: theme.colors.surface,
@@ -170,9 +192,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.body.fontSize,
     fontWeight: '600',
   },
-  heroDetailTextFocused: {
-    color: theme.colors.text,
-  },
   rowSection: {
     paddingLeft: theme.spacing.screenHorizontal,
     marginTop: theme.spacing.lg,
@@ -182,6 +201,9 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: 'bold',
     color: theme.colors.text,
     marginBottom: theme.spacing.md,
+  },
+  cardsScrollView: {
+    overflow: 'visible',
   },
   cardsRow: {
     flexDirection: 'row',

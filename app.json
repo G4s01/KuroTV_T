@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "kurotv",
     "userInterfaceStyle": "dark",
-    "isTV": true,
     "android": {
       "package": "com.kurotv.app",
       "adaptiveIcon": {
@@ -28,6 +27,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withTVOrientation",
       [
         "@react-native-tvos/config-tv",
         {
@@ -48,7 +48,9 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "isTV": true
     }
   }
 }
-

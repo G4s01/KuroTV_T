@@ -2,9 +2,15 @@ import '@/theme';
 import React, { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { SpatialNavigation, SpatialNavigationRoot } from 'react-tv-space-navigation';
-import { Platform } from 'react-native';
+import {
+  Directions,
+  SpatialNavigation,
+  SpatialNavigationDeviceTypeProvider,
+} from 'react-tv-space-navigation';
+import { Platform, TVEventHandler } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { UnistylesRuntime } from 'react-native-unistyles';
+import { AppStorage, StorageKeys } from '@/services';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -17,22 +23,28 @@ const queryClient = new QueryClient({
 
 export default function RootLayout() {
   useEffect(() => {
-    // Configure default spatial navigation controls for TV remote
+    // Restore persisted theme on app launch
+    const savedTheme = AppStorage.getString(StorageKeys.THEME_MODE);
+    if (savedTheme === 'oled' || savedTheme === 'light') {
+      UnistylesRuntime.setTheme(savedTheme);
+    }
+
+    // Configure Spatial Navigation remote control
     if (Platform.OS === 'web') {
-      // In web browser, map keyboard arrows to spatial navigation
+      const webKeyMapping: Record<string, Directions> = {
+        ArrowRight: Directions.RIGHT,
+        ArrowLeft: Directions.LEFT,
+        ArrowUp: Directions.UP,
+        ArrowDown: Directions.DOWN,
+        Enter: Directions.ENTER,
+      };
+
       SpatialNavigation.configureRemoteControl({
         remoteControlSubscriber: (callback) => {
-          const mapping: Record<string, string> = {
-            ArrowRight: 'RIGHT',
-            ArrowLeft: 'LEFT',
-            ArrowUp: 'UP',
-            ArrowDown: 'DOWN',
-            Enter: 'ENTER',
-          };
           const listener = (event: KeyboardEvent) => {
-            const dir = mapping[event.code];
+            const dir = webKeyMapping[event.code];
             if (dir) {
-              callback(dir as any);
+              callback(dir);
             }
           };
           window.addEventListener('keydown', listener);
@@ -42,12 +54,40 @@ export default function RootLayout() {
           window.removeEventListener('keydown', listener as any);
         },
       });
+    } else {
+      // Native Android TV & tvOS remote control integration
+      const nativeKeyMapping: Record<string, Directions> = {
+        right: Directions.RIGHT,
+        left: Directions.LEFT,
+        up: Directions.UP,
+        down: Directions.DOWN,
+        select: Directions.ENTER,
+      };
+
+      SpatialNavigation.configureRemoteControl({
+        remoteControlSubscriber: (callback) => {
+          const subscription = TVEventHandler?.addListener?.((event: any) => {
+            if (!event) return;
+            // In react-native-tvos: eventKeyAction 0 is ACTION_DOWN
+            if (event.eventKeyAction === 0 || event.eventKeyAction === undefined) {
+              const dir = nativeKeyMapping[event.eventType];
+              if (dir) {
+                callback(dir);
+              }
+            }
+          });
+          return subscription;
+        },
+        remoteControlUnsubscriber: (subscription) => {
+          subscription?.remove?.();
+        },
+      });
     }
   }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <SpatialNavigationRoot>
+      <SpatialNavigationDeviceTypeProvider>
         <StatusBar hidden />
         <Stack
           screenOptions={{
@@ -61,8 +101,7 @@ export default function RootLayout() {
           <Stack.Screen name="player" />
           <Stack.Screen name="settings" />
         </Stack>
-      </SpatialNavigationRoot>
+      </SpatialNavigationDeviceTypeProvider>
     </QueryClientProvider>
   );
 }
-
