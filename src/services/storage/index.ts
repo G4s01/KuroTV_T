@@ -66,6 +66,7 @@ export const StorageKeys = {
   ANILIST_TOKEN: 'auth.anilistToken',
   AUTOPLAY_NEXT: 'player.autoplayNext',
   DEFAULT_SERVER: 'player.defaultServer',
+  UPDATE_MANIFEST_URL: 'settings.updateManifestUrl',
 } as const;
 
 export type EndingThreshold = 90 | 60 | 30 | 0;
@@ -254,6 +255,14 @@ export const AppStorage = {
         tld: cleanTld,
       });
     }
+  },
+
+  getUpdateManifestUrl: (): string | undefined => {
+    return AppStorage.getString(StorageKeys.UPDATE_MANIFEST_URL);
+  },
+
+  setUpdateManifestUrl: (url: string): void => {
+    AppStorage.setString(StorageKeys.UPDATE_MANIFEST_URL, url.trim());
   },
 
   // ----------------------------------------------------

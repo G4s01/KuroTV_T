@@ -17,11 +17,11 @@ import {
   Backspace,
   XCircle,
 } from 'phosphor-react-native';
-import { TVScreen, TVFocusable } from '@/components';
+import { TVScreen, TVFocusable, UpdateModal } from '@/components';
 import {
   AppStorage,
   UpdaterService,
-  AppRelease,
+  type UpdateManifest,
   type EndingThreshold,
   type PreferredQuality,
 } from '@/services';
@@ -34,6 +34,8 @@ export const SettingsScreen: React.FC = () => {
   const [settings, setSettings] = useState(() => AppStorage.getSettings());
   const [updateStatus, setUpdateStatus] = useState<string>('Nessun controllo effettuato');
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateManifest | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [showManualTld, setShowManualTld] = useState<boolean>(false);
   const [customTldInput, setCustomTldInput] = useState<string>('');
@@ -87,12 +89,18 @@ export const SettingsScreen: React.FC = () => {
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateStatus('Ricerca aggiornamenti in corso...');
-    const release: AppRelease | null = await UpdaterService.checkForUpdates('1.0.0');
+    const result = await UpdaterService.checkForUpdates();
     setCheckingUpdate(false);
-    if (release) {
-      setUpdateStatus(`Nuova versione disponibile: v${release.version}`);
+    if (result.isUpdateAvailable && result.manifest) {
+      setUpdateStatus(
+        `Nuova versione disponibile: v${result.manifest.version} (Build ${result.manifest.versionCode})`
+      );
+      setAvailableUpdate(result.manifest);
+      setShowUpdateModal(true);
+    } else if (result.error) {
+      setUpdateStatus(`Errore verifica: ${result.error}`);
     } else {
-      setUpdateStatus('KuroTV è aggiornato all’ultima versione (v1.0.0)');
+      setUpdateStatus(`KuroTV è aggiornato all’ultima versione (v${result.currentVersion})`);
     }
   };
 
@@ -623,7 +631,7 @@ export const SettingsScreen: React.FC = () => {
             <Text style={styles.sectionTitle}>Informazioni Versione & Aggiornamenti</Text>
           </View>
           <Text style={styles.statusText}>
-            KuroTV v1.0.0 (Android TV Edition) • Expo SDK 58 • ExoPlayer
+            {`KuroTV v${UpdaterService.getCurrentVersion()} (Build ${UpdaterService.getCurrentVersionCode()}) • Android TV Edition • Expo SDK 58`}
           </Text>
           <Text style={styles.statusText}>{updateStatus}</Text>
 
@@ -643,6 +651,11 @@ export const SettingsScreen: React.FC = () => {
           </TVFocusable>
         </View>
       </SpatialNavigationScrollView>
+      <UpdateModal
+        visible={showUpdateModal}
+        manifest={availableUpdate}
+        onClose={() => setShowUpdateModal(false)}
+      />
     </TVScreen>
   );
 };

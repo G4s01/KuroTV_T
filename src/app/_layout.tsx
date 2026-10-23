@@ -1,5 +1,5 @@
 import '@/theme';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -10,7 +10,8 @@ import {
 import { Platform, TVEventHandler } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { UnistylesRuntime } from 'react-native-unistyles';
-import { AppStorage, StorageKeys } from '@/services';
+import { AppStorage, StorageKeys, UpdaterService, type UpdateManifest } from '@/services';
+import { UpdateModal } from '@/components';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,12 +23,27 @@ const queryClient = new QueryClient({
 });
 
 export default function RootLayout() {
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateManifest | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+
   useEffect(() => {
     // Restore persisted theme on app launch
     const savedTheme = AppStorage.getString(StorageKeys.THEME_MODE);
     if (savedTheme === 'oled' || savedTheme === 'light') {
       UnistylesRuntime.setTheme(savedTheme);
     }
+
+    // Silent OTA update check on launch
+    UpdaterService.checkForUpdates()
+      .then((result) => {
+        if (result.isUpdateAvailable && result.manifest) {
+          setAvailableUpdate(result.manifest);
+          setShowUpdateModal(true);
+        }
+      })
+      .catch((err) => {
+        console.warn('[RootLayout] Silent update check warning:', err?.message || err);
+      });
 
     // Configure Spatial Navigation remote control
     if (Platform.OS === 'web') {
@@ -104,6 +120,11 @@ export default function RootLayout() {
           <Stack.Screen name="favorites" />
           <Stack.Screen name="history" />
         </Stack>
+        <UpdateModal
+          visible={showUpdateModal}
+          manifest={availableUpdate}
+          onClose={() => setShowUpdateModal(false)}
+        />
       </SpatialNavigationDeviceTypeProvider>
     </QueryClientProvider>
   );

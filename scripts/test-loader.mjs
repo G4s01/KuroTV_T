@@ -15,11 +15,20 @@ function isFile(p) {
 export async function resolve(specifier, context, nextResolve) {
   let target = specifier;
 
-  // Handle react-native-mmkv mock in test environment
-  if (specifier === 'react-native-mmkv') {
+  // Handle mocks in test environment
+  const mocks = {
+    'react-native-mmkv': 'scripts/mocks/react-native-mmkv.mjs',
+    'expo-constants': 'scripts/mocks/expo-constants.mjs',
+    'expo-file-system': 'scripts/mocks/expo-file-system.mjs',
+    'expo-file-system/legacy': 'scripts/mocks/expo-file-system.mjs',
+    'expo-intent-launcher': 'scripts/mocks/expo-intent-launcher.mjs',
+    'react-native': 'scripts/mocks/react-native.mjs',
+  };
+
+  if (specifier in mocks) {
     return {
       shortCircuit: true,
-      url: pathToFileURL(fsResolve(BASE_DIR, 'scripts/mocks/react-native-mmkv.mjs')).href,
+      url: pathToFileURL(fsResolve(BASE_DIR, mocks[specifier])).href,
     };
   }
 
