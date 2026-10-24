@@ -10,6 +10,11 @@ e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/)
 
 
 
+
+## [1.0.6] - 2026-10-24
+
+Miglioramenti UI
+
 ## [1.0.5] - 2026-10-24
 
 - Mismatch hardware keyevents from MainActivity and configure spatial navigation at module load
