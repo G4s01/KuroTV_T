@@ -9,6 +9,15 @@ e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/)
 
 
 
+
+## [1.0.5] - 2026-10-24
+
+- Mismatch hardware keyevents from MainActivity and configure spatial navigation at module load
+
+### Dettagli Tecnici
+- Ottimizzato per Android TV / Leanback launcher
+- Supporto flussi multi-bitrate HLS ed ExoPlayer
+
 ## [1.0.4] - 2026-10-23
 
 - feat(emulator): default emulator window scale to 0.7 for desktop testing

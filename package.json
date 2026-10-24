@@ -1,14 +1,16 @@
 {
   "name": "kurotv",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --import ./scripts/register-loader.mjs --experimental-strip-types --test tests/*.test.ts",
+    "test": "node --import ./scripts/register-loader.mjs --experimental-strip-types --test tests/*.test.ts tests/e2e-requirements/*.test.ts",
     "tv:emulator": "env QT_QPA_PLATFORM=xcb emulator @KuroTV_Emulator -gpu swiftshader -scale 0.7",
+    "tv:build": "cd android && ./gradlew assembleRelease",
+    "tv:deploy": "rm -rf android/app/build/intermediates/assets/release android/app/build/generated/assets/react/release/index.android.bundle android/app/build/generated/assets/createBundleReleaseJsAndAssets && cd android && ./gradlew installRelease && adb shell am start -n com.kurotv.app/.MainActivity",
     "tv:install": "adb install -r android/app/build/outputs/apk/release/app-release.apk && adb shell am start -n com.kurotv.app/.MainActivity",
     "tv:start": "adb shell am start -n com.kurotv.app/.MainActivity"
   },
