@@ -11,6 +11,9 @@ e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/)
 
 
 
+
+## [1.0.7] - 2026-10-24
+
 ## [1.0.6] - 2026-10-24
 
 Miglioramenti UI
