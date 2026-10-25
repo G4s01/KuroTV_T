@@ -5,7 +5,22 @@ Tutte le modifiche degne di nota a questo progetto saranno documentate in questo
 Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
-## [1.0.10] - 2026-10-24
+## [1.0.11] - 2026-10-25
+
+- Aggiornamento e miglioramenti prestazionali per KuroTV Android TV.
+
+### Dettagli Tecnici
+- Ottimizzato per Android TV / Leanback launcher
+- Supporto flussi multi-bitrate HLS ed ExoPlayer
+
+## [1.0.10] - 2026-10-25
+
+- **feat(theme)**: Nuovo motore di personalizzazione tema TV-First con 6 ruoli cromatici completi e modifica HEX via tastiera TV.
+- **feat(theme)**: Palette modale non invasiva con campioni colore ad alto contrasto e ripristino valori predefiniti per singolo tema.
+- **feat(theme)**: Nuovi temi 'Pikachu' ad alto contrasto per modalità OLED Dark e Pure White Light.
+- **feat(ui)**: Nuova icona vettoriale SVG SunMoon con geometria parziale sole radiante e mezzaluna crescente.
+- **refactor(focus)**: Standardizzazione bordo focus a 2px (`focusRing`) su tutti i componenti con prevenzione sdoppiamenti (`noOuterBorderFocused`) e azzeramento jitter di layout.
+- **docs**: Riorganizzazione sintetica e moderna del README, aggiornamento linee guida AGENTS.md e contratti di navigazione spaziale.
 
 ## [1.0.9] - 2026-10-24
 
