@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Platform, DeviceEventEmitter } from 'react-native';
+import { Image } from 'expo-image';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter, usePathname } from 'expo-router';
 import Animated, {
@@ -16,7 +17,11 @@ import {
   Gear,
   IconProps,
 } from 'phosphor-react-native';
-import { SpatialNavigationFocusableView } from 'react-tv-space-navigation';
+import {
+  SpatialNavigationFocusableView,
+  SpatialNavigationView,
+  SpatialNavigationNodeRef,
+} from 'react-tv-space-navigation';
 
 interface SidebarItem {
   key: string;
@@ -43,11 +48,20 @@ export const TVSidebar: React.FC = () => {
 
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const blurTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const itemRefs = useRef<(SpatialNavigationNodeRef | null)[]>([]);
 
   const isExpanded = focusedIndex !== null;
 
+  const currentActiveIndex = SIDEBAR_ITEMS.findIndex((item) =>
+    item.route === '/'
+      ? pathname === '/' || pathname === '/index' || pathname === ''
+      : pathname.startsWith(item.route)
+  );
+  const activeIndex = currentActiveIndex >= 0 ? currentActiveIndex : 0;
+
   const widthAnim = useSharedValue(COLLAPSED_WIDTH);
   const opacityAnim = useSharedValue(0);
+  const brandHeightAnim = useSharedValue(52);
 
   React.useEffect(() => {
     widthAnim.value = withTiming(isExpanded ? EXPANDED_WIDTH : COLLAPSED_WIDTH, {
@@ -57,12 +71,32 @@ export const TVSidebar: React.FC = () => {
     opacityAnim.value = withTiming(isExpanded ? 1 : 0, {
       duration: 200,
     });
-  }, [isExpanded, widthAnim, opacityAnim]);
+    brandHeightAnim.value = withTiming(isExpanded ? 138 : 52, {
+      duration: 220,
+      easing: Easing.bezier(0.25, 0.1, 0.25, 1),
+    });
+  }, [isExpanded, widthAnim, opacityAnim, brandHeightAnim]);
+
+  React.useEffect(() => {
+    return () => {
+      if (blurTimeoutRef.current) {
+        clearTimeout(blurTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const handleItemFocus = (index: number) => {
     if (blurTimeoutRef.current) {
       clearTimeout(blurTimeoutRef.current);
       blurTimeoutRef.current = null;
+    }
+    if (focusedIndex === null && index !== activeIndex) {
+      // Returned from content section to sidebar: redirect focus to active route
+      const target = itemRefs.current[activeIndex];
+      if (target && typeof target.focus === 'function') {
+        itemRefs.current[activeIndex]?.focus();
+        return;
+      }
     }
     setFocusedIndex(index);
   };
@@ -80,6 +114,16 @@ export const TVSidebar: React.FC = () => {
         : pathname.startsWith(route);
     if (!isCurrent) {
       router.replace(route as any);
+    } else {
+      setFocusedIndex(null);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' })
+        );
+      } else if (typeof DeviceEventEmitter.emit === 'function') {
+        DeviceEventEmitter.emit('onHWKeyEvent', { eventType: 'right', eventKeyAction: 0 });
+        DeviceEventEmitter.emit('onHWKeyEvent', { eventType: 'right', eventKeyAction: 1 });
+      }
     }
   };
 
@@ -95,6 +139,10 @@ export const TVSidebar: React.FC = () => {
     opacity: opacityAnim.value,
   }));
 
+  const brandAnimatedStyle = useAnimatedStyle(() => ({
+    height: brandHeightAnim.value,
+  }));
+
   return (
     <>
       {/* Dimmed backdrop when sidebar expands */}
@@ -105,18 +153,18 @@ export const TVSidebar: React.FC = () => {
 
       {/* Collapsible Sidebar Container */}
       <Animated.View style={[styles.container, sidebarAnimatedStyle]}>
-        {/* Brand Header */}
-        <View style={styles.brandRow}>
-          <View style={styles.brandDot} />
-          <Animated.View style={[styles.brandTextContainer, labelAnimatedStyle]}>
-            <Text numberOfLines={1} style={styles.brandTitle}>
-              KURO<Text style={styles.brandAccent}>TV</Text>
-            </Text>
-          </Animated.View>
-        </View>
+        {/* Brand Header: tv-banner logo wrapped and proportioned to buttons below */}
+        <Animated.View style={[styles.brandWrapper, brandAnimatedStyle]}>
+          <Image
+            source={require('../../assets/images/tv-banner.png')}
+            style={styles.brandBanner}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+          />
+        </Animated.View>
 
         {/* Navigation Items */}
-        <View style={styles.itemsList}>
+        <SpatialNavigationView direction="vertical" style={styles.itemsList}>
           {SIDEBAR_ITEMS.map((item, index) => {
             const isRouteActive =
               item.route === '/'
@@ -126,6 +174,9 @@ export const TVSidebar: React.FC = () => {
             return (
               <SpatialNavigationFocusableView
                 key={item.key}
+                ref={(node) => {
+                  itemRefs.current[index] = node;
+                }}
                 onFocus={() => handleItemFocus(index)}
                 onBlur={() => handleItemBlur(index)}
                 onSelect={() => handleItemSelect(item.route)}
@@ -136,10 +187,11 @@ export const TVSidebar: React.FC = () => {
               >
                 {({ isFocused }) => {
                   const Icon = item.icon;
+                  const isItemFocused = isFocused && isExpanded;
                   // Phosphor icon transitions from regular to fill on D-Pad focus
-                  const iconWeight = isFocused ? 'fill' : 'regular';
-                  const iconColor = isFocused
-                    ? '#FFFFFF'
+                  const iconWeight = isItemFocused ? 'fill' : 'regular';
+                  const iconColor = isItemFocused
+                    ? theme.colors.text
                     : isRouteActive
                     ? theme.colors.primary
                     : theme.colors.textSecondary;
@@ -148,8 +200,8 @@ export const TVSidebar: React.FC = () => {
                     <View
                       style={[
                         styles.navItem,
-                        isRouteActive && styles.navItemRouteActive,
-                        isFocused && styles.navItemFocused,
+                        isRouteActive && isExpanded && styles.navItemRouteActive,
+                        isItemFocused && styles.navItemFocused,
                       ]}
                     >
                       {/* Active Left Indicator Bar */}
@@ -164,7 +216,7 @@ export const TVSidebar: React.FC = () => {
                           numberOfLines={1}
                           style={[
                             styles.navLabel,
-                            (isFocused || isRouteActive) && styles.navLabelActive,
+                            (isItemFocused || isRouteActive) && styles.navLabelActive,
                           ]}
                         >
                           {item.label}
@@ -176,7 +228,7 @@ export const TVSidebar: React.FC = () => {
               </SpatialNavigationFocusableView>
             );
           })}
-        </View>
+        </SpatialNavigationView>
       </Animated.View>
     </>
   );
@@ -189,7 +241,7 @@ const styles = StyleSheet.create((theme) => ({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: theme.name === 'light' ? 'rgba(0, 0, 0, 0.45)' : 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: theme.colors.overlay,
     zIndex: 90,
   },
   container: {
@@ -197,7 +249,7 @@ const styles = StyleSheet.create((theme) => ({
     top: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: theme.name === 'light' ? '#F7F7F7' : '#0A0A0A',
+    backgroundColor: theme.colors.background,
     borderRightWidth: 1,
     borderRightColor: theme.colors.border,
     zIndex: 100,
@@ -206,34 +258,24 @@ const styles = StyleSheet.create((theme) => ({
     overflow: 'hidden',
   },
   brandRow: {
-    height: 48,
-    flexDirection: 'row',
+    height: 54,
     alignItems: 'center',
-    paddingLeft: 26,
-    marginBottom: theme.spacing.xxl,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    marginBottom: theme.spacing.xl,
   },
-  brandDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: theme.colors.primary,
-    shadowColor: theme.colors.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-    elevation: 6,
+  brandWrapper: {
+    marginHorizontal: 8,
+    borderRadius: theme.radius.md,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: theme.spacing.xl,
+    backgroundColor: '#000000',
   },
-  brandTextContainer: {
-    marginLeft: 18,
-  },
-  brandTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    letterSpacing: 2,
-    color: theme.colors.text,
-  },
-  brandAccent: {
-    color: theme.colors.primary,
+  brandBanner: {
+    width: '100%',
+    height: '100%',
   },
   itemsList: {
     gap: theme.spacing.md,
@@ -249,16 +291,16 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: 'transparent',
   },
   navItemRouteActive: {
-    backgroundColor: theme.name === 'light' ? 'rgba(0, 0, 0, 0.05)' : 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   navItemFocused: {
     backgroundColor: theme.colors.focusCard,
     borderColor: theme.colors.focusRing,
-    shadowColor: theme.colors.focusRing,
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 8,
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
   },
   activeBar: {
     position: 'absolute',
@@ -271,6 +313,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   iconContainer: {
     width: 32,
+    marginLeft: -10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -282,6 +325,7 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: '600',
     color: theme.colors.textSecondary,
     letterSpacing: 0.5,
+    textTransform: 'uppercase',
   },
   navLabelActive: {
     color: theme.colors.text,

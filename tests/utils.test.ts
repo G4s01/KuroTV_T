@@ -156,6 +156,17 @@ describe('Scraper Utilities', () => {
         extractSlugFromUrl('/play/frieren.456/ep-12'),
         'frieren.456'
       );
+      // Alphanumeric episode hash e.g. /play/tokyo-revengers.../5gG6TI7Lgq
+      assert.strictEqual(
+        extractSlugFromUrl(
+          'https://www.animeworld.so/play/tokyo-revengers-war-of-the-three-titan-arc-ita.QrTnb/5gG6TI7Lgq',
+        ),
+        'tokyo-revengers-war-of-the-three-titan-arc-ita.QrTnb',
+      );
+      assert.strictEqual(
+        extractSlugFromUrl('/anime/chainsaw-man.cm12'),
+        'chainsaw-man.cm12',
+      );
     });
 
     it('should resolve relative URLs against base URL', () => {

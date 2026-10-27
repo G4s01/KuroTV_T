@@ -62,6 +62,37 @@ describe('AnimeWorldScraperService', () => {
     assert.strictEqual(result.items[0].id, 'solo-leveling.abc');
   });
 
+  it('should forward AbortSignal to httpClient.getPage in searchAnime', async () => {
+    const client = new HttpClient();
+    let receivedSignal: AbortSignal | undefined;
+
+    client.getPage = async (_url, _params, signal) => {
+      receivedSignal = signal;
+      if (signal?.aborted) {
+        const error = new Error('canceled');
+        error.name = 'CanceledError';
+        throw error;
+      }
+      return '<div class="film-list"></div>';
+    };
+
+    const scraper = new AnimeWorldScraperService(client);
+    const controller = new AbortController();
+    await scraper.searchAnime('Naruto', controller.signal);
+
+    assert.ok(receivedSignal);
+    assert.strictEqual(receivedSignal, controller.signal);
+
+    // Verify cancellation behavior
+    controller.abort();
+    await assert.rejects(
+      async () => {
+        await scraper.searchAnime('Naruto', controller.signal);
+      },
+      (err: any) => err.name === 'CanceledError'
+    );
+  });
+
   it('should fetch and parse detail through scraper', async () => {
     const client = new HttpClient();
     client.getPage = async () => `
@@ -91,6 +122,38 @@ describe('AnimeWorldScraperService', () => {
     assert.strictEqual(detail.anilistId, 151807);
     assert.strictEqual(detail.episodes.length, 1);
     assert.strictEqual(detail.episodes[0].dataId, '101');
+  });
+
+  it('should throw an error in getAnimeDetail when network request fails instead of returning null', async () => {
+    const client = new HttpClient();
+    client.getPage = async () => {
+      throw new Error('Network 404 Not Found');
+    };
+
+    const scraper = new AnimeWorldScraperService(client);
+    await assert.rejects(
+      async () => {
+        await scraper.getAnimeDetail('missing-anime-slug');
+      },
+      {
+        name: 'Error',
+        message: /Network 404 Not Found/,
+      },
+    );
+  });
+
+  it('should throw an error in getAnimeDetail when animeIdOrUrl is empty', async () => {
+    const client = new HttpClient();
+    const scraper = new AnimeWorldScraperService(client);
+    await assert.rejects(
+      async () => {
+        await scraper.getAnimeDetail('');
+      },
+      {
+        name: 'Error',
+        message: /animeIdOrUrl is required/,
+      },
+    );
   });
 
   it('should resolve episode video with priority Server 9', async () => {

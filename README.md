@@ -1,161 +1,128 @@
-# 📺 KuroTV — Client Android TV per Anime Streaming
+<div align="center">
+
+# 📺 KuroTV
+### Il client Android TV open-source per lo streaming di anime dal divano
 
 [![Expo SDK](https://img.shields.io/badge/Expo_SDK-58.0-000000.svg?logo=expo)](https://expo.dev)
-[![React Native TVOS](https://img.shields.io/badge/react--native--tvos-0.88.0-blue.svg)](https://github.com/react-native-tvos/react-native-tvos)
-[![Unistyles](https://img.shields.io/badge/Unistyles-3.6.0-purple.svg)](https://unistyl.es)
-[![Tests](https://img.shields.io/badge/Tests-133%2F133_Passing-brightgreen.svg)]()
-[![Platform](https://img.shields.io/badge/Platform-Android_TV_Leanback-green.svg)]()
+[![React Native TVOS](https://img.shields.io/badge/react--native--tvos-0.88.0-2563EB.svg)](https://github.com/react-native-tvos/react-native-tvos)
+[![Unistyles](https://img.shields.io/badge/Unistyles-3.6.0-7C3AED.svg)](https://unistyl.es)
+[![Tests](https://img.shields.io/badge/Tests-411%2F411_Passing-10B981.svg)]()
+[![Platform](https://img.shields.io/badge/Platform-Android_TV_Leanback-059669.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-E50914.svg)](LICENSE)
 
-**KuroTV** è un'applicazione open source progettata fin dalle fondamenta per **Android TV** e display da salotto. Offre un'esperienza di streaming anime fluida, elegante e concepita specificamente per il telecomando TV (D-Pad), senza emulazioni touch o cursori mouse.
+*Concepito e sviluppato da zero **esclusivamente per schermi TV e telecomando D-Pad**.*  
+*Nessun cursore mouse, nessuna simulazione touch: solo pura esperienza leanback a 60/120 FPS.*
 
 ---
 
-## 🌟 Caratteristiche Principali
+</div>
 
-- 🕹️ **Esperienza Leanback TV Nativa**: Navigazione D-Pad bidimensionale reattiva con focus engine (`react-tv-space-navigation`) e feedback visivo ad alto contrasto.
-- ⚡ **Scraper AnimeWorld ad Alta Resilienza**:
-  - Estrazione catalogo, trend, novità, generi e ricerca avanzata multi-filtro.
-  - Risoluzione streaming multi-server (Server 9 con HLS master playlist e qualità multi-bitrate, Streamtape robotlink).
-  - TLD selector dinamico con fallback automatico e tastiera virtuale TV a schermo intero.
-- 🎬 **Video Player TV Professionale**:
-  - Basato su `react-native-video` (ExoPlayer nativo su Android TV).
-  - OSD (On-Screen Display) con scomparsa automatica dopo 4 secondi di inattività.
-  - Seeking asimmetrico: step brevi (10s), step lunghi (30s) e salto sigla dedicato (85s).
-  - **Smart Ending Intelligence**: rilevamento sigle di chiusura (90s / 60s / 30s) con banner non invasivo salva-post-credits per passare alla puntata successiva.
-  - **Auto-Resume Trasparente**: memorizzazione precisa della posizione in MMKV per riprendere la visione all'istante.
-- 🎨 **Design System Unistyles TV-First**:
-  - **OLED Black** (`#000000`): contrasto infinito e zero backlight bleed su pannelli OLED/Mini-LED.
-  - **Pure White** (`#FFFFFF`): tema chiaro ad alta leggibilità per stanze illuminate di giorno.
-  - Focus Ring reattivi con animazioni spring in `react-native-reanimated`.
-- 🚀 **In-App OTA Updater con Cloudflare R2**:
-  - Verifica automatica degli aggiornamenti all'avvio dell'app e manuale dalle Impostazioni.
-  - Modal TV nativo con visualizzazione note di rilascio, download in background con barra percentuale e byte.
-  - Invocazione automatica del Leanback Package Installer nativo di Android TV via `ACTION_VIEW`.
-- 🛠️ **Automazione Release**:
-  - Script interattivo `scripts/build-release.sh` per compilazione release APK, bump semver, aggiornamento changelog, upload su Cloudflare R2 (sempre e solo l'ultima build) e pubblicazione su GitHub.
+## ✨ Funzionalità Chiave
+
+| Categoria | Descrizione |
+| :--- | :--- |
+| 🕹️ **TV Leanback Nativo** | Navigazione spaziale 2D fluida (`react-tv-space-navigation`), focus scaling 1.05x, bordi focus da 2px ad altissimo contrasto e supporto completo al telecomando TV. |
+| 🎬 **Player Video Pro** | Basato su ExoPlayer nativo (`react-native-video`), OSD auto-hide a 4s, seeking asimmetrico (10s / 30s), salto sigla (85s) e **Smart Ending Detection** per il passaggio istantaneo al prossimo episodio. |
+| ⚡ **Streaming Multi-Server** | Risoluzione rapida flussi HLS adattivi multi-bitrate (Server 9) e MP4 diretti (Streamtape). Scraper Cheerio resiliente con gestione automatica e switch dinamico dei mirror TLD. |
+| 🎨 **Design System & Temi** | **OLED Black** (`#000000`), **Pure White** (`#FFFFFF`), **Pikachu High-Contrast** (Dark & Light) e personalizzazione HEX avanzata su 6 ruoli cromatici con popup palette non invasivo. |
+| 🖼️ **Metadati Episodi & Kitsu** | Integrazione Kitsu Edge API: miniature 16:9 con fallback copertina, showcase dinamico con sinossi complete e titoli non troncati, inspector drawer nel player e batch uniformi da 20. |
+| 🚀 **In-App OTA Updater** | Aggiornamenti automatici e manuali via Cloudflare R2 a zero costi di egress. Download in background con progress bar byte-level e installazione nativa tramite Package Installer Leanback. |
+| 💾 **Cache & Persistenza MMKV** | Storico visualizzazioni, ripresa automatica del minutaggio video e preferiti persistiti con MMKV in C++ a zero latenza. |
+
+---
+
+## 🎮 Telecomando TV (Keymap Rapida)
+
+```
+       ▲  [Su]       Naviga tra righe e menu
+  ◄   [OK]   ►       [Sinistra/Destra] Seek ±10s (hold: ±30s) | [OK] Seleziona / Mostra OSD
+       ▼  [Giù]      Apre selezione episodi e qualità
+      [Back]         Chiude OSD / Torna alla schermata precedente
+```
+
+| Tasto | Contesto Interfaccia | Contesto Player Video |
+| :--- | :--- | :--- |
+| **Frecce D-Pad** | Spostamento focus bidimensionale | ◄ / ►: Seek rapido (±10s) • Prolungato: Salto lungo (±30s) |
+| **OK / Centro** | Seleziona scheda / apre dettaglio | Mostra/nasconde OSD • Conferma azioni a schermo |
+| **Back / Indietro** | Chiude modali / torna alla Home | Chiude l'OSD (se aperto) o esce dal video player |
+| **Play / Pause** | - | Mette in pausa o riprende la riproduzione video |
 
 ---
 
 ## 🛠️ Stack Tecnologico
 
-| Componente | Tecnologia | Ruolo |
-| :--- | :--- | :--- |
-| **Framework** | [Expo SDK 58](https://expo.dev) + Expo Router | Architettura file-based routing e configurazione TV |
-| **TV Runtime** | [react-native-tvos 0.88](https://github.com/react-native-tvos/react-native-tvos) | Modifiche native per Android TV e focus management |
-| **Navigazione TV** | [react-tv-space-navigation](https://github.com/bamlab/react-tv-space-navigation) | Spatial navigation D-Pad e gestione focus bidimensionale |
-| **Styling** | [react-native-unistyles 3.6](https://unistyl.es) | Design tokens, dynamic theme switching a zero-overhead |
-| **Animazioni** | [react-native-reanimated 4.7](https://docs.swmansion.com/react-native-reanimated/) | Feedback focus ad alta fluidità (60/120 FPS) |
-| **Liste Virtualizzate** | [@shopify/flash-list 2.3](https://shopify.github.io/flash-list/) | Rendering performante di griglie e righe di anime |
-| **Player Video** | [react-native-video 6.19](https://react-native-video.github.io/react-native-video/) | ExoPlayer nativo con supporto HLS adaptive streaming |
-| **Cache & Dati** | [react-native-mmkv 4.3](https://github.com/mrousavy/react-native-mmkv) | Storage chiave-valore nativo C++ ultra-veloce |
-| **Data Fetching** | [@tanstack/react-query 5.67](https://tanstack.com/query) | Cache asincrona, prefetch degli episodi e staleTime TV |
-| **OTA Storage** | [Cloudflare R2](https://www.cloudflare.com/developer-platform/r2/) | Storage a zero costi di egress per APK e manifest.json |
+- **Core**: [Expo SDK 58](https://expo.dev) &bull; [react-native-tvos 0.88](https://github.com/react-native-tvos/react-native-tvos) &bull; Expo Router
+- **Navigazione TV**: [react-tv-space-navigation](https://github.com/bamlab/react-tv-space-navigation) (Spatial Graph LRUD)
+- **UI & Motion**: [react-native-unistyles 3.6](https://unistyl.es) &bull; [react-native-reanimated 4.7](https://docs.swmansion.com/react-native-reanimated/) &bull; [Phosphor React Native](https://phosphoricons.com)
+- **Player Video**: [react-native-video 6.19](https://github.com/react-native-video/react-native-video) (ExoPlayer nativo HLS / MP4)
+- **Data & Cache**: [react-native-mmkv 4.3](https://github.com/mrousavy/react-native-mmkv) &bull; [@tanstack/react-query 5.67](https://tanstack.com/query) &bull; [Cheerio](https://cheerio.js.org)
+- **Cloud & OTA**: Cloudflare R2 (Object Storage a costo egress zero) &bull; GitHub Releases
 
 ---
 
-## 🎮 Mappa Tasti Telecomando TV (Keymap)
+## 🏛️ Architettura & Struttura del Progetto
 
-KuroTV è completamente controllabile tramite il telecomando standard Android TV / Fire TV:
+Il codebase adotta un'architettura rigorosamente modulare e componibile, strutturata a 3 livelli per ogni schermata principale dell'applicazione:
 
-### Navigazione Interfaccia Generale
-| Tasto Telecomando | Azione |
-| :--- | :--- |
-| **Frecce Direzionali (D-Pad)** | Sposta il focus tra schede, righe, opzioni e sidebar laterale |
-| **OK / Centro D-Pad** | Seleziona elemento, apre scheda anime, avvia riproduzione |
-| **Indietro (Back)** | Chiude modali, esce dalla ricerca o torna alla schermata precedente |
+```text
+src/
+├── app/                      # Entrypoint Expo Router (routing file-based per TV)
+├── components/               # Componenti UI TV condivisi (TVButton, TVBadge, TVEmptyState, ScreenHeader)
+├── screens/                  # Domini schermata modulari
+│   ├── home/                 # Schermata Home (Hero, caroselli orizzontali, continue watching)
+│   ├── detail/               # Scheda Anime, showcase 16:9 al focus & Griglia Episodi 2D
+│   ├── player/               # Player Video Leanback (OSD, seeking, drawer episodi, quick controls, ending modal, error overlay)
+│   ├── search/               # Ricerca, Tastiera Virtuale D-Pad, suggerimenti rapidi
+│   ├── settings/             # Impostazioni, gestione mirror, updater e personalizzazione temi (7 sezioni modulari)
+│   ├── favorites/            # Lista anime salvati nei preferiti
+│   └── history/              # Cronologia di riproduzione con ripresa minutaggio
+├── services/                 # Servizi isolati (animeworld, kitsu, player, storage, updater)
+└── theme/                    # Design system Unistyles (token colori, tipografia TV, palette HEX)
+```
 
-### Controlli Riproduzione Video (Player OSD)
-| Tasto Telecomando | Pressione | Azione Player |
-| :--- | :--- | :--- |
-| **OK / Centro D-Pad** | Singola | Mostra/Nasconde l'OSD dei controlli |
-| **Play / Pause** | Singola | Mette in pausa o riprende la riproduzione |
-| **Freccia Destra** | Singola | Avanti veloce di **+10 secondi** |
-| **Freccia Sinistra** | Singola | Riavvolgimento rapido di **-10 secondi** |
-| **Freccia Destra** | Prolungata | Salto lungo di **+30 secondi** |
-| **Freccia Sinistra** | Prolungata | Salto lungo di **-30 secondi** |
-| **Freccia Giù** | Singola | Apre la selezione episodi e switch qualità video |
-| **OK su "Salta Sigla"** | Singola | Salto istantaneo di **+85 secondi** (Opening/Ending) |
-| **OK su Banner Ending** | Singola | Passa immediatamente all'episodio successivo |
-| **Indietro (Back)** | Singola | Se l'OSD è visibile: chiude l'OSD. Altrimenti: esce dal player |
+### Struttura Standard di Ogni Schermata (`src/screens/<nome>/`)
+1. **Orchestratore Snello (`index.tsx`)**: Gestisce esclusivamente lo stato di pagina, i parametri di navigazione, i data query hooks (React Query), il coordinamento dei callback e il wrapper di layout `<TVScreen>`.
+2. **Sotto-Componenti Isolati (`components/*.tsx`)**: Riquadri UI dedicati con layout autonomo, interfacce tipizzate (`<Component>Props`) e registrazione D-Pad locale (es. `HomeHero`, `PlayerOSDControls`, `SearchVirtualKeyboard`, `AppearanceSection`).
+3. **Foglio di Stile Centralizzato Unico (`<nome>.styles.ts`)**: File di stile unificato basato su `react-native-unistyles`, conforme ai token di tema semantici (`theme.colors.*`) e rigorosamente privo di colori hardcoded.
 
 ---
 
-## ☁️ Configurazione Cloudflare R2 & OTA Updater
+## 🚀 Guida Rapida allo Sviluppo
 
-Il sistema di aggiornamento In-App scarica il file `manifest.json` e l'APK `latest.apk` direttamente dal tuo bucket Cloudflare R2 (a zero costi di egress transfer).
+### 1. Requisiti & Installazione
+Assicurati di avere **Node.js 20+**, **npm 10+** e **JDK 17**.
 
-### 1. Parametri di Configurazione
-Crea il file `.env.local` partendo dal template documentato `.env.example`:
-
-```bash
-cp .env.example .env.local
-```
-
-Configura i parametri del bucket R2:
-```ini
-EXPO_PUBLIC_UPDATE_MANIFEST_URL=https://r2.kurotv.app/manifest.json
-
-R2_ACCOUNT_ID=tuo_account_id_cloudflare
-R2_BUCKET_NAME=kurotv-releases
-R2_ACCESS_KEY_ID=tua_access_key_r2
-R2_SECRET_ACCESS_KEY=tua_secret_key_r2
-R2_ENDPOINT_URL=https://tuo_account_id.r2.cloudflarestorage.com
-R2_PUBLIC_URL=https://r2.kurotv.app
-```
-
-### 2. Struttura del `manifest.json`
-Il file generato automaticamente dallo script di release ha la seguente struttura:
-```json
-{
-  "version": "1.1.0",
-  "versionCode": 2,
-  "apkUrl": "https://r2.kurotv.app/latest.apk",
-  "releaseNotes": "## Novità in v1.1.0\n- Ottimizzazioni player\n- Risoluzione streaming",
-  "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-  "mandatory": false,
-  "publishedAt": "2026-10-23T12:00:00Z"
-}
-```
-
----
-
-## 🚀 Istruzioni per lo Sviluppo & Test
-
-### Prerequisiti
-- **Node.js** v20+ o v22+
-- **npm** v10+
-- **JDK 17** (necessario per build native Android)
-- **Android SDK** con Android TV System Image (API 34 o 35)
-
-### Installazione
 ```bash
 git clone https://github.com/g4s/KuroTV.git
 cd KuroTV
 npm install
 ```
 
-### Esecuzione Test Unitari
-KuroTV include una suite completa di test unitari eseguiti tramite il runner nativo di Node.js:
+### 2. Configurazione Ambiente
+Crea il tuo file `.env.local` dal template:
 ```bash
-npm test
+cp .env.example .env.local
 ```
-*Tutti i 133 test coprono scraper HTML, parser video, query React Query, storage MMKV e logica semver OTA.*
 
-### Controllo Qualità & Tipi
+### 3. Test & Validazione Qualità
+La suite copre la totalità dei contratti architetturali TV, scraper, parser e navigazione spaziale:
 ```bash
-# Verifica tipi TypeScript
+# Esecuzione completa test unitari ed E2E (411 test)
+npm test
+
+# Controllo tipi TypeScript
 npm run typecheck
 
 # Linter ESLint Expo
 npm run lint
 ```
 
-### Avvio in Sviluppo
+### 4. Avvio su Dispositivo / Emulatore Android TV
 ```bash
-# Avvio Metro Bundler
+# Avvia Metro Bundler
 npm start
 
-# Avvio diretto su emulatore o dispositivo Android TV
+# Compila e avvia su emulatore o Android TV collegata via ADB
 npm run android
 ```
 
@@ -163,23 +130,21 @@ npm run android
 
 ## 📦 Compilazione & Pubblicazione Release
 
-Per creare una nuova versione release e caricarla automaticamente su Cloudflare R2 e GitHub:
+L'intero flusso di rilascio è centralizzato in uno script bash guidato e idempotente:
 
 ```bash
 ./scripts/build-release.sh
 ```
 
-Lo script automatizza l'intero flusso:
-1. **Verifica Prerequisiti**: controlla `git`, `node`, `java`, `gh` e client R2 (`wrangler` o `aws-cli`).
-2. **Selezione SemVer**: prompt interattivo per incremento Patch, Minor, Major o personalizzato.
-3. **Changelog**: raccoglie i commit recenti e apre `$EDITOR` per rifinire le note di rilascio.
-4. **Build APK**: compila in locale l'APK Android TV (`./gradlew assembleRelease`).
-5. **Generazione Manifest**: calcola il checksum SHA256 e crea `manifest.json`.
-6. **Upload R2**: carica **sempre e solo l'ultima build** (`latest.apk` e `manifest.json`), sovrascrivendo i precedenti per non occupare spazio inutile su R2.
-7. **Git & GitHub**: crea il commit di versione, il tag `vX.Y.Z` e pubblica la GitHub Release.
+Lo script si occupa in automatico di:
+1. **Verifica prerequisiti** (`git`, `node`, `java`, `gh`, tool R2).
+2. **Allineamento SemVer**: aggiorna `app.json` e sincronizza i metadati nativi Android pre-build.
+3. **Compilazione APK**: `./gradlew assembleRelease` con verifica post-build dei metadati binari.
+4. **Changelog & Tagging**: generazione automatica delle note di rilascio e tag Git.
+5. **Upload Stream Byte-Level**: caricamento su **Cloudflare R2** (`latest.apk` e `manifest.json`) e pubblicazione della **Release GitHub** con barra di avanzamento interattiva in tempo reale.
 
 ---
 
 ## 📄 Licenza
 
-Rilasciato sotto licenza MIT. Consulta il file [LICENSE](file:///home/g4s/VSCode/KuroTV/LICENSE) per i dettagli.
+Distribuito con licenza **MIT**. Consulta il file [LICENSE](LICENSE) per ulteriori dettagli.

@@ -242,4 +242,40 @@ describe('Detail Page Parser', () => {
     assert.strictEqual(detail.similar?.length, 1);
     assert.strictEqual(detail.similar?.[0].title, 'The Beginning After The End');
   });
+
+  it('should preserve URL slug as primary anime identifier even when #animeId data-id exists', () => {
+    const htmlWithNumericId = `
+      <div id="main">
+        <span id="animeId" data-id="98765"></span>
+        <h1 class="title">Sousou no Frieren</h1>
+      </div>
+    `;
+
+    const detail = parseDetailPage(
+      htmlWithNumericId,
+      'https://www.animeworld.so/play/sousou-no-frieren.xyz123',
+      'https://www.animeworld.so',
+    );
+
+    // slugFromUrl must take precedence over #animeId data-id
+    assert.strictEqual(detail.id, 'sousou-no-frieren.xyz123');
+    assert.strictEqual(detail.title, 'Sousou no Frieren');
+  });
+
+  it('should fallback to #animeId data-id if URL has no slug', () => {
+    const htmlWithNumericId = `
+      <div id="main">
+        <span id="animeId" data-id="98765"></span>
+        <h1 class="title">Sousou no Frieren</h1>
+      </div>
+    `;
+
+    const detail = parseDetailPage(
+      htmlWithNumericId,
+      '',
+      'https://www.animeworld.so',
+    );
+
+    assert.strictEqual(detail.id, '98765');
+  });
 });

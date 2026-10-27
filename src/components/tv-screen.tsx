@@ -1,16 +1,26 @@
-import React from 'react';
-import { View, StyleProp, ViewStyle } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
-import { SpatialNavigationRoot } from 'react-tv-space-navigation';
-import { useIsFocused } from 'expo-router';
+import React, { useEffect } from "react";
+import {
+  View,
+  StyleProp,
+  ViewStyle,
+  BackHandler,
+  Platform,
+} from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import {
+  SpatialNavigationRoot,
+  SpatialNavigationView,
+} from "react-tv-space-navigation";
+import { useIsFocused, usePathname, useRouter } from "expo-router";
 
-import { TVSidebar } from './tv-sidebar';
+import { TVSidebar } from "./tv-sidebar";
 
 interface TVScreenProps {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   onDirectionHandledWithoutMovement?: () => void;
   withSidebar?: boolean;
+  onBack?: () => void;
 }
 
 export const TVScreen: React.FC<TVScreenProps> = ({
@@ -18,8 +28,57 @@ export const TVScreen: React.FC<TVScreenProps> = ({
   style,
   onDirectionHandledWithoutMovement,
   withSidebar = false,
+  onBack,
 }) => {
   const isFocused = useIsFocused();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (isFocused === false) return;
+    const isHome = !pathname || pathname === "/" || pathname === "/index";
+    if (isHome) return;
+
+    const handleBack = () => {
+      if (onBack) {
+        onBack();
+        return true;
+      }
+      if (withSidebar) {
+        router.replace("/");
+        return true;
+      }
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace("/");
+      }
+      return true;
+    };
+
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      handleBack,
+    );
+
+    let removeWebListener: (() => void) | undefined;
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          handleBack();
+        }
+      };
+      window.addEventListener("keydown", handleKeyDown);
+      removeWebListener = () =>
+        window.removeEventListener("keydown", handleKeyDown);
+    }
+
+    return () => {
+      subscription.remove();
+      removeWebListener?.();
+    };
+  }, [withSidebar, isFocused, pathname, router, onBack]);
 
   return (
     <SpatialNavigationRoot
@@ -28,14 +87,16 @@ export const TVScreen: React.FC<TVScreenProps> = ({
     >
       <View style={[styles.container, style]}>
         {withSidebar ? (
-          <View style={styles.layoutWrapper}>
+          <SpatialNavigationView direction="horizontal" style={styles.layoutWrapper}>
             <TVSidebar />
-            <View style={styles.contentWithSidebar}>
+            <SpatialNavigationView direction="vertical" style={styles.contentWithSidebar}>
               {children}
-            </View>
-          </View>
+            </SpatialNavigationView>
+          </SpatialNavigationView>
         ) : (
-          children
+          <SpatialNavigationView direction="vertical" style={styles.contentRoot}>
+            {children}
+          </SpatialNavigationView>
         )}
       </View>
     </SpatialNavigationRoot>
@@ -49,11 +110,13 @@ const styles = StyleSheet.create((theme) => ({
   },
   layoutWrapper: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   contentWithSidebar: {
     flex: 1,
     marginLeft: 76,
   },
+  contentRoot: {
+    flex: 1,
+  },
 }));
-

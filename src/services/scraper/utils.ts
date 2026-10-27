@@ -190,6 +190,19 @@ export function extractSlugFromUrl(url: string | null | undefined): string {
   const clean = url.split("?")[0].replace(/\/+$/, "");
   const segments = clean.split("/").filter(Boolean);
   if (segments.length === 0) return "";
+
+  // If url is like /play/<anime-slug>/<episode-id>
+  const playIdx = segments.indexOf("play");
+  if (playIdx !== -1 && playIdx + 1 < segments.length) {
+    return segments[playIdx + 1];
+  }
+
+  // If url is like /anime/<anime-slug>
+  const animeIdx = segments.indexOf("anime");
+  if (animeIdx !== -1 && animeIdx + 1 < segments.length) {
+    return segments[animeIdx + 1];
+  }
+
   const last = segments[segments.length - 1];
   // If last segment is purely numeric (e.g. episode number /play/slug/1) or ep-1, take anime slug before it
   if (/^(?:ep-)?\d+$/i.test(last) && segments.length > 1) {

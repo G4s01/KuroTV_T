@@ -1,4 +1,9 @@
-import '@/theme';
+import {
+  applyCustomColors,
+  applyThemeColors,
+  PIKACHU_DARK_COLORS,
+  PIKACHU_LIGHT_COLORS,
+} from '@/theme';
 import React, { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,10 +12,15 @@ import {
   SpatialNavigation,
   SpatialNavigationDeviceTypeProvider,
 } from 'react-tv-space-navigation';
-import { Platform, TVEventHandler, DeviceEventEmitter } from 'react-native';
+import { Platform, DeviceEventEmitter } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { UnistylesRuntime } from 'react-native-unistyles';
-import { AppStorage, StorageKeys, UpdaterService, type UpdateManifest } from '@/services';
+import { UnistylesRuntime, useUnistyles } from 'react-native-unistyles';
+import {
+  AppStorage,
+  UpdaterService,
+  scraperConfig,
+  type UpdateManifest,
+} from '@/services';
 import { UpdateModal } from '@/components';
 
 const queryClient = new QueryClient({
@@ -35,6 +45,11 @@ const nativeKeyMapping: Record<string, Directions> = {
   dpadUp: Directions.UP,
   dpadDown: Directions.DOWN,
   dpadCenter: Directions.ENTER,
+  longUp: Directions.UP,
+  longDown: Directions.DOWN,
+  longLeft: Directions.LEFT,
+  longRight: Directions.RIGHT,
+  longSelect: Directions.ENTER,
 };
 
 const webKeyMapping: Record<string, Directions> = {
@@ -44,6 +59,38 @@ const webKeyMapping: Record<string, Directions> = {
   ArrowDown: Directions.DOWN,
   Enter: Directions.ENTER,
 };
+
+type SpatialCallback = (direction: Directions) => void;
+const subscribers: SpatialCallback[] = [];
+const activeDownKeys = new Set<string>();
+
+if (Platform.OS !== 'web') {
+  DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
+    if (!event || !event.eventType) return;
+    const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
+    const eventType = event.eventType;
+
+    // Deduplicate: If ACTION_DOWN (0) is emitted, handle it and mark as active so ACTION_UP (1) is ignored.
+    // In react-native-tvos default on Android TV, only ACTION_UP (1) is emitted, which will be handled normally.
+    if (action === 0) {
+      activeDownKeys.add(eventType);
+    } else if (action === 1) {
+      if (activeDownKeys.has(eventType)) {
+        activeDownKeys.delete(eventType);
+        return;
+      }
+    }
+
+    const dir = nativeKeyMapping[eventType];
+    if (dir) {
+      const activeSubscriber = subscribers[subscribers.length - 1];
+      console.log('[KuroTV_Key] forwarding dir:', dir, 'to subscriber index:', subscribers.length - 1);
+      if (activeSubscriber) {
+        activeSubscriber(dir);
+      }
+    }
+  });
+}
 
 SpatialNavigation.configureRemoteControl({
   remoteControlSubscriber: (callback) => {
@@ -58,44 +105,58 @@ SpatialNavigation.configureRemoteControl({
       return listener;
     }
 
-    const onKey = (event: any) => {
-      if (!event) return;
-      if (event.eventKeyAction === 0 || event.eventKeyAction === undefined) {
-        const dir = nativeKeyMapping[event.eventType];
-        if (dir) {
-          callback(dir);
-        }
-      }
-    };
-
-    const sub1 = TVEventHandler?.addListener?.(onKey);
-    const sub2 = DeviceEventEmitter?.addListener?.('onHWKeyEvent', onKey);
-
-    return {
-      remove: () => {
-        sub1?.remove?.();
-        sub2?.remove?.();
-      },
-    };
+    subscribers.push(callback);
+    return callback;
   },
-  remoteControlUnsubscriber: (subscription) => {
+  remoteControlUnsubscriber: (subscriber) => {
     if (Platform.OS === 'web') {
-      window.removeEventListener('keydown', subscription as any);
+      window.removeEventListener('keydown', subscriber as any);
     } else {
-      subscription?.remove?.();
+      const index = subscribers.indexOf(subscriber as SpatialCallback);
+      if (index !== -1) {
+        subscribers.splice(index, 1);
+      }
     }
   },
 });
 
 export default function RootLayout() {
+  const { theme } = useUnistyles();
   const [availableUpdate, setAvailableUpdate] = useState<UpdateManifest | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
 
   useEffect(() => {
     // Restore persisted theme on app launch
-    const savedTheme = AppStorage.getString(StorageKeys.THEME_MODE);
-    if (savedTheme === 'oled' || savedTheme === 'light') {
-      UnistylesRuntime.setTheme(savedTheme);
+    const settings = AppStorage.getSettings();
+    if (settings.themeFamily === 'pikachu') {
+      const pMode = settings.pikachuMode || 'dark';
+      const colors = pMode === 'light' ? PIKACHU_LIGHT_COLORS : PIKACHU_DARK_COLORS;
+      const unistylesTheme = pMode === 'light' ? 'light' : 'oled';
+      UnistylesRuntime.setTheme(unistylesTheme);
+      applyThemeColors(unistylesTheme, colors);
+      if (unistylesTheme === 'oled') {
+        applyCustomColors(colors);
+      }
+    } else {
+      const savedCustomOled = AppStorage.getCustomColors('oled');
+      if (savedCustomOled && Object.keys(savedCustomOled).length > 0) {
+        applyThemeColors('oled', savedCustomOled);
+        applyCustomColors(savedCustomOled);
+      }
+      const savedCustomLight = AppStorage.getCustomColors('light');
+      if (savedCustomLight && Object.keys(savedCustomLight).length > 0) {
+        applyThemeColors('light', savedCustomLight);
+      }
+      if (settings.themeMode === 'oled' || settings.themeMode === 'light' || settings.themeMode === 'custom') {
+        UnistylesRuntime.setTheme(settings.themeMode);
+      }
+    }
+
+    // Restore scraper mirror or custom domain
+    if (settings.customDomain && settings.tld === settings.customDomain) {
+      scraperConfig.setBaseUrl(`https://${settings.customDomain}`);
+    } else if (settings.tld) {
+      scraperConfig.setTld(settings.tld);
     }
 
     // Silent OTA update check on launch
@@ -119,7 +180,7 @@ export default function RootLayout() {
           screenOptions={{
             headerShown: false,
             animation: 'fade',
-            contentStyle: { backgroundColor: '#000000' },
+            contentStyle: { backgroundColor: theme.colors.background },
           }}
         >
           <Stack.Screen name="index" />

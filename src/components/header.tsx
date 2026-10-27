@@ -1,166 +1,98 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text } from 'react-native';
-import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { House, Gear, Clock } from 'phosphor-react-native';
-import { TVFocusable } from './tv-focusable';
-import { useRouter, usePathname } from 'expo-router';
+import React from 'react';
+import { View, Text, StyleProp, ViewStyle, TextStyle } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
 
-export const TVHeader: React.FC = () => {
-  const router = useRouter();
-  const pathname = usePathname();
-  const [timeString, setTimeString] = useState('');
-  const { theme } = useUnistyles();
+export interface ScreenHeaderProps {
+  title: string;
+  subtitle?: string | React.ReactNode;
+  badge?: React.ReactNode;
+  rightElement?: React.ReactNode;
+  size?: 'hero' | 'title' | 'subtitle';
+  style?: StyleProp<ViewStyle>;
+  titleStyle?: StyleProp<TextStyle>;
+  subtitleStyle?: StyleProp<TextStyle>;
+}
 
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      setTimeString(
-        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      );
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 30000);
-    return () => clearInterval(interval);
-  }, []);
-
+export const ScreenHeader: React.FC<ScreenHeaderProps> = ({
+  title,
+  subtitle,
+  badge,
+  rightElement,
+  size = 'title',
+  style,
+  titleStyle,
+  subtitleStyle,
+}) => {
   return (
-    <View style={styles.container}>
-      <View style={styles.brandRow}>
-        <View style={styles.brandDot} />
-        <Text style={styles.brandTitle}>
-          KURO<Text style={styles.brandAccent}>TV</Text>
-        </Text>
+    <View style={[styles.container, style]}>
+      <View style={styles.titleArea}>
+        <View style={styles.titleRow}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.title,
+              size === 'hero' && styles.titleHero,
+              size === 'subtitle' && styles.titleSubtitle,
+              titleStyle,
+            ]}
+          >
+            {title}
+          </Text>
+          {badge}
+        </View>
+        {subtitle ? (
+          typeof subtitle === 'string' ? (
+            <Text numberOfLines={2} style={[styles.subtitle, subtitleStyle]}>
+              {subtitle}
+            </Text>
+          ) : (
+            subtitle
+          )
+        ) : null}
       </View>
-
-      <View style={styles.navRow}>
-        <TVFocusable
-          onSelect={() => router.push('/')}
-          style={[styles.navButton, pathname === '/' && styles.navButtonActive]}
-        >
-          {({ isFocused }) => (
-            <View style={styles.navItemContent}>
-              <House
-                size={22}
-                weight={isFocused || pathname === '/' ? 'fill' : 'regular'}
-                color={
-                  isFocused || pathname === '/'
-                    ? theme.colors.text
-                    : theme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.navText,
-                  (isFocused || pathname === '/') && styles.navTextActive,
-                ]}
-              >
-                Home
-              </Text>
-            </View>
-          )}
-        </TVFocusable>
-
-        <TVFocusable
-          onSelect={() => router.push('/settings')}
-          style={[styles.navButton, pathname === '/settings' && styles.navButtonActive]}
-        >
-          {({ isFocused }) => (
-            <View style={styles.navItemContent}>
-              <Gear
-                size={22}
-                weight={isFocused || pathname === '/settings' ? 'fill' : 'regular'}
-                color={
-                  isFocused || pathname === '/settings'
-                    ? theme.colors.text
-                    : theme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.navText,
-                  (isFocused || pathname === '/settings') && styles.navTextActive,
-                ]}
-              >
-                Impostazioni
-              </Text>
-            </View>
-          )}
-        </TVFocusable>
-      </View>
-
-      <View style={styles.clockContainer}>
-        <Clock size={18} color={theme.colors.textMuted} weight="bold" />
-        <Text style={styles.clockText}>{timeString}</Text>
-      </View>
+      {rightElement}
     </View>
   );
 };
 
+export const TVHeader = ScreenHeader;
+
 const styles = StyleSheet.create((theme) => ({
   container: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingHorizontal: theme.spacing.screenHorizontal,
-    paddingVertical: theme.spacing.md,
-    backgroundColor: theme.colors.background,
+    marginBottom: theme.spacing.xl,
   },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-  },
-  brandDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: theme.colors.primary,
-  },
-  brandTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    letterSpacing: 2,
-    color: theme.colors.text,
-  },
-  brandAccent: {
-    color: theme.colors.primary,
-  },
-  navRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-  },
-  navButton: {
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.sm,
-  },
-  navButtonActive: {
-    backgroundColor: theme.colors.surfaceSubtle,
-  },
-  navItemContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-  },
-  navText: {
-    fontSize: theme.typography.body.fontSize,
-    color: theme.colors.textSecondary,
-    fontWeight: '600',
-  },
-  navTextActive: {
-    color: theme.colors.text,
-  },
-  clockContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  titleArea: {
+    flex: 1,
     gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
   },
-  clockText: {
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  title: {
+    fontSize: theme.typography.title.fontSize,
+    fontWeight: theme.typography.title.fontWeight,
+    lineHeight: theme.typography.title.lineHeight,
+    color: theme.colors.text,
+    textTransform: theme.typography.title.textTransform,
+  },
+  titleHero: {
+    fontSize: theme.typography.hero.fontSize,
+    lineHeight: theme.typography.hero.lineHeight,
+  },
+  titleSubtitle: {
+    fontSize: theme.typography.subtitle.fontSize,
+    lineHeight: theme.typography.subtitle.lineHeight,
+  },
+  subtitle: {
     fontSize: theme.typography.body.fontSize,
-    color: theme.colors.textMuted,
-    fontWeight: '500',
+    fontWeight: theme.typography.body.fontWeight,
+    lineHeight: theme.typography.body.lineHeight,
+    color: theme.colors.textSecondary,
+    textTransform: theme.typography.body.textTransform,
   },
 }));
-

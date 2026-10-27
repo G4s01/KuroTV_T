@@ -1,5 +1,5 @@
 import { createMMKV } from 'react-native-mmkv';
-import type { AnimeItem } from '@/types';
+import type { AnimeItem, EpisodeMetadata } from '@/types';
 import { scraperConfig } from '../scraper/config';
 
 export interface StorageAdapter {
@@ -59,6 +59,9 @@ export const storage = initStorage();
 export const StorageKeys = {
   THEME_MODE: 'settings.themeMode',
   APP_SETTINGS: 'settings.appSettings',
+  CUSTOM_THEME_COLORS: 'settings.customColors',
+  CUSTOM_COLORS_OLED: 'settings.customColors.oled',
+  CUSTOM_COLORS_LIGHT: 'settings.customColors.light',
   FAVORITES: 'user.favorites',
   WATCH_HISTORY: 'user.history',
   WATCH_PROGRESS_PREFIX: 'user.progress.',
@@ -67,27 +70,51 @@ export const StorageKeys = {
   AUTOPLAY_NEXT: 'player.autoplayNext',
   DEFAULT_SERVER: 'player.defaultServer',
   UPDATE_MANIFEST_URL: 'settings.updateManifestUrl',
+  THEME_FAMILY: 'settings.themeFamily',
+  PIKACHU_MODE: 'settings.pikachuMode',
+  CUSTOM_DOMAIN: 'settings.customDomain',
+  KITSU_ANIME_MAPPING_PREFIX: 'kitsu.anime.',
+  KITSU_EPISODES_PREFIX: 'kitsu.episodes.',
 } as const;
 
+export type ThemeMode = 'oled' | 'light' | 'custom';
+export type ThemeFamily = 'default' | 'pikachu';
+export type PikachuMode = 'dark' | 'light';
 export type EndingThreshold = 90 | 60 | 30 | 0;
 export type PreferredQuality = 'auto' | '1080p' | '720p' | '480p' | '360p';
+export type HistoryRetentionDays = 30 | 60 | 90 | 180 | 0;
+export type SearchMode = 'auto' | 'manual';
 
 export interface AppSettings {
-  themeMode: 'oled' | 'light';
+  themeMode: ThemeMode;
+  themeFamily?: ThemeFamily;
+  pikachuMode?: PikachuMode;
+  customColors?: Record<string, string>;
   endingThresholdSeconds: EndingThreshold;
   preferredQuality: PreferredQuality;
   tld: string;
+  customDomain?: string;
   autoplayNext: boolean;
   defaultServer: string;
+  historyRetentionDays: HistoryRetentionDays;
+  searchMode: SearchMode;
+  searchDebounceMs: number;
+  searchMinChars: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'oled',
+  themeFamily: 'default',
+  pikachuMode: 'dark',
   endingThresholdSeconds: 90,
   preferredQuality: 'auto',
   tld: 'so',
   autoplayNext: true,
   defaultServer: '9',
+  historyRetentionDays: 90,
+  searchMode: 'auto',
+  searchDebounceMs: 800,
+  searchMinChars: 3,
 };
 
 export interface WatchProgressItem {
@@ -196,14 +223,16 @@ export const AppStorage = {
   getSettings: (): AppSettings => {
     const saved = AppStorage.getObject<Partial<AppSettings>>(StorageKeys.APP_SETTINGS);
     const themeMode =
-      (AppStorage.getString(StorageKeys.THEME_MODE) as 'oled' | 'light' | undefined) ||
+      (AppStorage.getString(StorageKeys.THEME_MODE) as ThemeMode | undefined) ||
       saved?.themeMode ||
       DEFAULT_SETTINGS.themeMode;
+    const customColors = AppStorage.getCustomColors();
 
     return {
       ...DEFAULT_SETTINGS,
       ...saved,
       themeMode,
+      ...(Object.keys(customColors).length > 0 ? { customColors } : {}),
     };
   },
 
@@ -218,10 +247,100 @@ export const AppStorage = {
     if (partial.themeMode) {
       AppStorage.setString(StorageKeys.THEME_MODE, partial.themeMode);
     }
+    if (partial.customColors) {
+      AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, partial.customColors);
+    }
     if (partial.tld) {
       AppStorage.setTld(partial.tld);
     }
+    if (partial.historyRetentionDays !== undefined) {
+      AppStorage.cleanupExpiredHistory(partial.historyRetentionDays);
+    }
     return updated;
+  },
+
+  getCustomColors: (themeMode: 'oled' | 'light' = 'oled'): Record<string, string> => {
+    const key = themeMode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+    const direct = AppStorage.getObject<Record<string, string>>(key);
+    if (direct && Object.keys(direct).length > 0) return direct;
+    if (themeMode === 'oled') {
+      return AppStorage.getObject<Record<string, string>>(StorageKeys.CUSTOM_THEME_COLORS) || {};
+    }
+    return {};
+  },
+
+  setCustomColor: (
+    themeModeOrColorKey: 'oled' | 'light' | string,
+    colorKeyOrHex: string,
+    maybeHex?: string,
+  ): Record<string, string> => {
+    let mode: 'oled' | 'light' = 'oled';
+    let key: string;
+    let hex: string;
+
+    if (maybeHex !== undefined) {
+      mode = themeModeOrColorKey === 'light' ? 'light' : 'oled';
+      key = colorKeyOrHex;
+      hex = maybeHex;
+    } else {
+      key = themeModeOrColorKey;
+      hex = colorKeyOrHex;
+    }
+
+    const current = AppStorage.getCustomColors(mode);
+    const updated = { ...current, [key]: hex };
+    const storageKey = mode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+    AppStorage.setObject(storageKey, updated);
+    if (mode === 'oled') {
+      AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, updated);
+    }
+    return updated;
+  },
+
+  setCustomColors: (
+    themeModeOrColors: 'oled' | 'light' | Record<string, string>,
+    maybeColors?: Record<string, string>,
+  ): Record<string, string> => {
+    let mode: 'oled' | 'light' = 'oled';
+    let colors: Record<string, string>;
+
+    if (typeof themeModeOrColors === 'string') {
+      mode = themeModeOrColors === 'light' ? 'light' : 'oled';
+      colors = maybeColors || {};
+    } else {
+      colors = themeModeOrColors;
+    }
+
+    const current = AppStorage.getCustomColors(mode);
+    const updated = { ...current, ...colors };
+    const storageKey = mode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+    AppStorage.setObject(storageKey, updated);
+    if (mode === 'oled') {
+      AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, updated);
+    }
+    return updated;
+  },
+
+  resetCustomColors: (themeMode: 'oled' | 'light' = 'oled'): void => {
+    const storageKey = themeMode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+    AppStorage.remove(storageKey);
+    if (themeMode === 'oled') {
+      AppStorage.remove(StorageKeys.CUSTOM_THEME_COLORS);
+      const saved = AppStorage.getObject<Partial<AppSettings>>(StorageKeys.APP_SETTINGS);
+      if (saved?.customColors) {
+        delete saved.customColors;
+        AppStorage.setObject(StorageKeys.APP_SETTINGS, saved);
+      }
+    }
+  },
+
+  getHistoryRetentionDays: (): HistoryRetentionDays => {
+    return AppStorage.getSettings().historyRetentionDays ?? 90;
+  },
+
+  setHistoryRetentionDays: (days: HistoryRetentionDays): void => {
+    AppStorage.saveSettings({ historyRetentionDays: days });
+    AppStorage.cleanupExpiredHistory(days);
   },
 
   getEndingThreshold: (): EndingThreshold => {
@@ -265,11 +384,80 @@ export const AppStorage = {
     AppStorage.setString(StorageKeys.UPDATE_MANIFEST_URL, url.trim());
   },
 
+  getCustomDomain: (): string | undefined => {
+    return AppStorage.getSettings().customDomain;
+  },
+
+  setCustomDomain: (domain: string): void => {
+    const cleanDomain = domain.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+    if (cleanDomain) {
+      scraperConfig.setBaseUrl(`https://${cleanDomain}`);
+      const settings = AppStorage.getSettings();
+      AppStorage.setObject(StorageKeys.APP_SETTINGS, {
+        ...settings,
+        customDomain: cleanDomain,
+        tld: cleanDomain,
+      });
+    }
+  },
+
+  removeCustomDomain: (): void => {
+    const settings = AppStorage.getSettings();
+    const updated = { ...settings };
+    delete updated.customDomain;
+    if (updated.tld === settings.customDomain) {
+      updated.tld = 'so';
+      scraperConfig.setTld('so');
+    }
+    AppStorage.setObject(StorageKeys.APP_SETTINGS, updated);
+  },
+
+  getThemeFamily: (): ThemeFamily => {
+    return AppStorage.getSettings().themeFamily || 'default';
+  },
+
+  setThemeFamily: (family: ThemeFamily): void => {
+    AppStorage.saveSettings({ themeFamily: family });
+  },
+
+  getPikachuMode: (): PikachuMode => {
+    return AppStorage.getSettings().pikachuMode || 'dark';
+  },
+
+  setPikachuMode: (mode: PikachuMode): void => {
+    AppStorage.saveSettings({ pikachuMode: mode });
+  },
+
+  getSearchMode: (): SearchMode => {
+    return AppStorage.getSettings().searchMode ?? 'auto';
+  },
+
+  setSearchMode: (mode: SearchMode): void => {
+    AppStorage.saveSettings({ searchMode: mode });
+  },
+
+  getSearchDebounceMs: (): number => {
+    return AppStorage.getSettings().searchDebounceMs ?? 800;
+  },
+
+  setSearchDebounceMs: (ms: number): void => {
+    AppStorage.saveSettings({ searchDebounceMs: ms });
+  },
+
+  getSearchMinChars: (): number => {
+    return AppStorage.getSettings().searchMinChars ?? 3;
+  },
+
+  setSearchMinChars: (chars: number): void => {
+    AppStorage.saveSettings({ searchMinChars: chars });
+  },
+
   // ----------------------------------------------------
   // Favorites
   // ----------------------------------------------------
   getFavorites: (): AnimeItem[] => {
-    return AppStorage.getObject<AnimeItem[]>(StorageKeys.FAVORITES) || [];
+    const data = AppStorage.getObject<unknown>(StorageKeys.FAVORITES);
+    return Array.isArray(data) ? (data as AnimeItem[]) : [];
   },
 
   isFavorite: (animeId: string): boolean => {
@@ -302,14 +490,68 @@ export const AppStorage = {
   // ----------------------------------------------------
   // Watch Progress & History & Continue Watching
   // ----------------------------------------------------
+  cleanupExpiredHistory: (customRetentionDays?: number): number => {
+    const retentionDays =
+      customRetentionDays !== undefined
+        ? customRetentionDays
+        : AppStorage.getHistoryRetentionDays();
+
+    // 0 means keep forever (no auto-deletion)
+    if (retentionDays <= 0) return 0;
+
+    const cutoffTime = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    let removedCount = 0;
+
+    // 1. Clean watch history
+    const history = AppStorage.getObject<WatchHistoryItem[]>(StorageKeys.WATCH_HISTORY);
+    if (Array.isArray(history)) {
+      const validHistory = history.filter((item) => {
+        const itemTime = item.updatedAt || 0;
+        return itemTime >= cutoffTime;
+      });
+      if (validHistory.length !== history.length) {
+        removedCount += history.length - validHistory.length;
+        AppStorage.setObject(StorageKeys.WATCH_HISTORY, validHistory);
+      }
+    }
+
+    // 2. Clean continue watching
+    const continueList = AppStorage.getObject<ContinueWatchingItem[]>(StorageKeys.CONTINUE_WATCHING);
+    if (Array.isArray(continueList)) {
+      const validContinue = continueList.filter((item) => {
+        const itemTime = item.updatedAt || 0;
+        return itemTime >= cutoffTime;
+      });
+      if (validContinue.length !== continueList.length) {
+        AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, validContinue);
+      }
+    }
+
+    // 3. Clean episode-level progress
+    const allKeys = storage.getAllKeys();
+    for (const key of allKeys) {
+      if (key.startsWith(StorageKeys.WATCH_PROGRESS_PREFIX)) {
+        const item = AppStorage.getObject<WatchProgressItem>(key);
+        if (item && item.updatedAt && item.updatedAt < cutoffTime) {
+          storage.remove(key);
+        }
+      }
+    }
+
+    return removedCount;
+  },
+
   getWatchHistory: (): WatchHistoryItem[] => {
-    return AppStorage.getObject<WatchHistoryItem[]>(StorageKeys.WATCH_HISTORY) || [];
+    AppStorage.cleanupExpiredHistory();
+    const data = AppStorage.getObject<unknown>(StorageKeys.WATCH_HISTORY);
+    return Array.isArray(data) ? (data as WatchHistoryItem[]) : [];
   },
 
   getContinueWatching: (): ContinueWatchingItem[] => {
-    const saved = AppStorage.getObject<ContinueWatchingItem[]>(StorageKeys.CONTINUE_WATCHING);
-    if (saved && saved.length > 0) {
-      return saved;
+    AppStorage.cleanupExpiredHistory();
+    const saved = AppStorage.getObject<unknown>(StorageKeys.CONTINUE_WATCHING);
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved as ContinueWatchingItem[];
     }
     // Fallback: derive from watch history deduplicated by animeId
     const history = AppStorage.getWatchHistory();
@@ -488,10 +730,50 @@ export const AppStorage = {
     }
   },
 
+  // ----------------------------------------------------
+  // Kitsu Metadata Cache
+  // ----------------------------------------------------
+  getKitsuAnimeId: (lookupKey: string): string | null => {
+    if (!lookupKey) return null;
+    return AppStorage.getString(`${StorageKeys.KITSU_ANIME_MAPPING_PREFIX}${lookupKey}`) || null;
+  },
+
+  setKitsuAnimeId: (lookupKey: string, kitsuId: string): void => {
+    if (!lookupKey || !kitsuId) return;
+    AppStorage.setString(`${StorageKeys.KITSU_ANIME_MAPPING_PREFIX}${lookupKey}`, kitsuId);
+  },
+
+  getKitsuEpisodes: (kitsuId: string): Record<number, EpisodeMetadata> => {
+    if (!kitsuId) return {};
+    return (
+      AppStorage.getObject<Record<number, EpisodeMetadata>>(
+        `${StorageKeys.KITSU_EPISODES_PREFIX}${kitsuId}`,
+      ) || {}
+    );
+  },
+
+  saveKitsuEpisodes: (
+    kitsuId: string,
+    newEpisodes: Record<number, EpisodeMetadata>,
+  ): Record<number, EpisodeMetadata> => {
+    if (!kitsuId || !newEpisodes || Object.keys(newEpisodes).length === 0) {
+      return AppStorage.getKitsuEpisodes(kitsuId);
+    }
+    const existing = AppStorage.getKitsuEpisodes(kitsuId);
+    const merged = { ...existing, ...newEpisodes };
+    AppStorage.setObject(`${StorageKeys.KITSU_EPISODES_PREFIX}${kitsuId}`, merged);
+    return merged;
+  },
+
   clearCache: (): void => {
     const allKeys = storage.getAllKeys();
     for (const key of allKeys) {
-      if (key.startsWith('cache.') || key.startsWith('scraper.')) {
+      if (
+        key.startsWith('cache.') ||
+        key.startsWith('scraper.') ||
+        key.startsWith(StorageKeys.KITSU_ANIME_MAPPING_PREFIX) ||
+        key.startsWith(StorageKeys.KITSU_EPISODES_PREFIX)
+      ) {
         storage.remove(key);
       }
     }

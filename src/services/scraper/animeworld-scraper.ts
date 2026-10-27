@@ -58,18 +58,7 @@ export class AnimeWorldScraperService {
       return parseHomePage(html, endpoints.sitePrefixNoS);
     } catch (error) {
       console.warn("[AnimeWorldScraper] getHomePage error:", error);
-      return {
-        sliders: [],
-        all: [],
-        subITA: [],
-        dubbed: [],
-        trending: [],
-        ongoing: [],
-        newAdded: [],
-        upcoming: [],
-        upcomingTitle: "Prossime Uscite",
-        topAnime: [],
-      };
+      throw error;
     }
   }
 
@@ -85,7 +74,7 @@ export class AnimeWorldScraperService {
       return result.items;
     } catch (error) {
       console.warn("[AnimeWorldScraper] getLatestEpisodes error:", error);
-      return [];
+      throw error;
     }
   }
 
@@ -94,6 +83,7 @@ export class AnimeWorldScraperService {
    */
   public async searchAnime(
     filter: SearchFilter | string,
+    signal?: AbortSignal,
   ): Promise<SearchResult> {
     try {
       const endpoints = scraperConfig.getEndpoints();
@@ -106,48 +96,53 @@ export class AnimeWorldScraperService {
         url = `${endpoints.filter}${queryParams}`;
       }
 
-      const html = await this.httpClient.getPage(url);
+      const html = await this.httpClient.getPage(url, undefined, signal);
       return parseSearchPage(html, endpoints.sitePrefixNoS);
     } catch (error) {
       console.warn("[AnimeWorldScraper] searchAnime error:", error);
-      return {
-        items: [],
-        currentPage: 1,
-        totalPages: 1,
-      };
+      throw error;
     }
   }
+
 
   /**
    * Fetches and parses Anime Detail page
    */
   public async getAnimeDetail(
     animeIdOrUrl: string,
-  ): Promise<AnimeDetail | null> {
-    try {
-      if (!animeIdOrUrl) return null;
+  ): Promise<AnimeDetail> {
+    if (!animeIdOrUrl || !animeIdOrUrl.trim()) {
+      throw new Error("[AnimeWorldScraper] getAnimeDetail: animeIdOrUrl is required");
+    }
 
-      const endpoints = scraperConfig.getEndpoints();
-      let targetUrl = animeIdOrUrl.trim();
+    const endpoints = scraperConfig.getEndpoints();
+    let targetUrl = animeIdOrUrl.trim();
 
-      if (
-        !targetUrl.startsWith("http://") &&
-        !targetUrl.startsWith("https://")
-      ) {
-        let cleanPath = targetUrl;
-        if (!cleanPath.startsWith("/")) {
-          cleanPath = cleanPath.startsWith("play/")
-            ? `/${cleanPath}`
-            : `/play/${cleanPath}`;
-        }
-        targetUrl = resolveUrl(cleanPath, endpoints.sitePrefixNoS);
+    if (
+      !targetUrl.startsWith("http://") &&
+      !targetUrl.startsWith("https://")
+    ) {
+      let cleanPath = targetUrl;
+      if (!cleanPath.startsWith("/")) {
+        cleanPath = cleanPath.startsWith("play/")
+          ? `/${cleanPath}`
+          : `/play/${cleanPath}`;
       }
+      targetUrl = resolveUrl(cleanPath, endpoints.sitePrefixNoS);
+    }
 
+    try {
       const html = await this.httpClient.getPage(targetUrl);
-      return parseDetailPage(html, targetUrl, endpoints.sitePrefixNoS);
+      const detail = parseDetailPage(html, targetUrl, endpoints.sitePrefixNoS);
+      if (!detail) {
+        throw new Error(
+          `[AnimeWorldScraper] Failed to parse anime detail from: ${targetUrl}`,
+        );
+      }
+      return detail;
     } catch (error) {
       console.warn("[AnimeWorldScraper] getAnimeDetail error:", error);
-      return null;
+      throw error;
     }
   }
 

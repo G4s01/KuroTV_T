@@ -57,25 +57,46 @@ function withTVOrientation(config) {
     return modConfig;
   });
 
-  // 4. Ensure hardware TV remote events are dispatched to ReactRootView in MainActivity
+  // 4. Ensure hardware TV remote events are dispatched to React root view in MainActivity
   config = withMainActivity(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
     if (!contents.includes('dispatchKeyEvent')) {
       const dispatchMethod = `  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-    val handled = reactDelegate?.reactRootView?.dispatchKeyEvent(event) ?: false
-    return handled || super.dispatchKeyEvent(event)
+    if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK ||
+        event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+        event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
+        event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_MUTE) {
+      return super.dispatchKeyEvent(event)
+    }
+    val target = reactDelegate?.reactRootView ?: findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
+    if (target != null) {
+      target.dispatchKeyEvent(event)
+      return true
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   override fun onResume() {
     super.onResume()
-    reactDelegate?.reactRootView?.let { root ->
-      root.isFocusable = true
-      root.isFocusableInTouchMode = true
-      root.requestFocus()
+    window.decorView.post {
+      val target = reactDelegate?.reactRootView ?: findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
+      target?.let {
+        it.isFocusable = true
+        it.isFocusableInTouchMode = true
+        it.requestFocus()
+      }
     }
   }\n\n`;
       contents = contents.replace('class MainActivity : ReactActivity() {', `class MainActivity : ReactActivity() {\n${dispatchMethod}`);
       modConfig.modResults.contents = contents;
+    }
+
+    // Clean up deprecated DefaultReactActivityDelegate constructor with fabricEnabled flag
+    if (modConfig.modResults.contents.includes('fabricEnabled')) {
+      modConfig.modResults.contents = modConfig.modResults.contents
+        .replace(/\s*import com\.facebook\.react\.defaults\.DefaultNewArchitectureEntryPoint\.fabricEnabled;?\n?/, '\n')
+        .replace(/object\s*:\s*DefaultReactActivityDelegate\(\s*this,\s*mainComponentName,\s*fabricEnabled\s*\)/g, 'object : DefaultReactActivityDelegate(\n              this,\n              mainComponentName\n          )')
+        .replace(/DefaultReactActivityDelegate\(\s*this,\s*mainComponentName,\s*fabricEnabled\s*\)/g, 'DefaultReactActivityDelegate(this, mainComponentName)');
     }
     return modConfig;
   });

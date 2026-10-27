@@ -113,3 +113,12 @@ export interface AniListMedia {
   format?: string | null;
   duration?: number | null;
 }
+
+export interface EpisodeMetadata {
+  episodeNumber: number;
+  title?: string;
+  synopsis?: string;
+  thumbnail?: string;
+  airdate?: string;
+  length?: number;
+}

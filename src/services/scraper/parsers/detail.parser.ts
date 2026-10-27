@@ -51,7 +51,7 @@ export function parseDetailPage(
   // 4. Anime ID & Link
   const animeIdAttr = $("#animeId").attr("data-id");
   const slugFromUrl = extractSlugFromUrl(pageUrl);
-  const animeId = animeIdAttr || slugFromUrl || title;
+  const animeId = slugFromUrl || animeIdAttr || title;
   const link = resolveUrl(pageUrl, baseUrl);
 
   // 5. Metadata extraction (both via DT labels and fallback dd index)
@@ -179,6 +179,7 @@ export function parseDetailPage(
   const commentId =
     $("#player").attr("data-anime-id") ||
     $("#loveButton").attr("data-id") ||
+    animeIdAttr ||
     animeId;
   const commentInfo = commentToken
     ? {

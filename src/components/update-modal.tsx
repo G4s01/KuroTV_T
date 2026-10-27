@@ -401,11 +401,11 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 2,
     borderColor: theme.colors.border,
     padding: theme.spacing.xl,
-    shadowColor: theme.colors.card,
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 20,
+    shadowRadius: 16,
+    elevation: 16,
   },
   header: {
     flexDirection: 'row',
@@ -435,6 +435,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.title.fontSize,
     fontWeight: 'bold',
     color: theme.colors.text,
+    textTransform: 'uppercase',
   },
   versionBadge: {
     backgroundColor: theme.colors.surfaceSubtle,
@@ -446,11 +447,13 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.caption.fontSize,
     fontWeight: '700',
     color: theme.colors.primary,
+    textTransform: 'uppercase',
   },
   subtitle: {
     fontSize: theme.typography.caption.fontSize,
     color: theme.colors.textSecondary,
     marginTop: 2,
+    textTransform: 'uppercase',
   },
   mandatoryBadge: {
     flexDirection: 'row',
@@ -466,6 +469,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 11,
     fontWeight: 'bold',
     letterSpacing: 0.5,
+    textTransform: 'uppercase',
   },
   notesContainer: {
     backgroundColor: theme.colors.surface,
@@ -497,6 +501,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.textSecondary,
     lineHeight: 20,
+    textTransform: 'uppercase',
   },
   progressSection: {
     marginBottom: theme.spacing.lg,
@@ -522,10 +527,12 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.caption.fontSize,
     fontWeight: 'bold',
     color: theme.colors.text,
+    textTransform: 'uppercase',
   },
   progressBytesText: {
     fontSize: theme.typography.caption.fontSize,
     color: theme.colors.textSecondary,
+    textTransform: 'uppercase',
   },
   successBanner: {
     flexDirection: 'row',
@@ -543,6 +550,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.success,
     fontSize: theme.typography.caption.fontSize,
     fontWeight: '600',
+    textTransform: 'uppercase',
   },
   errorBanner: {
     flexDirection: 'row',
@@ -560,6 +568,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.error,
     fontSize: theme.typography.caption.fontSize,
     fontWeight: '600',
+    textTransform: 'uppercase',
   },
   actionsRow: {
     flexDirection: 'row',
@@ -572,17 +581,21 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.md,
     borderRadius: theme.radius.md,
+    borderWidth: 2,
+    borderColor: 'transparent',
   },
   installButton: {
     backgroundColor: theme.colors.success,
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.md,
     borderRadius: theme.radius.md,
+    borderWidth: 2,
+    borderColor: 'transparent',
   },
   secondaryButton: {
     backgroundColor: 'transparent',
     borderColor: theme.colors.border,
-    borderWidth: 1.5,
+    borderWidth: 2,
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.md,
     borderRadius: theme.radius.md,
@@ -601,6 +614,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.body.fontSize,
     color: theme.colors.textMuted,
     fontWeight: '600',
+    textTransform: 'uppercase',
   },
   buttonInner: {
     flexDirection: 'row',
@@ -611,11 +625,13 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.body.fontSize,
     fontWeight: 'bold',
     color: theme.colors.text,
+    textTransform: 'uppercase',
   },
   secondaryButtonText: {
     fontSize: theme.typography.body.fontSize,
     fontWeight: '600',
     color: theme.colors.textSecondary,
+    textTransform: 'uppercase',
   },
   textFocused: {
     color: theme.colors.text,

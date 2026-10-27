@@ -58,6 +58,8 @@ describe('React Query Anime Queries', () => {
     const detailOpts = animeDetailQueryOptions('sl-1');
     assert.strictEqual(detailOpts.staleTime, 30 * 60 * 1000);
     assert.strictEqual(detailOpts.enabled, true);
+    assert.strictEqual(detailOpts.retry, 2);
+    assert.strictEqual(typeof detailOpts.retryDelay, 'function');
 
     const emptyDetailOpts = animeDetailQueryOptions('');
     assert.strictEqual(emptyDetailOpts.enabled, false);

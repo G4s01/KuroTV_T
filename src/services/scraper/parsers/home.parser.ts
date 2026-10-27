@@ -39,7 +39,7 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
       $el.find(".desc, .story, .synopsis, p").text(),
     );
     const badge = sanitizeText(
-      $el.find(".badge, .status, .ep, .info").first().text(),
+      $el.find(".badge, .status, .ep").first().text(),
     );
 
     if (title && link) {
@@ -63,20 +63,36 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
 
     elements.each((_, el) => {
       const $el = $(el);
-      const nameEl = $el.find("a.name, .title a, a").first();
-      const title = sanitizeText(nameEl.text());
+      let nameEl = $el.find("a.name, .title a, a.title, .name a").first();
+      if (nameEl.length === 0) {
+        nameEl = $el.find("a").not(".poster, .thumb").first();
+      }
+      if (nameEl.length === 0) {
+        nameEl = $el.find("a").first();
+      }
+
+      const title =
+        sanitizeText(nameEl.text()) ||
+        sanitizeText(nameEl.attr("title")) ||
+        sanitizeText($el.find(".name, .title").text());
       if (!title || seenTitles.has(title)) return;
       seenTitles.add(title);
 
-      const rawHref = nameEl.attr("href") || "";
+      const rawHref =
+        nameEl.attr("href") ||
+        $el.find("a.poster, a.thumb, a").first().attr("href") ||
+        "";
       const link = resolveUrl(rawHref, baseUrl);
       const id = extractSlugFromUrl(link);
       const thumbnail =
         $el.find("img").attr("data-src") ||
+        $el.find("img").attr("data-lazy-src") ||
         $el.find("img").attr("src") ||
         extractBackgroundUrl($el.attr("style"));
 
-      const epText = sanitizeText($el.find(".ep, .status, .badge").text());
+      const epText = sanitizeText(
+        $el.find(".status .ep, .status .dub, .ep, .badge, .status").first().text(),
+      );
 
       items.push({
         id: id || title,

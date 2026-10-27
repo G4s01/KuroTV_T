@@ -1,4 +1,4 @@
-import { StyleSheet } from 'react-native-unistyles';
+import { StyleSheet, UnistylesRuntime } from 'react-native-unistyles';
 
 export const oledTheme = {
   name: 'oled' as const,
@@ -14,7 +14,7 @@ export const oledTheme = {
     textMuted: '#737373',
     primary: '#E50914',
     primaryHover: '#F40612',
-    accent: '#3B82F6',
+    accent: '#E50914',
     focusGlow: 'rgba(255, 255, 255, 0.25)',
     focusRing: '#FFFFFF',
     focusCard: '#1C1C1C',
@@ -38,26 +38,31 @@ export const oledTheme = {
       fontSize: 48,
       fontWeight: 'bold' as const,
       lineHeight: 56,
+      textTransform: 'uppercase' as const,
     },
     title: {
       fontSize: 32,
       fontWeight: 'bold' as const,
       lineHeight: 40,
+      textTransform: 'uppercase' as const,
     },
     subtitle: {
       fontSize: 24,
       fontWeight: '600' as const,
       lineHeight: 32,
+      textTransform: 'uppercase' as const,
     },
     body: {
       fontSize: 18,
       fontWeight: 'normal' as const,
       lineHeight: 26,
+      textTransform: 'uppercase' as const,
     },
     caption: {
       fontSize: 14,
       fontWeight: '500' as const,
       lineHeight: 20,
+      textTransform: 'uppercase' as const,
     },
   },
   radius: {
@@ -82,7 +87,7 @@ export const lightTheme = {
     textMuted: '#7A7A7A',
     primary: '#E50914',
     primaryHover: '#D00812',
-    accent: '#2563EB',
+    accent: '#E50914',
     focusGlow: 'rgba(0, 0, 0, 0.2)',
     focusRing: '#000000',
     focusCard: '#E2E2E2',
@@ -90,6 +95,133 @@ export const lightTheme = {
     success: '#059669',
     warning: '#D97706',
     overlay: 'rgba(255, 255, 255, 0.85)',
+  },
+  spacing: oledTheme.spacing,
+  typography: oledTheme.typography,
+  radius: oledTheme.radius,
+};
+
+export type ThemeColors = typeof oledTheme.colors;
+export type ColorKey = keyof ThemeColors;
+
+export interface MaterialYouPalette {
+  id: string;
+  name: string;
+  primary: string;
+  primaryHover: string;
+  accent: string;
+  focusRing: string;
+  focusCard: string;
+}
+
+export const MATERIAL_YOU_PALETTES: MaterialYouPalette[] = [
+  {
+    id: 'kuro-red',
+    name: 'ROSSO KURO',
+    primary: '#E50914',
+    primaryHover: '#F40612',
+    accent: '#E50914',
+    focusRing: '#FFFFFF',
+    focusCard: '#1C1C1C',
+  },
+  {
+    id: 'ocean-blue',
+    name: 'BLU OCEANO',
+    primary: '#3B82F6',
+    primaryHover: '#60A5FA',
+    accent: '#3B82F6',
+    focusRing: '#93C5FD',
+    focusCard: '#131D2E',
+  },
+  {
+    id: 'emerald-green',
+    name: 'SMERALDO',
+    primary: '#10B981',
+    primaryHover: '#34D399',
+    accent: '#10B981',
+    focusRing: '#6EE7B7',
+    focusCard: '#0F261F',
+  },
+  {
+    id: 'amethyst-purple',
+    name: 'AMETISTA',
+    primary: '#8B5CF6',
+    primaryHover: '#A78BFA',
+    accent: '#8B5CF6',
+    focusRing: '#C4B5FD',
+    focusCard: '#1E1730',
+  },
+  {
+    id: 'amber-sunset',
+    name: 'AMBRA',
+    primary: '#F59E0B',
+    primaryHover: '#FBBF24',
+    accent: '#F59E0B',
+    focusRing: '#FDE68A',
+    focusCard: '#2B200E',
+  },
+  {
+    id: 'monochrome',
+    name: 'MONOCROMO',
+    primary: '#E5E7EB',
+    primaryHover: '#FFFFFF',
+    accent: '#E5E7EB',
+    focusRing: '#FFFFFF',
+    focusCard: '#262626',
+  },
+  {
+    id: 'pikachu',
+    name: 'PIKACHU',
+    primary: '#FFCC00',
+    primaryHover: '#FFD633',
+    accent: '#FFCC00',
+    focusRing: '#FFCC00',
+    focusCard: '#241E00',
+  },
+];
+
+export const PIKACHU_DARK_COLORS: Readonly<Partial<ThemeColors>> = Object.freeze({
+  primary: '#FFCC00',
+  primaryHover: '#FFD633',
+  accent: '#FFCC00',
+  focusRing: '#FFCC00',
+  focusCard: '#241E00',
+  error: '#EE1515',
+  warning: '#FEE101',
+  text: '#FFFFFF',
+  textSecondary: '#D4D4D4',
+  textMuted: '#A3A3A3',
+  background: '#000000',
+  card: '#0D0D0D',
+  surface: '#171717',
+  surfaceSubtle: '#262626',
+  border: '#333333',
+  borderActive: '#FFCC00',
+});
+
+export const PIKACHU_LIGHT_COLORS: Readonly<Partial<ThemeColors>> = Object.freeze({
+  primary: '#EE1515',
+  primaryHover: '#D00812',
+  accent: '#EE1515',
+  focusRing: '#B45309',
+  focusCard: '#FEF3C7',
+  error: '#EE1515',
+  warning: '#D97706',
+  text: '#000000',
+  textSecondary: '#374151',
+  textMuted: '#6B7280',
+  background: '#FFFFFF',
+  card: '#FFFBEB',
+  surface: '#FEF3C7',
+  surfaceSubtle: '#FDE68A',
+  border: '#FCD34D',
+  borderActive: '#B45309',
+});
+
+export const customTheme = {
+  name: 'custom' as const,
+  colors: {
+    ...oledTheme.colors,
   },
   spacing: oledTheme.spacing,
   typography: oledTheme.typography,
@@ -105,9 +237,10 @@ export const breakpoints = {
   tv: 1920,
 };
 
-const appThemes = {
+export const appThemes = {
   oled: oledTheme,
   light: lightTheme,
+  custom: customTheme,
 };
 
 StyleSheet.configure({
@@ -118,6 +251,61 @@ StyleSheet.configure({
   breakpoints,
   themes: appThemes,
 });
+
+export const DEFAULT_OLED_COLORS: Readonly<ThemeColors> = Object.freeze({ ...oledTheme.colors });
+export const DEFAULT_LIGHT_COLORS: Readonly<ThemeColors> = Object.freeze({ ...lightTheme.colors });
+
+export function applyThemeColors(themeName: 'oled' | 'light', colors: Partial<ThemeColors>): void {
+  const targetTheme = themeName === 'light' ? lightTheme : oledTheme;
+  Object.assign(targetTheme.colors, colors);
+  UnistylesRuntime.updateTheme(themeName, (oldTheme) => ({
+    ...oldTheme,
+    colors: {
+      ...oldTheme.colors,
+      ...colors,
+    },
+  }));
+}
+
+export function resetThemeToDefaults(themeName: 'oled' | 'light'): void {
+  const defaults = themeName === 'light' ? DEFAULT_LIGHT_COLORS : DEFAULT_OLED_COLORS;
+  const targetTheme = themeName === 'light' ? lightTheme : oledTheme;
+  Object.assign(targetTheme.colors, defaults);
+  UnistylesRuntime.updateTheme(themeName, (oldTheme) => ({
+    ...oldTheme,
+    colors: {
+      ...defaults,
+    },
+  }));
+  if (themeName === 'oled') {
+    Object.assign(customTheme.colors, defaults);
+    UnistylesRuntime.updateTheme('custom', (oldTheme) => ({
+      ...oldTheme,
+      colors: {
+        ...defaults,
+      },
+    }));
+  }
+}
+
+export function applyCustomColors(colors: Partial<ThemeColors>): void {
+  Object.assign(customTheme.colors, colors);
+  UnistylesRuntime.updateTheme('custom', (oldTheme) => ({
+    ...oldTheme,
+    colors: {
+      ...oldTheme.colors,
+      ...colors,
+    },
+  }));
+}
+
+export function applyPikachuTheme(themeName: 'oled' | 'light'): void {
+  const colors = themeName === 'light' ? PIKACHU_LIGHT_COLORS : PIKACHU_DARK_COLORS;
+  applyThemeColors(themeName, colors);
+  if (themeName === 'oled') {
+    applyCustomColors(colors);
+  }
+}
 
 type AppThemes = typeof appThemes;
 type AppBreakpoints = typeof breakpoints;

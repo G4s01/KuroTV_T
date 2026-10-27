@@ -216,4 +216,45 @@ describe("Home Page Parser", () => {
     assert.strictEqual(home.topAnime[0][1].title, "Anime Numero Due");
     assert.strictEqual(home.topAnime[0][1].rank, "2");
   });
+
+  it("should parse realistic cards where poster link precedes title anchor with badge markup", () => {
+    const realisticHtml = `
+      <div class="hotnew">
+        <div class="widget-body">
+          <div class="content" data-name="all">
+            <div class="item">
+              <div class="inner">
+                <a href="/play/tokyo-revengers-ita.QrTnb/5gG6TI7Lgq" class="poster">
+                  <img src="https://img.animeworld.ac/locandine/kZBdr.jpg" />
+                  <div class="status">
+                    <div class="dub">DUB</div>
+                    <div class="ep"> Ep 4 </div>
+                  </div>
+                </a>
+                <a href="/play/tokyo-revengers-ita.QrTnb/5gG6TI7Lgq" class="name">Tokyo Revengers (ITA)</a>
+              </div>
+            </div>
+            <div class="item">
+              <div class="inner">
+                <a href="/play/firefly-wedding.ul7Gm/q317hD2Au3" class="poster">
+                  <img src="https://img.animeworld.ac/locandine/ul7Gm.png" />
+                  <div class="status">
+                    <div class="ep"> Ep 4 </div>
+                  </div>
+                </a>
+                <a href="/play/firefly-wedding.ul7Gm/q317hD2Au3" class="name">Firefly Wedding</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const result = parseHomePage(realisticHtml, "https://www.animeworld.so");
+    assert.strictEqual(result.all.length, 2);
+    assert.strictEqual(result.all[0].title, "Tokyo Revengers (ITA)");
+    assert.strictEqual(result.all[0].id, "tokyo-revengers-ita.QrTnb");
+    assert.strictEqual(result.all[1].title, "Firefly Wedding");
+    assert.strictEqual(result.all[1].id, "firefly-wedding.ul7Gm");
+  });
 });

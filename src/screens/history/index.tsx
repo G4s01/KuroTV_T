@@ -1,17 +1,32 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useRouter } from 'expo-router';
-import { ClockCounterClockwise, Play } from 'phosphor-react-native';
-import { SpatialNavigationScrollView } from 'react-tv-space-navigation';
+import { useRouter, useIsFocused } from 'expo-router';
+import { ClockCounterClockwise, Play, Clock } from 'phosphor-react-native';
+import {
+  SpatialNavigationScrollView,
+  SpatialNavigationView,
+} from 'react-tv-space-navigation';
 import { Image } from 'expo-image';
-import { TVScreen, TVFocusable } from '@/components';
+import { TVScreen, TVFocusable, ScreenHeader } from '@/components';
 import { AppStorage, WatchHistoryItem } from '@/services';
+import { formatWatchDateTime } from './helpers';
 
 export const HistoryScreen: React.FC = () => {
   const router = useRouter();
+  const isScreenFocused = useIsFocused();
   const { theme } = useUnistyles();
-  const [history] = useState<WatchHistoryItem[]>(() => AppStorage.getWatchHistory());
+  const [history, setHistory] = useState<WatchHistoryItem[]>(() => AppStorage.getWatchHistory());
+  const [retentionDays, setRetentionDays] = useState<number>(() => AppStorage.getHistoryRetentionDays());
+
+  useEffect(() => {
+    if (!isScreenFocused) return;
+    const timer = setTimeout(() => {
+      setHistory(AppStorage.getWatchHistory());
+      setRetentionDays(AppStorage.getHistoryRetentionDays());
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isScreenFocused]);
 
   const handleResume = (item: WatchHistoryItem) => {
     router.push({
@@ -20,6 +35,7 @@ export const HistoryScreen: React.FC = () => {
         slug: item.animeId,
         episodeId: item.episodeId,
         episodeNumber: String(item.episodeNumber),
+        title: item.title,
       },
     });
   };
@@ -27,27 +43,50 @@ export const HistoryScreen: React.FC = () => {
   return (
     <TVScreen withSidebar>
       <SpatialNavigationScrollView
-        offsetFromStart={20}
+        offsetFromStart={110}
         contentContainerStyle={styles.container}
       >
-        <View style={styles.header}>
-          <Text style={styles.title}>Cronologia di Visione</Text>
-          <Text style={styles.subtitle}>
-            {history.length} episodi guardati di recente
-          </Text>
-        </View>
+        <ScreenHeader
+          title="Cronologia di Visione"
+          subtitle={`${history.length} episodi guardati di recente${
+            retentionDays > 0 ? ` • Cancellazione automatica dopo ${retentionDays} giorni` : ' • Conservazione illimitata'
+          }`}
+        />
 
         {history.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <ClockCounterClockwise size={64} color="#333333" weight="duotone" />
+            <ClockCounterClockwise size={64} color={theme.colors.border} weight="duotone" />
             <Text style={styles.emptyTitle}>Nessuna cronologia</Text>
             <Text style={styles.emptySubtitle}>
               Gli episodi che guardi verranno mostrati qui con il loro indicatore di
               avanzamento per consentirti di riprendere rapidamente la visione.
             </Text>
+            <TVFocusable
+              autoFocus
+              onSelect={() => router.push('/')}
+              style={styles.emptyCta}
+            >
+              {({ isFocused }) => (
+                <View
+                  style={[
+                    styles.emptyCtaInner,
+                    isFocused && styles.emptyCtaInnerFocused,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.emptyCtaText,
+                      isFocused && styles.emptyCtaTextFocused,
+                    ]}
+                  >
+                    Esplora Catalogo
+                  </Text>
+                </View>
+              )}
+            </TVFocusable>
           </View>
         ) : (
-          <View style={styles.list}>
+          <SpatialNavigationView direction="vertical" style={styles.list}>
             {history.map((item, index) => (
               <TVFocusable
                 key={`${item.animeId}-${item.episodeNumber}`}
@@ -74,41 +113,50 @@ export const HistoryScreen: React.FC = () => {
                     ) : null}
 
                     <View style={styles.info}>
-                      <Text numberOfLines={1} style={styles.animeTitle}>
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
+                        style={[styles.animeTitle, isFocused && styles.animeTitleFocused]}
+                      >
                         {item.title}
                       </Text>
-                      <Text style={styles.episodeText}>
-                        Episodio {item.episodeNumber}
-                      </Text>
+                      <View style={styles.metaRow}>
+                        <Text style={styles.episodeText}>
+                          Episodio {item.episodeNumber} • {item.isCompleted || item.progressPercent >= 90 ? 'Completato' : `${item.progressPercent}%`}
+                        </Text>
+                        {item.updatedAt ? (
+                          <View style={styles.dateBadge}>
+                            <Clock size={12} color={theme.colors.textSecondary} weight="bold" />
+                            <Text style={styles.dateText}>
+                              {formatWatchDateTime(item.updatedAt)}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
 
-                      {/* Progress bar */}
                       <View style={styles.progressBarContainer}>
                         <View
                           style={[
                             styles.progressBarFill,
-                            {
-                              width: `${Math.min(
-                                100,
-                                item.progressPercent || 0,
-                              )}%`,
-                            },
+                            { width: `${Math.min(100, Math.max(0, item.progressPercent))}%` },
                           ]}
                         />
                       </View>
                     </View>
 
-                    <View style={styles.actionIcon}>
+                    <View style={styles.playAction}>
                       <Play
                         size={22}
                         weight={isFocused ? 'fill' : 'regular'}
-                        color={isFocused ? theme.colors.primary : '#FFFFFF'}
+                        color={isFocused ? theme.colors.primary : theme.colors.textSecondary}
                       />
                     </View>
                   </View>
                 )}
               </TVFocusable>
             ))}
-          </View>
+          </SpatialNavigationView>
         )}
       </SpatialNavigationScrollView>
     </TVScreen>
@@ -121,19 +169,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.spacing.xl,
     paddingBottom: 60,
   },
-  header: {
-    marginBottom: theme.spacing.xl,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 15,
-    color: theme.colors.textSecondary,
-  },
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -141,28 +176,57 @@ const styles = StyleSheet.create((theme) => ({
     gap: 12,
   },
   emptyTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
+    color: theme.colors.text,
+    fontSize: theme.typography.subtitle.fontSize,
     fontWeight: 'bold',
+    textTransform: 'uppercase',
   },
   emptySubtitle: {
     color: theme.colors.textSecondary,
-    fontSize: 15,
+    fontSize: theme.typography.body.fontSize,
     textAlign: 'center',
     maxWidth: 500,
-    lineHeight: 22,
+    lineHeight: 24,
+    textTransform: 'uppercase',
+  },
+  emptyCta: {
+    marginTop: theme.spacing.lg,
+  },
+  emptyCtaInner: {
+    paddingHorizontal: theme.spacing.xl,
+    paddingVertical: 14,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 2,
+    borderColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyCtaInnerFocused: {
+    backgroundColor: theme.colors.focusCard,
+    borderColor: theme.colors.focusRing,
+    borderWidth: 2,
+  },
+  emptyCtaText: {
+    color: theme.colors.primary,
+    fontSize: 16,
+    fontWeight: 'bold',
+    textTransform: 'uppercase',
+  },
+  emptyCtaTextFocused: {
+    color: theme.colors.text,
   },
   list: {
     gap: 12,
   },
   card: {
-    height: 80,
+    height: 86,
   },
   cardInner: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#141414',
+    backgroundColor: theme.colors.card,
     borderRadius: theme.radius.md,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -171,8 +235,8 @@ const styles = StyleSheet.create((theme) => ({
     gap: 16,
   },
   cardInnerFocused: {
+    backgroundColor: theme.colors.focusCard,
     borderColor: theme.colors.focusRing,
-    backgroundColor: '#1E1E1E',
   },
   thumbnailContainer: {
     width: 90,
@@ -190,17 +254,37 @@ const styles = StyleSheet.create((theme) => ({
     gap: 4,
   },
   animeTitle: {
-    color: '#FFFFFF',
+    color: theme.colors.text,
     fontSize: 16,
     fontWeight: 'bold',
+    textTransform: 'uppercase',
+  },
+  animeTitleFocused: {
+    color: theme.colors.text,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  dateBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  dateText: {
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    textTransform: 'uppercase',
   },
   episodeText: {
     color: theme.colors.textSecondary,
     fontSize: 13,
+    textTransform: 'uppercase',
   },
   progressBarContainer: {
     height: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: 2,
     overflow: 'hidden',
     marginTop: 4,
@@ -209,8 +293,9 @@ const styles = StyleSheet.create((theme) => ({
   progressBarFill: {
     height: '100%',
     backgroundColor: theme.colors.primary,
+    borderRadius: 2,
   },
-  actionIcon: {
+  playAction: {
     paddingRight: 8,
   },
 }));

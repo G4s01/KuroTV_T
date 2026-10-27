@@ -1,0 +1,448 @@
+import React from "react";
+import { View, Text, TextInput } from "react-native";
+import { useUnistyles } from "react-native-unistyles";
+import { SpatialNavigationView } from "react-tv-space-navigation";
+import {
+  Wrench,
+  ArrowCounterClockwise,
+  PencilSimple,
+  PaintBrush,
+  Desktop,
+  SquaresFour,
+  TextAa,
+  CornersOut,
+  CornersIn,
+  Lightning,
+} from "phosphor-react-native";
+import { TVFocusable, SunMoon } from "@/components";
+import { ColorCustomizerModal } from "../color-customizer-modal";
+import { styles } from "../settings.styles";
+import type { ColorKey } from "@/theme";
+
+export const colorRoles: {
+  key: ColorKey;
+  label: string;
+  description: string;
+  icon: React.ComponentType<any>;
+}[] = [
+  {
+    key: "primary",
+    label: "ACCENTO",
+    description: "Accenti e indicatori",
+    icon: PaintBrush,
+  },
+  {
+    key: "background",
+    label: "SFONDO",
+    description: "Sfondo interfaccia",
+    icon: Desktop,
+  },
+  {
+    key: "card",
+    label: "SCHEDE",
+    description: "Superfici e riquadri",
+    icon: SquaresFour,
+  },
+  {
+    key: "text",
+    label: "TESTO",
+    description: "Testi e intestazioni",
+    icon: TextAa,
+  },
+  {
+    key: "focusRing",
+    label: "BORDO FOCUS",
+    description: "Anello evidenziazione",
+    icon: CornersOut,
+  },
+  {
+    key: "focusCard",
+    label: "SCHEDA FOCUS",
+    description: "Sfondo evidenziato",
+    icon: CornersIn,
+  },
+];
+
+export interface AppearanceSectionProps {
+  isPikachuActive: boolean;
+  pikachuMode: "dark" | "light";
+  currentMode: "oled" | "light";
+  isCustomizing: boolean;
+  handleToggleDefaultTheme: () => void;
+  handleTogglePikachuTheme: () => void;
+  setIsCustomizing: React.Dispatch<React.SetStateAction<boolean>>;
+  selectedRoleKey: ColorKey;
+  setSelectedRoleKey: (key: ColorKey) => void;
+  getRoleColor: (key: ColorKey) => string;
+  onOpenColorModal: (key: ColorKey, label: string, currentColor: string) => void;
+  hexInputValue: string;
+  hexInputRef: React.RefObject<any>;
+  handleHexTextChange: (text: string) => void;
+  handleHexSubmit: () => void;
+  handleResetCurrentThemeDefaults: () => void;
+  setCustomHexInput: (val: string | null) => void;
+  editingColor: {
+    key: ColorKey;
+    label: string;
+    currentColor: string;
+  } | null;
+  handleSaveCustomColor: (key: ColorKey, hex: string) => void;
+  handleResetRoleColor: (key: ColorKey) => void;
+  handleCloseColorModal: () => void;
+}
+
+export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
+  isPikachuActive,
+  pikachuMode,
+  currentMode,
+  isCustomizing,
+  handleToggleDefaultTheme,
+  handleTogglePikachuTheme,
+  setIsCustomizing,
+  selectedRoleKey,
+  setSelectedRoleKey,
+  getRoleColor,
+  onOpenColorModal,
+  hexInputValue,
+  hexInputRef,
+  handleHexTextChange,
+  handleHexSubmit,
+  handleResetCurrentThemeDefaults,
+  setCustomHexInput,
+  editingColor,
+  handleSaveCustomColor,
+  handleResetRoleColor,
+  handleCloseColorModal,
+}) => {
+  const { theme } = useUnistyles();
+
+  return (
+    <SpatialNavigationView direction="vertical" style={styles.cardSection}>
+      <View style={styles.cardHeader}>
+        <View style={styles.iconCircle}>
+          <SunMoon size={22} color={theme.colors.primary} />
+        </View>
+        <View style={styles.headerTexts}>
+          <Text style={styles.sectionTitle}>ASPETTO</Text>
+          <Text style={styles.sectionSubtitle}>
+            {isPikachuActive
+              ? pikachuMode === "light"
+                ? "PIKACHU CHIARO ATTIVO • TEMA AD ALTO CONTRASTO"
+                : "PIKACHU SCURO ATTIVO • ACCENTI ELETTRICI SU NERO ASSOLUTO"
+              : currentMode === "light"
+                ? "PURE WHITE ATTIVO • LUMINOSITÀ OTTIMIZZATA PER AMBIENTI CHIARI"
+                : "OLED BLACK ATTIVO • NERO ASSOLUTO PER DISPLAY OLED DA SALOTTO"}
+          </Text>
+        </View>
+      </View>
+
+      {/* Default Visible Row: Theme Invert Button + Wrench Button */}
+      <SpatialNavigationView direction="horizontal" style={styles.themeToggleRow}>
+        <TVFocusable
+          autoFocus
+          onSelect={handleToggleDefaultTheme}
+          style={[
+            styles.invertThemeButton,
+            !isPikachuActive && styles.invertThemeButtonActive,
+          ]}
+          focusedStyle={styles.noOuterBorderFocused}
+        >
+          {({ isFocused }) => (
+            <View
+              style={[
+                styles.invertThemeButtonInner,
+                !isPikachuActive && styles.invertThemeButtonInnerActive,
+                isFocused && styles.buttonInnerFocused,
+              ]}
+            >
+              <SunMoon
+                size={22}
+                color={
+                  isFocused
+                    ? theme.colors.focusRing
+                    : !isPikachuActive
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                }
+              />
+              <Text
+                style={[
+                  styles.invertThemeButtonText,
+                  !isPikachuActive && styles.invertThemeButtonTextActive,
+                  isFocused && styles.textFocused,
+                ]}
+              >
+                {!isPikachuActive
+                  ? currentMode === "light"
+                    ? "DEFAULT: PURE WHITE"
+                    : "DEFAULT: OLED BLACK"
+                  : "TEMA DEFAULT"}
+              </Text>
+            </View>
+          )}
+        </TVFocusable>
+
+        <TVFocusable
+          onSelect={handleTogglePikachuTheme}
+          style={[
+            styles.pikachuButton,
+            isPikachuActive && styles.pikachuButtonActive,
+          ]}
+          focusedStyle={styles.noOuterBorderFocused}
+        >
+          {({ isFocused }) => (
+            <View
+              style={[
+                styles.pikachuButtonInner,
+                isPikachuActive && styles.pikachuButtonInnerActive,
+                isFocused && styles.buttonInnerFocused,
+              ]}
+            >
+              <Lightning
+                size={22}
+                weight="fill"
+                color={
+                  isFocused
+                    ? theme.colors.focusRing
+                    : isPikachuActive
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                }
+              />
+              <Text
+                style={[
+                  styles.pikachuButtonText,
+                  isPikachuActive && styles.pikachuButtonTextActive,
+                  isFocused && styles.textFocused,
+                ]}
+              >
+                {isPikachuActive
+                  ? pikachuMode === "light"
+                    ? "PIKACHU: CHIARO"
+                    : "PIKACHU: SCURO"
+                  : "TEMA PIKACHU"}
+              </Text>
+            </View>
+          )}
+        </TVFocusable>
+
+        <TVFocusable
+          onSelect={() => {
+            setCustomHexInput(null);
+            setIsCustomizing((prev) => !prev);
+          }}
+          style={[
+            styles.wrenchButton,
+            isCustomizing && styles.wrenchButtonActive,
+          ]}
+          focusedStyle={styles.noOuterBorderFocused}
+        >
+          {({ isFocused }) => (
+            <View
+              style={[
+                styles.wrenchButtonInner,
+                isCustomizing && styles.wrenchButtonInnerActive,
+                isFocused && styles.buttonInnerFocused,
+              ]}
+            >
+              <Wrench
+                size={22}
+                weight={isCustomizing ? "fill" : "regular"}
+                color={
+                  isCustomizing
+                    ? theme.colors.primary
+                    : isFocused
+                      ? theme.colors.text
+                      : theme.colors.textSecondary
+                }
+              />
+            </View>
+          )}
+        </TVFocusable>
+      </SpatialNavigationView>
+
+      {/* Customization Row (When Wrench is open) */}
+      {isCustomizing && (
+        <SpatialNavigationView
+          direction="vertical"
+          style={styles.customSectionContainer}
+        >
+          <View style={styles.customSectionHeader}>
+            <Text style={styles.customSectionTitle}>
+              PERSONALIZZAZIONE COLORI • TEMA{" "}
+              {currentMode === "light" ? "CHIARO" : "SCURO"}
+            </Text>
+            <Text style={styles.customSectionSubtitle}>
+              PREMI UN COLORE PER APRIRE LA PALETTE O MODIFICA IL VALORE
+              HEX SOTTOSTANTE
+            </Text>
+          </View>
+
+          {/* Horizontal Row of Current Theme Colors */}
+          <SpatialNavigationView direction="horizontal" style={styles.rolesRow}>
+            {colorRoles.map((role) => {
+              const currentColor = getRoleColor(role.key);
+              const isSelected = selectedRoleKey === role.key;
+              const RoleIcon = role.icon;
+              return (
+                <TVFocusable
+                  key={role.key}
+                  onFocus={() => {
+                    setSelectedRoleKey(role.key);
+                    setCustomHexInput(null);
+                  }}
+                  onSelect={() =>
+                    onOpenColorModal(role.key, role.label, currentColor)
+                  }
+                  style={[styles.roleCard, isSelected && styles.roleCardActive]}
+                  focusedStyle={styles.noOuterBorderFocused}
+                >
+                  {({ isFocused }) => (
+                    <View
+                      style={[
+                        styles.roleCardInner,
+                        isSelected && styles.roleCardInnerActive,
+                        isFocused && styles.roleCardInnerFocused,
+                      ]}
+                    >
+                      <View style={styles.roleCardTop}>
+                        <View style={styles.roleIconWrapper}>
+                          <RoleIcon
+                            size={18}
+                            weight="bold"
+                            color={
+                              isFocused
+                                ? theme.colors.focusRing
+                                : currentColor
+                            }
+                          />
+                        </View>
+                        <View
+                          style={[
+                            styles.roleColorSwatch,
+                            { backgroundColor: currentColor },
+                          ]}
+                        />
+                        <Text numberOfLines={1} style={styles.roleCardHex}>
+                          {currentColor}
+                        </Text>
+                      </View>
+                      <View style={styles.roleCardBottom}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.roleCardLabel,
+                            isFocused && styles.textFocused,
+                          ]}
+                        >
+                          {role.label}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.roleCardDesc}>
+                          {role.description}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                </TVFocusable>
+              );
+            })}
+          </SpatialNavigationView>
+
+          {/* Sub-row: Hex Input Box & Restore Single Theme Defaults Button */}
+          <SpatialNavigationView direction="horizontal" style={styles.hexActionsRow}>
+            <TVFocusable
+              onSelect={() => {
+                hexInputRef.current?.focus();
+              }}
+              style={styles.hexInputContainer}
+              focusedStyle={styles.noOuterBorderFocused}
+            >
+              {({ isFocused }) => (
+                <View
+                  style={[
+                    styles.hexInputInner,
+                    isFocused && styles.buttonInnerFocused,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.hexRoleDot,
+                      { backgroundColor: getRoleColor(selectedRoleKey) },
+                    ]}
+                  />
+                  <Text style={styles.hexInputLabel}>
+                    HEX [
+                    {colorRoles.find((r) => r.key === selectedRoleKey)?.label ||
+                      "COLORE"}
+                    ]:
+                  </Text>
+                  <TextInput
+                    ref={hexInputRef}
+                    value={hexInputValue}
+                    onChangeText={handleHexTextChange}
+                    onSubmitEditing={handleHexSubmit}
+                    maxLength={7}
+                    autoCapitalize="characters"
+                    placeholder="#RRGGBB"
+                    placeholderTextColor={theme.colors.textMuted}
+                    style={[
+                      styles.hexTextInput,
+                      isFocused && styles.hexTextInputFocused,
+                    ]}
+                  />
+                  <PencilSimple
+                    size={18}
+                    color={
+                      isFocused ? theme.colors.primary : theme.colors.textMuted
+                    }
+                  />
+                </View>
+              )}
+            </TVFocusable>
+
+            <TVFocusable
+              onSelect={handleResetCurrentThemeDefaults}
+              style={styles.resetThemeButton}
+              focusedStyle={styles.noOuterBorderFocused}
+            >
+              {({ isFocused }) => (
+                <View
+                  style={[
+                    styles.resetThemeButtonInner,
+                    isFocused && styles.buttonInnerFocused,
+                  ]}
+                >
+                  <ArrowCounterClockwise
+                    size={18}
+                    color={
+                      isFocused ? theme.colors.text : theme.colors.textSecondary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.resetThemeButtonText,
+                      isFocused && styles.textFocused,
+                    ]}
+                  >
+                    RIPRISTINA DEFAULT
+                  </Text>
+                </View>
+              )}
+            </TVFocusable>
+          </SpatialNavigationView>
+        </SpatialNavigationView>
+      )}
+
+      <ColorCustomizerModal
+        visible={editingColor !== null}
+        colorKey={editingColor?.key ?? null}
+        colorLabel={editingColor?.label ?? ""}
+        currentColor={editingColor?.currentColor ?? ""}
+        onSave={handleSaveCustomColor}
+        onResetRole={handleResetRoleColor}
+        onClose={handleCloseColorModal}
+      />
+    </SpatialNavigationView>
+  );
+};
+

@@ -59,6 +59,95 @@ describe('AppStorage MMKV Service', () => {
         assert.strictEqual(AppStorage.getPreferredQuality(), q);
       }
     });
+
+    it('should update theme mode and support oled, light, and custom modes', () => {
+      AppStorage.saveSettings({ themeMode: 'light' });
+      assert.strictEqual(AppStorage.getSettings().themeMode, 'light');
+
+      AppStorage.saveSettings({ themeMode: 'custom' });
+      assert.strictEqual(AppStorage.getSettings().themeMode, 'custom');
+
+      AppStorage.saveSettings({ themeMode: 'oled' });
+      assert.strictEqual(AppStorage.getSettings().themeMode, 'oled');
+    });
+
+    it('should get, set, and reset custom theme colors in AppStorage', () => {
+      assert.deepStrictEqual(AppStorage.getCustomColors(), {});
+
+      AppStorage.setCustomColor('primary', '#3B82F6');
+      AppStorage.setCustomColor('focusRing', '#00FF00');
+
+      const colors = AppStorage.getCustomColors();
+      assert.strictEqual(colors.primary, '#3B82F6');
+      assert.strictEqual(colors.focusRing, '#00FF00');
+
+      AppStorage.setCustomColors({
+        primary: '#E50914',
+        background: '#111111',
+      });
+      const updated = AppStorage.getCustomColors();
+      assert.strictEqual(updated.primary, '#E50914');
+      assert.strictEqual(updated.background, '#111111');
+      assert.strictEqual(updated.focusRing, '#00FF00');
+
+      AppStorage.resetCustomColors();
+      assert.deepStrictEqual(AppStorage.getCustomColors(), {});
+    });
+
+    it('should manage custom mirror domain and reflect in tld', () => {
+      assert.strictEqual(AppStorage.getCustomDomain(), undefined);
+
+      AppStorage.setCustomDomain('https://animeworld.it/');
+      assert.strictEqual(AppStorage.getCustomDomain(), 'animeworld.it');
+      assert.strictEqual(AppStorage.getTld(), 'animeworld.it');
+
+      AppStorage.removeCustomDomain();
+      assert.strictEqual(AppStorage.getCustomDomain(), undefined);
+      assert.strictEqual(AppStorage.getTld(), 'so');
+    });
+
+    it('should manage theme family and pikachu mode independently', () => {
+      assert.strictEqual(AppStorage.getThemeFamily(), 'default');
+      assert.strictEqual(AppStorage.getPikachuMode(), 'dark');
+
+      AppStorage.setThemeFamily('pikachu');
+      assert.strictEqual(AppStorage.getThemeFamily(), 'pikachu');
+
+      AppStorage.setPikachuMode('light');
+      assert.strictEqual(AppStorage.getPikachuMode(), 'light');
+
+      AppStorage.setThemeFamily('default');
+      assert.strictEqual(AppStorage.getThemeFamily(), 'default');
+      // pikachu mode is preserved independently
+      assert.strictEqual(AppStorage.getPikachuMode(), 'light');
+    });
+
+    it('should manage search optimization settings (searchMode, searchDebounceMs, searchMinChars)', () => {
+      // Default values
+      assert.strictEqual(AppStorage.getSearchMode(), 'auto');
+      assert.strictEqual(AppStorage.getSearchDebounceMs(), 800);
+      assert.strictEqual(AppStorage.getSearchMinChars(), 3);
+
+      // Mutate via setters
+      AppStorage.setSearchMode('manual');
+      assert.strictEqual(AppStorage.getSearchMode(), 'manual');
+
+      AppStorage.setSearchDebounceMs(1200);
+      assert.strictEqual(AppStorage.getSearchDebounceMs(), 1200);
+
+      AppStorage.setSearchMinChars(2);
+      assert.strictEqual(AppStorage.getSearchMinChars(), 2);
+
+      // Verify persistence in AppSettings object
+      const settings = AppStorage.getSettings();
+      assert.strictEqual(settings.searchMode, 'manual');
+      assert.strictEqual(settings.searchDebounceMs, 1200);
+      assert.strictEqual(settings.searchMinChars, 2);
+
+      // Test auto mode reset
+      AppStorage.setSearchMode('auto');
+      assert.strictEqual(AppStorage.getSearchMode(), 'auto');
+    });
   });
 
   describe('Favorites Management', () => {
@@ -247,6 +336,176 @@ describe('AppStorage MMKV Service', () => {
       assert.strictEqual(AppStorage.getWatchProgress('bleach', 1), undefined);
       assert.strictEqual(AppStorage.getWatchHistory().length, 0);
       assert.strictEqual(AppStorage.getContinueWatching().length, 0);
+    });
+
+    it('should configure and persist history retention days', () => {
+      assert.strictEqual(AppStorage.getHistoryRetentionDays(), 90);
+
+      const options = [30, 60, 90, 180, 0] as const;
+      for (const opt of options) {
+        AppStorage.setHistoryRetentionDays(opt);
+        assert.strictEqual(AppStorage.getHistoryRetentionDays(), opt);
+      }
+    });
+
+    it('should automatically delete history and progress older than retention days (e.g. 90 days)', () => {
+      const now = Date.now();
+      const ninetyFiveDaysAgo = now - 95 * 24 * 60 * 60 * 1000;
+      const tenDaysAgo = now - 10 * 24 * 60 * 60 * 1000;
+
+      // Seed history items directly to test cutoff calculation
+      AppStorage.setObject('user.history', [
+        {
+          animeId: 'old-anime',
+          title: 'Old Anime',
+          thumbnail: 'https://example.com/old.jpg',
+          episodeId: 'ep-1',
+          episodeNumber: 1,
+          position: 500,
+          duration: 1400,
+          progressPercent: 35,
+          updatedAt: ninetyFiveDaysAgo,
+        },
+        {
+          animeId: 'recent-anime',
+          title: 'Recent Anime',
+          thumbnail: 'https://example.com/recent.jpg',
+          episodeId: 'ep-2',
+          episodeNumber: 2,
+          position: 1000,
+          duration: 1400,
+          progressPercent: 70,
+          updatedAt: tenDaysAgo,
+        },
+      ]);
+
+      AppStorage.setObject('user.continueWatching', [
+        {
+          animeId: 'old-anime',
+          title: 'Old Anime',
+          thumbnail: 'https://example.com/old.jpg',
+          episodeId: 'ep-1',
+          episodeNumber: 1,
+          position: 500,
+          duration: 1400,
+          percentage: 35,
+          updatedAt: ninetyFiveDaysAgo,
+        },
+        {
+          animeId: 'recent-anime',
+          title: 'Recent Anime',
+          thumbnail: 'https://example.com/recent.jpg',
+          episodeId: 'ep-2',
+          episodeNumber: 2,
+          position: 1000,
+          duration: 1400,
+          percentage: 70,
+          updatedAt: tenDaysAgo,
+        },
+      ]);
+
+      AppStorage.setObject('user.progress.old-anime.1', {
+        animeId: 'old-anime',
+        animeTitle: 'Old Anime',
+        thumbnail: 'https://example.com/old.jpg',
+        episodeId: 'ep-1',
+        episodeNumber: 1,
+        currentTime: 500,
+        duration: 1400,
+        percentage: 35,
+        isCompleted: false,
+        updatedAt: ninetyFiveDaysAgo,
+      });
+
+      AppStorage.setObject('user.progress.recent-anime.2', {
+        animeId: 'recent-anime',
+        animeTitle: 'Recent Anime',
+        thumbnail: 'https://example.com/recent.jpg',
+        episodeId: 'ep-2',
+        episodeNumber: 2,
+        currentTime: 1000,
+        duration: 1400,
+        percentage: 70,
+        isCompleted: false,
+        updatedAt: tenDaysAgo,
+      });
+
+      // Default retention is 90 days -> getWatchHistory() will automatically prune entries older than 90 days
+      AppStorage.setHistoryRetentionDays(90);
+      const history = AppStorage.getWatchHistory();
+
+      // Only recent anime must remain
+      assert.strictEqual(history.length, 1);
+      assert.strictEqual(history[0].animeId, 'recent-anime');
+
+      const continueList = AppStorage.getContinueWatching();
+      assert.strictEqual(continueList.length, 1);
+      assert.strictEqual(continueList[0].animeId, 'recent-anime');
+
+      // Old episode progress should be purged from storage
+      assert.strictEqual(AppStorage.getWatchProgress('old-anime', 1), undefined);
+      assert.ok(AppStorage.getWatchProgress('recent-anime', 2) !== undefined);
+    });
+
+    it('should retain all history when retention is set to 0 (Mai / never delete)', () => {
+      const now = Date.now();
+      const twoHundredDaysAgo = now - 200 * 24 * 60 * 60 * 1000;
+
+      AppStorage.setObject('user.history', [
+        {
+          animeId: 'ancient-anime',
+          title: 'Ancient Anime',
+          thumbnail: 'https://example.com/ancient.jpg',
+          episodeId: 'ep-1',
+          episodeNumber: 1,
+          position: 300,
+          duration: 1400,
+          progressPercent: 20,
+          updatedAt: twoHundredDaysAgo,
+        },
+      ]);
+
+      AppStorage.setHistoryRetentionDays(0);
+      const history = AppStorage.getWatchHistory();
+      assert.strictEqual(history.length, 1);
+      assert.strictEqual(history[0].animeId, 'ancient-anime');
+    });
+
+    it('should automatically prune expired continue watching entries when getContinueWatching() is called directly', () => {
+      const now = Date.now();
+      const oneHundredDaysAgo = now - 100 * 24 * 60 * 60 * 1000;
+      const fiveDaysAgo = now - 5 * 24 * 60 * 60 * 1000;
+
+      AppStorage.setObject('user.continueWatching', [
+        {
+          animeId: 'expired-cw',
+          title: 'Expired Continue',
+          thumbnail: 'https://example.com/exp.jpg',
+          episodeId: 'ep-1',
+          episodeNumber: 1,
+          position: 200,
+          duration: 1200,
+          percentage: 20,
+          updatedAt: oneHundredDaysAgo,
+        },
+        {
+          animeId: 'valid-cw',
+          title: 'Valid Continue',
+          thumbnail: 'https://example.com/valid.jpg',
+          episodeId: 'ep-2',
+          episodeNumber: 2,
+          position: 600,
+          duration: 1200,
+          percentage: 50,
+          updatedAt: fiveDaysAgo,
+        },
+      ]);
+
+      AppStorage.setHistoryRetentionDays(90);
+      // Directly call getContinueWatching without calling getWatchHistory() first
+      const list = AppStorage.getContinueWatching();
+      assert.strictEqual(list.length, 1);
+      assert.strictEqual(list[0].animeId, 'valid-cw');
     });
   });
 });

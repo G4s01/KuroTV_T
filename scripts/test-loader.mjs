@@ -23,6 +23,8 @@ export async function resolve(specifier, context, nextResolve) {
     'expo-file-system/legacy': 'scripts/mocks/expo-file-system.mjs',
     'expo-intent-launcher': 'scripts/mocks/expo-intent-launcher.mjs',
     'react-native': 'scripts/mocks/react-native.mjs',
+    'react-native-svg': 'scripts/mocks/react-native-svg.mjs',
+    'react-tv-space-navigation': 'scripts/mocks/react-tv-space-navigation.mjs',
   };
 
   if (specifier in mocks) {

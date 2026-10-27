@@ -11,11 +11,13 @@ import type {
   AniListMedia,
   DirectVideoSource,
   Episode,
+  EpisodeMetadata,
   SearchFilter,
 } from "@/types";
 import { AnimeWorldScraper } from "../scraper";
 import type { SearchResult } from "../scraper/parsers/search.parser";
 import { AniListService } from "../anilist";
+import { KitsuService } from "../kitsu";
 
 export const animeQueryKeys = {
   all: ["anime"] as const,
@@ -28,6 +30,10 @@ export const animeQueryKeys = {
     [...animeQueryKeys.all, "video", episodeDataId, serverId] as const,
   anilist: (id?: number | null, title?: string | null) =>
     [...animeQueryKeys.all, "anilist", id ?? null, title ?? null] as const,
+  kitsuId: (malId?: number | null, anilistId?: number | null, title?: string | null) =>
+    [...animeQueryKeys.all, "kitsu", "id", malId ?? null, anilistId ?? null, title ?? null] as const,
+  kitsuEpisodes: (kitsuId?: string | null, numbersKey?: string | null) =>
+    [...animeQueryKeys.all, "kitsu", "episodes", kitsuId ?? null, numbersKey ?? null] as const,
 };
 
 // 1. Home Page Query Options
@@ -52,19 +58,27 @@ export const latestEpisodesQueryOptions = (page = 1) =>
 export const animeDetailQueryOptions = (id: string) =>
   queryOptions({
     queryKey: animeQueryKeys.detail(id),
-    queryFn: () => AnimeWorldScraper.getAnimeDetail(id),
-    enabled: Boolean(id),
+    queryFn: async () => {
+      if (!id || !id.trim()) {
+        throw new Error("ID anime non specificato");
+      }
+      return AnimeWorldScraper.getAnimeDetail(id);
+    },
+    enabled: Boolean(id && id.trim().length > 0),
     staleTime: 30 * 60 * 1000, // 30 minutes
     gcTime: 60 * 60 * 1000,
+    retry: 2,
+    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
   });
 
 // 4. Search Query Options
 export const animeSearchQueryOptions = (filter: SearchFilter | string) =>
   queryOptions({
     queryKey: animeQueryKeys.search(filter),
-    queryFn: () => AnimeWorldScraper.searchAnime(filter),
+    queryFn: ({ signal }) => AnimeWorldScraper.searchAnime(filter, signal),
     staleTime: 5 * 60 * 1000,
   });
+
 
 // 5. Episode Video Stream Query Options
 export const episodeVideoQueryOptions = (
@@ -97,6 +111,49 @@ export const aniListMediaQueryOptions = (
     gcTime: 48 * 60 * 60 * 1000,
   });
 
+// 7. Kitsu Anime ID Query Options
+export const kitsuAnimeIdQueryOptions = (
+  malId?: number | null,
+  anilistId?: number | null,
+  fallbackTitle?: string | null,
+) =>
+  queryOptions({
+    queryKey: animeQueryKeys.kitsuId(malId, anilistId, fallbackTitle),
+    queryFn: () =>
+      KitsuService.findKitsuAnimeId({
+        malId,
+        anilistId,
+        title: fallbackTitle,
+      }),
+    enabled: Boolean(
+      (malId && malId > 0) ||
+      (anilistId && anilistId > 0) ||
+      (fallbackTitle && fallbackTitle.trim().length > 0),
+    ),
+    staleTime: 7 * 24 * 60 * 60 * 1000, // 7 days
+    gcTime: 14 * 24 * 60 * 60 * 1000,
+  });
+
+// 8. Kitsu Episode Metadata Query Options
+export const kitsuEpisodesQueryOptions = (
+  kitsuId?: string | null,
+  episodeNumbers?: number[],
+) => {
+  const sortedNumbers = episodeNumbers ? [...episodeNumbers].sort((a, b) => a - b) : [];
+  const numbersKey = sortedNumbers.join(",");
+
+  return queryOptions({
+    queryKey: animeQueryKeys.kitsuEpisodes(kitsuId, numbersKey),
+    queryFn: () =>
+      kitsuId && sortedNumbers.length > 0
+        ? KitsuService.fetchEpisodesBatch(kitsuId, sortedNumbers)
+        : ({} as Record<number, EpisodeMetadata>),
+    enabled: Boolean(kitsuId && sortedNumbers.length > 0),
+    staleTime: 7 * 24 * 60 * 60 * 1000, // 7 days
+    gcTime: 14 * 24 * 60 * 60 * 1000,
+  });
+};
+
 // React Query Custom Hooks
 export function useAnimeHome(): UseQueryResult<AnimeHomePage, Error> {
   return useQuery(homeQueryOptions());
@@ -108,7 +165,7 @@ export function useAnimeLatest(page = 1): UseQueryResult<AnimeItem[], Error> {
 
 export function useAnimeDetail(
   id: string,
-): UseQueryResult<AnimeDetail | null, Error> {
+): UseQueryResult<AnimeDetail, Error> {
   return useQuery(animeDetailQueryOptions(id));
 }
 
@@ -149,6 +206,77 @@ export function useAniListMedia(
   fallbackTitle?: string | null,
 ): UseQueryResult<AniListMedia | null, Error> {
   return useQuery(aniListMediaQueryOptions(anilistId, fallbackTitle));
+}
+
+export function useKitsuAnimeId(
+  malId?: number | null,
+  anilistId?: number | null,
+  fallbackTitle?: string | null,
+  options?: { enabled?: boolean },
+): UseQueryResult<string | null, Error> {
+  const baseOptions = kitsuAnimeIdQueryOptions(malId, anilistId, fallbackTitle);
+  return useQuery({
+    ...baseOptions,
+    enabled:
+      options?.enabled !== undefined
+        ? Boolean(options.enabled && baseOptions.enabled)
+        : baseOptions.enabled,
+  });
+}
+
+export function useKitsuEpisodes(
+  kitsuId?: string | null,
+  episodeNumbers?: number[],
+  options?: { enabled?: boolean },
+): UseQueryResult<Record<number, EpisodeMetadata>, Error> {
+  const baseOptions = kitsuEpisodesQueryOptions(kitsuId, episodeNumbers);
+  return useQuery({
+    ...baseOptions,
+    enabled:
+      options?.enabled !== undefined
+        ? Boolean(options.enabled && baseOptions.enabled)
+        : baseOptions.enabled,
+  });
+}
+
+export function useAnimeEpisodeMetadata({
+  malId,
+  anilistId,
+  title,
+  episodeNumbers,
+  enabled = true,
+}: {
+  malId?: number | null;
+  anilistId?: number | null;
+  title?: string | null;
+  episodeNumbers?: number[];
+  enabled?: boolean;
+}): {
+  kitsuId: string | null | undefined;
+  metadataMap: Record<number, EpisodeMetadata>;
+  isLoading: boolean;
+} {
+  const { data: kitsuId, isLoading: isIdLoading } = useKitsuAnimeId(
+    malId,
+    anilistId,
+    title,
+    { enabled },
+  );
+  const { data: episodesData, isLoading: isEpisodesLoading } = useKitsuEpisodes(
+    kitsuId,
+    episodeNumbers,
+    {
+      enabled: Boolean(
+        enabled && kitsuId && (episodeNumbers?.length ?? 0) > 0,
+      ),
+    },
+  );
+
+  return {
+    kitsuId,
+    metadataMap: episodesData || {},
+    isLoading: isIdLoading || isEpisodesLoading,
+  };
 }
 
 // Prefetch helpers for fast TV remote navigation

@@ -30,14 +30,17 @@ export class HttpClient {
   public async getPage(
     url: string,
     customHeaders?: Record<string, string>,
+    signal?: AbortSignal,
   ): Promise<string> {
     const response = await this.request<string>(url, {
       method: "GET",
       headers: customHeaders,
       responseType: "text",
+      signal,
     });
     return response.data;
   }
+
 
   public async get<T = unknown>(
     url: string,
