@@ -5,6 +5,10 @@ Tutte le modifiche degne di nota a questo progetto saranno documentate in questo
 Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
+## [1.1.0] - 2026-10-29
+
+- Aggiornamento e miglioramenti prestazionali per KuroTV.
+
 ## [1.0.13] - 2026-10-28
 
 ## [1.0.12] - 2026-10-25
