@@ -79,21 +79,9 @@ Miglioramenti UI
 - Ottimizzato per Android TV / Leanback launcher
 - Supporto flussi multi-bitrate HLS ed ExoPlayer
 
-## [1.0.0] 2026-10-23
+## [1.0.0] - 2026-12-02
 
-- docs: add comprehensive architecture, api, design system, player, and release documentation
-- perf(android): target armeabi-v7a and arm64-v8a architectures for optimal TV APK size
-- feat(release): implement in-app OTA updater, build-release.sh script, AGENTS.md, and docs
-- feat(player-storage): implement 10-foot ExoPlayer, smart anime ending handler, OSD, and MMKV settings
-- feat(ui): implement collapsible TV sidebar, dynamic hero backdrop, split-screen detail, and search screen
-- feat(scraper): implement AnimeWorld scraper, AniList GraphQL client, and TanStack queries
-- chore: clean up trailing whitespaces and finalize Phase 0
-- fix(tv): configure native D-Pad remote navigation, lock landscape orientation, and resolve Cheerio Metro bundling
-- feat(scaffold): initialize KuroTV Expo SDK 58 project for Android TV
-
-### Dettagli Tecnici
-- Ottimizzato per Android TV / Leanback launcher
-- Supporto flussi multi-bitrate HLS ed ExoPlayer
+Integrazione KuroTV_S e inizio Rivoluzione.
 
 ## [1.0.0] - 2026-10-23
 
