@@ -81,8 +81,6 @@ Miglioramenti UI
 
 ## [1.0.0] - 2026-12-02
 
-Integrazione KuroTV_S e inizio Rivoluzione.
-
 ## [1.0.0] - 2026-10-23
 
 ### Aggiunto
