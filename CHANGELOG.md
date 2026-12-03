@@ -81,7 +81,7 @@ Miglioramenti UI
 
 ## [1.0.0] - 2026-12-03
 
-New OTA, Sync & Enhanced
+OTA
 
 ## [1.0.0] - 2026-10-23
 
