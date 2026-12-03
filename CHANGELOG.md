@@ -79,7 +79,9 @@ Miglioramenti UI
 - Ottimizzato per Android TV / Leanback launcher
 - Supporto flussi multi-bitrate HLS ed ExoPlayer
 
-## [1.0.0] - 2026-12-02
+## [1.0.0] - 2026-12-03
+
+New OTA, Sync & Enhanced
 
 ## [1.0.0] - 2026-10-23
 
