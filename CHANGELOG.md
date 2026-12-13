@@ -81,8 +81,6 @@ Miglioramenti UI
 
 ## [1.0.0] - 2026-12-13
 
-Fix, miglior navigazione, scorrimento timeline player.
-
 ## [1.0.0] - 2026-10-23
 
 ### Aggiunto

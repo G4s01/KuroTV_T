@@ -17,7 +17,7 @@
     "tv:emulator": "env QT_QPA_PLATFORM=xcb emulator @KuroTV_Emulator -gpu swiftshader -scale 0.7",
     "tv:build": "cd android && ./gradlew assembleRelease",
     "tv:deploy": "rm -rf android/app/build/intermediates/assets/release android/app/build/generated/assets/react/release/index.android.bundle android/app/build/generated/assets/createBundleReleaseJsAndAssets && cd android && ./gradlew installRelease && adb shell am start -n com.kurotv.app/.MainActivity",
-    "tv:install": "adb install -r android/app/build/outputs/apk/release/app-universal-release.apk && adb shell am start -n com.kurotv.app/.MainActivity",
+    "tv:install": "adb install -r android/app/build/outputs/apk/release/app-arm64-v8a-release.apk && adb shell am start -n com.kurotv.app/.MainActivity",
     "tv:start": "adb shell am start -n com.kurotv.app/.MainActivity",
     "worker:dev": "npm --prefix workers/kuro-tv run dev",
     "worker:deploy": "npm --prefix workers/kuro-tv run deploy",
