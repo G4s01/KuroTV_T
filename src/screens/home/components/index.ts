@@ -13,3 +13,8 @@ export {
   HomeContinueWatchingRow,
   type HomeContinueWatchingRowProps,
 } from './HomeContinueWatchingRow';
+
+export {
+  HomeSkeleton,
+  type HomeSkeletonProps,
+} from './HomeSkeleton';

@@ -5,8 +5,10 @@ import {
   parseHlsMasterPlaylist,
   resolveVideoSource,
 } from '../src/services/scraper/parsers/video.parser';
+import { resolveBestStreamUrl } from '../src/screens/player/helpers';
 import { HttpClient } from '../src/services/scraper/http-client';
 import type { Episode } from '../src/types/anime';
+import type { DirectVideoSource } from '../src/types/scraper';
 
 const MOCK_MASTER_PLAYLIST = `
 #EXTM3U
@@ -98,6 +100,32 @@ describe('Video Parser', () => {
         'https://stream.animeworld.so/hls/anime123/relative/720p.m3u8'
       );
     });
+
+    it('should tie-break by BANDWIDTH descending and preserve quality="Auto" when RESOLUTION is missing', () => {
+      const bandwidthPlaylist = `
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=1800000
+        ./low_bw.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=6200000
+        ./high_bw.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1280x720
+        ./720p_low.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=4800000,RESOLUTION=1280x720
+        ./720p_high.m3u8
+      `;
+      const masterUrl = 'https://stream.animeworld.so/hls/anime123/playlist.m3u8';
+      const qualities = parseHlsMasterPlaylist(bandwidthPlaylist, masterUrl);
+
+      assert.strictEqual(qualities.length, 4);
+      assert.strictEqual(qualities[0].quality, '720p');
+      assert.strictEqual(qualities[0].url, 'https://stream.animeworld.so/hls/anime123/720p_high.m3u8');
+      assert.strictEqual(qualities[1].quality, '720p');
+      assert.strictEqual(qualities[1].url, 'https://stream.animeworld.so/hls/anime123/720p_low.m3u8');
+      assert.strictEqual(qualities[2].quality, 'Auto');
+      assert.strictEqual(qualities[2].url, 'https://stream.animeworld.so/hls/anime123/high_bw.m3u8');
+      assert.strictEqual(qualities[3].quality, 'Auto');
+      assert.strictEqual(qualities[3].url, 'https://stream.animeworld.so/hls/anime123/low_bw.m3u8');
+    });
   });
 
   describe('resolveVideoSource', () => {
@@ -144,6 +172,31 @@ describe('Video Parser', () => {
       assert.strictEqual(result.masterUrl, 'https://content.animeworld.so/stream/playlist.m3u8');
       assert.strictEqual(result.qualities?.length, 3);
       assert.strictEqual(result.qualities?.[0].quality, '1080p');
+      assert.strictEqual(result.hasDemuxedAudio, false);
+    });
+
+    it('should flag hasDemuxedAudio when HLS master playlist declares #EXT-X-MEDIA', async () => {
+      const httpClient = new HttpClient();
+      httpClient.getPage = async () => `
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Japanese",DEFAULT=YES,URI="audio/ja.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="audio"
+        ./1080p/video.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,AUDIO="audio"
+        ./720p/video.m3u8
+      `;
+
+      const result = await resolveVideoSource(
+        'link=https://content.animeworld.so/stream/master.m3u8',
+        '9',
+        mockEpisode,
+        httpClient
+      );
+
+      assert.ok(result);
+      assert.strictEqual(result.hasDemuxedAudio, true);
+      assert.strictEqual(result.url, 'https://content.animeworld.so/stream/master.m3u8');
+      assert.strictEqual(result.qualities?.length, 2);
     });
 
     it('should resolve Streamtape (Server 8) robotlink', async () => {
@@ -170,6 +223,73 @@ describe('Video Parser', () => {
         result.url,
         'https://streamtape.com/get_video?id=xyz123&stream=1&token=abc'
       );
+    });
+  });
+
+  describe('resolveBestStreamUrl', () => {
+    const baseSource: DirectVideoSource = {
+      url: 'https://cdn.example.com/master.m3u8',
+      format: 'hls',
+      headers: {},
+      serverName: 'AnimeWorld Server',
+      serverId: '9',
+    };
+
+    it('should return null when videoSource is null or undefined', () => {
+      assert.strictEqual(resolveBestStreamUrl(null), null);
+      assert.strictEqual(resolveBestStreamUrl(undefined), null);
+    });
+
+    it('should preserve master playlist URL when hasDemuxedAudio is true', () => {
+      const source: DirectVideoSource = {
+        ...baseSource,
+        hasDemuxedAudio: true,
+        qualities: [
+          { quality: '1080p', url: 'https://cdn.example.com/1080p.m3u8' },
+          { quality: '720p', url: 'https://cdn.example.com/720p.m3u8' },
+        ],
+      };
+
+      assert.strictEqual(resolveBestStreamUrl(source), 'https://cdn.example.com/master.m3u8');
+    });
+
+    it('should always pick the highest offered resolution when >= 2 valid HTTP(S) variants exist', () => {
+      const source: DirectVideoSource = {
+        ...baseSource,
+        hasDemuxedAudio: false,
+        qualities: [
+          { quality: '480p', url: 'https://cdn.example.com/480p.m3u8' },
+          { quality: '1080p60', url: 'https://cdn.example.com/1080p60.m3u8' },
+          { quality: '720p', url: 'https://cdn.example.com/720p.m3u8' },
+        ],
+      };
+      assert.strictEqual(resolveBestStreamUrl(source), 'https://cdn.example.com/1080p60.m3u8');
+
+      const uhdSource: DirectVideoSource = {
+        ...baseSource,
+        qualities: [
+          { quality: '1080p60', url: 'https://cdn.example.com/1080p60.m3u8' },
+          { quality: '4K', url: 'https://cdn.example.com/4k.m3u8' },
+        ],
+      };
+      assert.strictEqual(resolveBestStreamUrl(uhdSource), 'https://cdn.example.com/4k.m3u8');
+    });
+
+    it('should fallback to videoSource.url when fewer than 2 valid HTTP(S) variants exist', () => {
+      const singleVariant: DirectVideoSource = {
+        ...baseSource,
+        qualities: [{ quality: '720p', url: 'https://cdn.example.com/720p.m3u8' }],
+      };
+      assert.strictEqual(resolveBestStreamUrl(singleVariant), 'https://cdn.example.com/master.m3u8');
+
+      const mixedInvalid: DirectVideoSource = {
+        ...baseSource,
+        qualities: [
+          { quality: '1080p', url: '/relative/1080p.m3u8' },
+          { quality: '720p', url: 'https://cdn.example.com/720p.m3u8' },
+        ],
+      };
+      assert.strictEqual(resolveBestStreamUrl(mixedInvalid), 'https://cdn.example.com/master.m3u8');
     });
   });
 });

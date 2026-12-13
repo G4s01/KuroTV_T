@@ -1,0 +1,348 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DeviceEventEmitter } from 'react-native';
+import {
+  AppStorage,
+  checkVoiceSearchSupport,
+  ensureVoiceAudioPermission,
+  launchPrimaryVoiceIntent,
+  mapVoiceErrorMessage,
+  normalizeVoiceTranscripts,
+  runVoiceDictationWithFallback,
+  subscribeVoiceSearchEvents,
+  VOICE_EXTRA_RESULTS,
+  VOICE_INTENT_ACTION,
+  VOICE_RESULT_CANCELED,
+  VOICE_RESULT_OK,
+} from '../src/services';
+
+const readProjectFile = (relPath: string): string =>
+  fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+
+describe('TV Voice Dictation (Intent Primary + Native SpeechRecognizer Fallback) & Remote Key Integration', () => {
+  beforeEach(() => {
+    AppStorage.clearAll();
+  });
+
+  afterEach(() => {
+    AppStorage.clearAll();
+  });
+
+  describe('1. Transcript Normalization, Language Preference & Error Mapping', () => {
+    it('persists IT/EN voice language preference in AppStorage with it-IT default', () => {
+      assert.strictEqual(AppStorage.getVoiceLanguage(), 'it-IT');
+      AppStorage.setVoiceLanguage('en-US');
+      assert.strictEqual(AppStorage.getVoiceLanguage(), 'en-US');
+      AppStorage.setVoiceLanguage('it-IT');
+      assert.strictEqual(AppStorage.getVoiceLanguage(), 'it-IT');
+    });
+
+    it('normalizes, deduplicates case-insensitively, and caps transcripts at 5', () => {
+      const normalized = normalizeVoiceTranscripts([
+        '  Solo   Leveling ',
+        'solo leveling',
+        '',
+        '   ',
+        'Frieren',
+        'Jujutsu Kaisen',
+        'Attack on Titan',
+        'DanDaDan',
+        'Bleach',
+      ]);
+
+      assert.deepStrictEqual(normalized, [
+        'Solo Leveling',
+        'Frieren',
+        'Jujutsu Kaisen',
+        'Attack on Titan',
+        'DanDaDan',
+      ]);
+      assert.deepStrictEqual(normalizeVoiceTranscripts(null), []);
+    });
+
+    it('maps Android SpeechRecognizer error codes to readable Italian messages', () => {
+      assert.ok(mapVoiceErrorMessage(3).includes('Microfono'));
+      assert.ok(mapVoiceErrorMessage(6).includes('Tempo scaduto'));
+      assert.ok(mapVoiceErrorMessage(7).includes('Nessuna corrispondenza'));
+      assert.ok(mapVoiceErrorMessage(9).includes('Permesso microfono'));
+    });
+  });
+
+  describe('2. Primary Intent (ACTION_RECOGNIZE_SPEECH) & Automatic Native Fallback', () => {
+    it('uses ACTION_RECOGNIZE_SPEECH Intent as primary path when intentSupported is true', async () => {
+      let capturedAction = '';
+      let capturedExtra: Record<string, unknown> | undefined;
+      let nativeCalled = false;
+
+      const outcome = await runVoiceDictationWithFallback(
+        { language: 'en-US' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            isVoiceSearchAvailable: async () => ({
+              available: true,
+              intentSupported: true,
+              recognizerSupported: true,
+            }),
+            startVoiceListening: async () => {
+              nativeCalled = true;
+              return true;
+            },
+          },
+          intentLauncher: {
+            startActivityAsync: async (action, params) => {
+              capturedAction = action;
+              capturedExtra = (params?.extra ?? {}) as Record<string, unknown>;
+              return {
+                resultCode: VOICE_RESULT_OK,
+                extra: {
+                  [VOICE_EXTRA_RESULTS]: ['Attack on Titan', 'attack on titan', 'Aot'],
+                },
+              };
+            },
+          },
+        },
+      );
+
+      assert.strictEqual(capturedAction, VOICE_INTENT_ACTION);
+      assert.strictEqual(capturedExtra?.['android.speech.extra.LANGUAGE'], 'en-US');
+      assert.strictEqual(capturedExtra?.['android.speech.extra.MAX_RESULTS'], 5);
+      assert.strictEqual(nativeCalled, false, 'Native SpeechRecognizer fallback must NOT be called when primary Intent succeeds');
+      assert.deepStrictEqual(outcome, {
+        mode: 'intent',
+        status: 'success',
+        transcripts: ['Attack on Titan', 'Aot'],
+      });
+    });
+
+    it('respects user cancel on primary Intent without falling back to native recognizer', async () => {
+      let nativeCalled = false;
+
+      const outcome = await runVoiceDictationWithFallback(
+        { language: 'it-IT' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            isVoiceSearchAvailable: async () => ({
+              available: true,
+              intentSupported: true,
+              recognizerSupported: true,
+            }),
+            startVoiceListening: async () => {
+              nativeCalled = true;
+              return true;
+            },
+          },
+          intentLauncher: {
+            startActivityAsync: async () => ({
+              resultCode: VOICE_RESULT_CANCELED,
+            }),
+          },
+        },
+      );
+
+      assert.strictEqual(nativeCalled, false);
+      assert.deepStrictEqual(outcome, { mode: 'intent', status: 'canceled' });
+    });
+
+    it('falls back automatically to native SpeechRecognizer + RECORD_AUDIO when primary Intent throws unavailable', async () => {
+      let permissionRequested = false;
+      let startedLocale = '';
+
+      const outcome = await runVoiceDictationWithFallback(
+        { language: 'it-IT' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            isVoiceSearchAvailable: async () => ({
+              available: true,
+              intentSupported: true,
+              recognizerSupported: true,
+            }),
+            startVoiceListening: async (locale) => {
+              startedLocale = locale || '';
+              return true;
+            },
+          },
+          intentLauncher: {
+            startActivityAsync: async () => {
+              throw new Error('No Activity found to handle Intent');
+            },
+          },
+          permissionsAndroid: {
+            PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' } as any,
+            RESULTS: {
+              GRANTED: 'granted',
+              DENIED: 'denied',
+              NEVER_ASK_AGAIN: 'never_ask_again',
+            } as any,
+            check: async () => false,
+            request: async () => {
+              permissionRequested = true;
+              return 'granted';
+            },
+          },
+        },
+      );
+
+      assert.strictEqual(permissionRequested, true);
+      assert.strictEqual(startedLocale, 'it-IT');
+      assert.deepStrictEqual(outcome, { mode: 'native', status: 'listening' });
+    });
+
+    it('falls back directly to native SpeechRecognizer when intentSupported is false', async () => {
+      let intentCalled = false;
+      let nativeStarted = false;
+
+      const outcome = await runVoiceDictationWithFallback(
+        { language: 'en-US' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            isVoiceSearchAvailable: async () => ({
+              available: true,
+              intentSupported: false,
+              recognizerSupported: true,
+            }),
+            startVoiceListening: async () => {
+              nativeStarted = true;
+              return true;
+            },
+          },
+          intentLauncher: {
+            startActivityAsync: async () => {
+              intentCalled = true;
+              return { resultCode: VOICE_RESULT_OK };
+            },
+          },
+          permissionsAndroid: {
+            PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' } as any,
+            RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' } as any,
+            check: async () => true,
+            request: async () => 'granted',
+          },
+        },
+      );
+
+      assert.strictEqual(intentCalled, false);
+      assert.strictEqual(nativeStarted, true);
+      assert.deepStrictEqual(outcome, { mode: 'native', status: 'listening' });
+    });
+
+    it('reports permission_denied cleanly when user rejects RECORD_AUDIO on fallback', async () => {
+      const perm = await ensureVoiceAudioPermission({
+        platformOs: 'android',
+        permissionsAndroid: {
+          PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' } as any,
+          RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' } as any,
+          check: async () => false,
+          request: async () => 'denied',
+        },
+      });
+      assert.strictEqual(perm, 'denied');
+
+      const outcome = await runVoiceDictationWithFallback(
+        { language: 'it-IT' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            isVoiceSearchAvailable: async () => ({
+              available: true,
+              intentSupported: false,
+              recognizerSupported: true,
+            }),
+          },
+          permissionsAndroid: {
+            PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' } as any,
+            RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' } as any,
+            check: async () => false,
+            request: async () => 'denied',
+          },
+        },
+      );
+
+      assert.strictEqual(outcome.mode, 'none');
+      assert.strictEqual(outcome.status, 'permission_denied');
+    });
+
+    it('reports unavailable on non-Android platforms or unsupported devices', async () => {
+      const support = await checkVoiceSearchSupport({ platformOs: 'web' });
+      assert.deepStrictEqual(support, {
+        available: false,
+        intentSupported: false,
+        recognizerSupported: false,
+      });
+
+      const intentRes = await launchPrimaryVoiceIntent({}, { platformOs: 'web' });
+      assert.strictEqual(intentRes.status, 'unavailable');
+
+      const unsub = subscribeVoiceSearchEvents(() => {});
+      assert.strictEqual(typeof unsub, 'function');
+      assert.strictEqual(typeof DeviceEventEmitter.addListener, 'function');
+      unsub();
+    });
+  });
+
+  describe('3. Android Manifest, Native Kotlin Modules, Plugin Sync & Global Remote Shortcut', () => {
+    it('declares RECORD_AUDIO, optional hardware.microphone, and Android 11+ <queries> in Manifest, app.json & plugin', () => {
+      const appJson = JSON.parse(readProjectFile('app.json'));
+      assert.ok(
+        Array.isArray(appJson.expo.android.permissions) &&
+          appJson.expo.android.permissions.includes('android.permission.RECORD_AUDIO'),
+        'app.json must declare RECORD_AUDIO permission',
+      );
+
+      const manifestXml = readProjectFile('android/app/src/main/AndroidManifest.xml');
+      assert.ok(manifestXml.includes('android.permission.RECORD_AUDIO'));
+      assert.ok(
+        manifestXml.includes('android.hardware.microphone" android:required="false"'),
+        'AndroidManifest must keep hardware.microphone optional (required="false") for Android TV boxes',
+      );
+      assert.ok(manifestXml.includes('android.speech.action.RECOGNIZE_SPEECH'));
+      assert.ok(manifestXml.includes('android.speech.RecognitionService'));
+
+      const pluginSrc = readProjectFile('plugins/withTVOrientation.js');
+      assert.ok(pluginSrc.includes('android.hardware.microphone'));
+      assert.ok(pluginSrc.includes('android.speech.action.RECOGNIZE_SPEECH'));
+      assert.ok(pluginSrc.includes('android.speech.RecognitionService'));
+    });
+
+    it('intercepts KEYCODE_VOICE_ASSIST, KEYCODE_SEARCH & onSearchRequested in MainActivity.kt and plugin', () => {
+      const mainActivity = readProjectFile('android/app/src/main/java/com/kurotv/app/MainActivity.kt');
+      const pluginSrc = readProjectFile('plugins/withTVOrientation.js');
+
+      for (const src of [mainActivity, pluginSrc]) {
+        assert.ok(src.includes('KEYCODE_VOICE_ASSIST'));
+        assert.ok(src.includes('KEYCODE_SEARCH'));
+        assert.ok(src.includes('onSearchRequested'));
+        assert.ok(src.includes('emitVoiceSearchKeyEvent'));
+        assert.ok(src.includes('"voiceSearch"'));
+      }
+    });
+
+    it('exposes native SpeechRecognizer methods + lifecycle cleanup in KuroDeviceModule.kt and plugin', () => {
+      const kotlinSrc = readProjectFile('android/app/src/main/java/com/kurotv/app/KuroDeviceModule.kt');
+      const pluginSrc = readProjectFile('plugins/withTVOrientation.js');
+
+      for (const src of [kotlinSrc, pluginSrc]) {
+        assert.ok(src.includes('fun isVoiceSearchAvailable('));
+        assert.ok(src.includes('fun startVoiceListening('));
+        assert.ok(src.includes('fun stopVoiceListening('));
+        assert.ok(src.includes('fun cancelVoiceListening('));
+        assert.ok(src.includes('LifecycleEventListener'));
+        assert.ok(src.includes('UiThreadUtil.runOnUiThread'));
+        assert.ok(src.includes('onVoiceSearchEvent'));
+      }
+    });
+
+    it('wires global voiceSearch remote routing in _layout.tsx skipping /player', () => {
+      const layoutSrc = readProjectFile('src/app/_layout.tsx');
+      assert.ok(layoutSrc.includes("if (eventType === 'voiceSearch')"));
+      assert.ok(layoutSrc.includes("cleanPath === '/player'"));
+      assert.ok(layoutSrc.includes("pathname: '/search'"));
+      assert.ok(layoutSrc.includes('voiceTrigger'));
+    });
+  });
+});

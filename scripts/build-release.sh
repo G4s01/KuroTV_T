@@ -2,162 +2,124 @@
 # ==============================================================================
 # KuroTV - Automated Release & Cloudflare R2 OTA Pipeline
 # ==============================================================================
-# This script handles:
-# 1. Prerequisite verification (git, node, npm, java, gh, r2 cli)
-# 2. Environment loading (.env.local / .env)
-# 3. Interactive SemVer bumping & Changelog editing
-# 4. Local Android Release APK compilation via Gradle
-# 5. SHA256 generation & manifest.json creation
-# 6. Cloudflare R2 upload (always overwriting latest.apk & manifest.json)
-# 7. Git commit, tag vX.Y.Z, push, and GitHub Release publication
-# ==============================================================================
-
 set -euo pipefail
 
-# ANSI Colors
+# ANSI Colors & Styles
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
 CYAN='\033[0;36m'
+PURPLE='\033[0;35m'
 BOLD='\033[1m'
-NC='\033[0m' # No Color
+DIM='\033[2m'
+NC='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${ROOT_DIR}"
 
-log_info() {
-  echo -e "${CYAN}${BOLD}[INFO]${NC} $1"
-}
+log_info()    { echo -e "  ${CYAN}▸${NC} $1"; }
+log_success() { echo -e "  ${GREEN}✓${NC} $1"; }
+log_warn()    { echo -e "  ${YELLOW}!${NC} $1"; }
+log_error()   { echo -e "  ${RED}✗${NC} $1" >&2; }
 
-log_success() {
-  echo -e "${GREEN}${BOLD}[SUCCESS]${NC} $1"
-}
-
-log_warn() {
-  echo -e "${YELLOW}${BOLD}[WARNING]${NC} $1"
-}
-
-log_error() {
-  echo -e "${RED}${BOLD}[ERROR]${NC} $1"
+step() {
+  echo ""
+  echo -e "${PURPLE}${BOLD}[$1]${NC} ${BOLD}$2${NC}"
+  echo -e "${DIM}────────────────────────────────────────────────────────────────────${NC}"
 }
 
 banner() {
   echo -e "${PURPLE}${BOLD}"
-  echo "╔═══════════════════════════════════════════════════════════════════╗"
-  echo "║                  KuroTV Android TV Release Tool                  ║"
-  echo "║                OTA In-App Updater & Cloudflare R2                ║"
-  echo "╚═══════════════════════════════════════════════════════════════════╝"
+  echo "  ╔═══════════════════════════════════════════════════════════════╗"
+  echo "  ║              KuroTV Android TV — Release & OTA                ║"
+  echo "  ╚═══════════════════════════════════════════════════════════════╝"
   echo -e "${NC}"
 }
 
-if [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
-  banner
-  echo "Uso: ./scripts/build-release.sh [opzioni]"
-  echo ""
-  echo "Opzioni:"
-  echo "  -h, --help    Mostra questa guida ed esce"
-  echo ""
-  echo "Variabili d'ambiente supportate in .env.local o .env:"
-  echo "  EXPO_PUBLIC_UPDATE_MANIFEST_URL  URL del manifest.json (es. https://r2.kurotv.app/manifest.json)"
-  echo "  R2_BUCKET_NAME                   Nome del bucket R2 (default: kurotv-releases)"
-  echo "  R2_PUBLIC_URL                    URL pubblico R2 (default: https://r2.kurotv.app)"
-  echo "  R2_ACCOUNT_ID                    ID Account Cloudflare"
-  echo "  R2_ACCESS_KEY_ID                 Access Key ID Cloudflare R2"
-  echo "  R2_SECRET_ACCESS_KEY             Secret Access Key Cloudflare R2"
-  echo "  R2_ENDPOINT_URL                  Endpoint S3 R2 (https://<ACCOUNT_ID>.r2.cloudflarestorage.com)"
-  echo ""
-  exit 0
-fi
+SKIP_BUILD=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --skip-build|--no-build)
+      SKIP_BUILD=1
+      shift
+      ;;
+    -h|--help)
+      banner
+      echo "  Uso: ./scripts/build-release.sh [--skip-build] [-h|--help]"
+      echo ""
+      echo "  Opzioni:"
+      echo "    --skip-build, --no-build   Salta prebuild/Gradle e riutilizza gli APK esistenti"
+      echo "    -h, --help                 Mostra questa guida ed esce"
+      echo ""
+      echo "  Variabili d'ambiente (.env.local o .env):"
+      echo "    R2_PRIVATE_BUCKET_NAME      Bucket R2 privato (default: kuro-tv)"
+      echo "    OTA_WORKER_URL              URL Worker OTA (default: https://kuro-tv.g4s01.workers.dev)"
+      echo "    OTA_SECRET_TOKEN            Token segreto OTA"
+      echo "    R2_ACCOUNT_ID               Account ID Cloudflare"
+      echo "    R2_ACCESS_KEY_ID            Access Key ID R2"
+      echo "    R2_SECRET_ACCESS_KEY        Secret Access Key R2"
+      echo "    R2_ENDPOINT_URL             Endpoint S3 R2"
+      echo "    R2_BACKUP_BUCKET_NAME       Bucket R2 per backup credenziali"
+      echo "    BACKUP_ENCRYPTION_PASSPHRASE Passphrase AES-256 per backup"
+      echo ""
+      exit 0
+      ;;
+    *)
+      log_error "Opzione non riconosciuta: $1 (usa --help)"
+      exit 1
+      ;;
+  esac
+done
 
 banner
 
 # ------------------------------------------------------------------------------
-# 1. Prerequisite Checks
+# 1. Prerequisiti & Ambiente
 # ------------------------------------------------------------------------------
-log_info "Verifica dei prerequisiti di sistema..."
+step "1/6" "Prerequisiti & Ambiente"
 
 MISSING_PREREQS=0
-
-check_cmd() {
-  if ! command -v "$1" &> /dev/null; then
-    log_error "Comando mancante: $1 ($2)"
+REQUIRED_CMDS=(git node npm gh)
+[ "${SKIP_BUILD}" -eq 0 ] && REQUIRED_CMDS+=(java)
+for cmd in "${REQUIRED_CMDS[@]}"; do
+  if ! command -v "${cmd}" &> /dev/null; then
+    log_error "Comando mancante: ${cmd}"
     MISSING_PREREQS=1
   fi
-}
+done
+[ "${MISSING_PREREQS}" -ne 0 ] && exit 1
 
-check_cmd "git" "Necessario per il versioning del repository"
-check_cmd "node" "Node.js runtime"
-check_cmd "npm" "Node Package Manager"
-check_cmd "gh" "GitHub CLI (necessario per creare le GitHub Releases)"
-check_cmd "java" "Java Development Kit (JDK 17+ richiesto da Android Gradle)"
-
-# Check R2 CLI tool (wrangler, npx wrangler, or aws-cli)
-R2_TOOL=""
-if command -v wrangler &> /dev/null; then
-  R2_TOOL="wrangler"
-  log_success "Rilevato Cloudflare Wrangler CLI per R2."
-elif command -v aws &> /dev/null; then
-  R2_TOOL="aws"
-  log_success "Rilevato AWS CLI per storage R2 S3-compatibile."
-elif npx --yes wrangler --version &> /dev/null; then
-  R2_TOOL="npx wrangler"
-  log_success "Rilevato npx wrangler per storage R2."
-else
-  log_warn "Nessun client R2 (wrangler o aws-cli) rilevato nel PATH."
-  log_warn "Puoi installare wrangler con: npm install -g wrangler"
-  log_warn "Oppure aws-cli con il gestore pacchetti del tuo sistema."
-fi
-
-if [ "$MISSING_PREREQS" -ne 0 ]; then
-  log_error "Prerequisiti mancanti. Risolvi le dipendenze sopra indicate e riprova."
-  exit 1
-fi
-
-# Verify gh authentication
 if ! gh auth status &> /dev/null; then
-  log_warn "GitHub CLI ('gh') non risulta autenticato."
-  log_warn "Esegui 'gh auth login' prima di pubblicare la release su GitHub."
+  log_warn "GitHub CLI ('gh') non autenticato (esegui 'gh auth login' per pubblicare)."
 fi
-
-# ------------------------------------------------------------------------------
-# 2. Load Environment Variables
-# ------------------------------------------------------------------------------
-log_info "Caricamento variabili d'ambiente..."
 
 if [ -f "${ROOT_DIR}/.env.local" ]; then
-  log_info "Caricamento credenziali da .env.local"
-  # shellcheck source=/dev/null
-  set -a
-  source "${ROOT_DIR}/.env.local"
-  set +a
+  set -a; source "${ROOT_DIR}/.env.local"; set +a
+  ENV_SOURCE=".env.local"
 elif [ -f "${ROOT_DIR}/.env" ]; then
-  log_info "Caricamento credenziali da .env"
-  # shellcheck source=/dev/null
-  set -a
-  source "${ROOT_DIR}/.env"
-  set +a
+  set -a; source "${ROOT_DIR}/.env"; set +a
+  ENV_SOURCE=".env"
 else
-  log_warn "Nessun file .env.local o .env trovato. Creane uno basandoti su .env.example."
+  ENV_SOURCE="nessuno"
+  log_warn "Nessun file .env.local o .env trovato."
 fi
 
-R2_BUCKET_NAME="${R2_BUCKET_NAME:-kurotv-releases}"
-R2_PUBLIC_URL="${R2_PUBLIC_URL:-https://r2.kurotv.app}"
+R2_PRIVATE_BUCKET_NAME="${R2_PRIVATE_BUCKET_NAME:-kuro-tv}"
+OTA_WORKER_URL="${OTA_WORKER_URL:-https://kuro-tv.g4s01.workers.dev}"
+OTA_SECRET_TOKEN="${OTA_SECRET_TOKEN:-${KURO_TV_SECRET_TOKEN:-}}"
+OTA_WORKER_BASE="${OTA_WORKER_URL%/}"
 
-log_info "Bucket R2 configurato: ${R2_BUCKET_NAME}"
-log_info "URL pubblico R2: ${R2_PUBLIC_URL}"
+log_success "Ambiente pronto ${DIM}(env: ${ENV_SOURCE} · bucket: ${R2_PRIVATE_BUCKET_NAME} · worker: ${OTA_WORKER_BASE})${NC}"
 
 # ------------------------------------------------------------------------------
-# 3. Determine Current & Next Version
+# 2. Versione & Changelog
 # ------------------------------------------------------------------------------
+step "2/6" "Versione & Changelog"
+
 CURRENT_VERSION=$(node -p "try { require('./app.json').expo.version || require('./package.json').version || '1.0.0' } catch { '1.0.0' }")
 CURRENT_VERSION_CODE=$(node -p "try { require('./app.json').expo.android.versionCode || 1 } catch { 1 }")
 
-log_info "Versione corrente da app.json: ${BOLD}v${CURRENT_VERSION}${NC} (Build ${CURRENT_VERSION_CODE})"
-
-# SemVer calculation: parse numbers safely via node (handles pre-releases and metadata without bash arithmetic error)
 SEMVER_PARTS=$(node -e "
   const v = '${CURRENT_VERSION}'.replace(/^[vV]/, '');
   const [main] = v.split('-');
@@ -166,106 +128,102 @@ SEMVER_PARTS=$(node -e "
 ")
 read -r MAJOR MINOR PATCH <<< "${SEMVER_PARTS}"
 
+NEXT_BUILD=$((CURRENT_VERSION_CODE + 1))
 NEXT_PATCH="${MAJOR}.${MINOR}.$((PATCH + 1))"
 NEXT_MINOR="${MAJOR}.$((MINOR + 1)).0"
 
+echo -e "  Corrente: ${BOLD}v${CURRENT_VERSION}${NC} ${DIM}(build ${CURRENT_VERSION_CODE})${NC}"
 echo ""
-echo -e "${BOLD}Seleziona la nuova versione (corrente da app.json: v${CURRENT_VERSION}, build ${CURRENT_VERSION_CODE}):${NC}"
-echo "  0) Mantieni v${CURRENT_VERSION} ->  v${CURRENT_VERSION} (Build ${CURRENT_VERSION_CODE})"
-echo "  1) +0.0.1             ->  v${NEXT_PATCH} [Default - premi INVIO]"
-echo "  2) +0.1.0             ->  v${NEXT_MINOR}"
-echo "  Oppure digita direttamente la versione manuale (es. 1.2.0)"
+if [ "${SKIP_BUILD}" -eq 1 ]; then
+  echo -e "  ${CYAN}${BOLD}0)${NC} ${BOLD}Mantieni versione e build${NC}  →  v${CURRENT_VERSION} (build ${CURRENT_VERSION_CODE}) ${CYAN}[Default --skip-build]${NC}"
+  echo -e "  ${DIM}1)${NC} Mantieni versione, +1 build  →  v${CURRENT_VERSION} ${DIM}(build ${NEXT_BUILD})${NC}"
+else
+  echo -e "  ${DIM}0)${NC} Mantieni versione e build  →  v${CURRENT_VERSION} ${DIM}(build ${CURRENT_VERSION_CODE})${NC}"
+  echo -e "  ${CYAN}${BOLD}1)${NC} ${BOLD}Mantieni versione, +1 build${NC}  →  v${CURRENT_VERSION} (build ${NEXT_BUILD}) ${CYAN}[Default]${NC}"
+fi
+echo -e "  ${DIM}2)${NC} Patch (+0.0.1)             →  v${NEXT_PATCH} ${DIM}(build ${NEXT_BUILD})${NC}"
+echo -e "  ${DIM}3)${NC} Minor (+0.1.0)             →  v${NEXT_MINOR} ${DIM}(build ${NEXT_BUILD})${NC}"
+echo -e "  ${DIM}Oppure digita una versione manuale (es. 1.2.0)${NC}"
 echo ""
 
 NEW_VERSION=""
 NEW_VERSION_CODE=""
 while true; do
-  read -rp "Scelta [INVIO=1 / 0 / 2 / versione manuale]: " VERSION_INPUT || true
+  if [ "${SKIP_BUILD}" -eq 1 ]; then
+    read -rp "  Scelta [INVIO=0 / 1 / 2 / 3 / versione]: " VERSION_INPUT || true
+  else
+    read -rp "  Scelta [INVIO=1 / 0 / 2 / 3 / versione]: " VERSION_INPUT || true
+  fi
   VERSION_INPUT="$(echo -e "${VERSION_INPUT:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
-  if [ "${VERSION_INPUT}" = "0" ]; then
+  if [ -z "${VERSION_INPUT}" ]; then
+    if [ "${SKIP_BUILD}" -eq 1 ]; then
+      NEW_VERSION="${CURRENT_VERSION}"
+      NEW_VERSION_CODE="${CURRENT_VERSION_CODE}"
+    else
+      NEW_VERSION="${CURRENT_VERSION}"
+      NEW_VERSION_CODE="${NEXT_BUILD}"
+    fi
+    break
+  elif [ "${VERSION_INPUT}" = "0" ]; then
     NEW_VERSION="${CURRENT_VERSION}"
     NEW_VERSION_CODE="${CURRENT_VERSION_CODE}"
     break
-  elif [ -z "${VERSION_INPUT}" ] || [ "${VERSION_INPUT}" = "1" ]; then
-    NEW_VERSION="${NEXT_PATCH}"
-    NEW_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
+  elif [ "${VERSION_INPUT}" = "1" ]; then
+    NEW_VERSION="${CURRENT_VERSION}"
+    NEW_VERSION_CODE="${NEXT_BUILD}"
     break
   elif [ "${VERSION_INPUT}" = "2" ]; then
+    NEW_VERSION="${NEXT_PATCH}"
+    NEW_VERSION_CODE="${NEXT_BUILD}"
+    break
+  elif [ "${VERSION_INPUT}" = "3" ]; then
     NEW_VERSION="${NEXT_MINOR}"
-    NEW_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
+    NEW_VERSION_CODE="${NEXT_BUILD}"
     break
   else
     CLEAN_VERSION="${VERSION_INPUT#v}"
     if [[ "${CLEAN_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
       NEW_VERSION="${CLEAN_VERSION}"
-      if [ "${NEW_VERSION}" = "${CURRENT_VERSION}" ]; then
-        NEW_VERSION_CODE="${CURRENT_VERSION_CODE}"
-      else
-        NEW_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
-      fi
+      NEW_VERSION_CODE="${NEXT_BUILD}"
       break
     else
-      log_error "Versione '${VERSION_INPUT}' non valida. Usa il formato SemVer X.Y.Z (es. 1.2.0) o premi INVIO per default (+0.0.1)."
+      log_error "Versione '${VERSION_INPUT}' non valida. Usa SemVer X.Y.Z o scegli 0-3."
     fi
   fi
 done
 
-log_success "Prossima release: v${NEW_VERSION} (versionCode: ${NEW_VERSION_CODE})"
+log_success "Target: ${BOLD}v${NEW_VERSION}${NC} (build ${NEW_VERSION_CODE})"
 
-# ------------------------------------------------------------------------------
-# 4. Propose & Interactively Edit Changelog / Release Notes
-# ------------------------------------------------------------------------------
-log_info "Configurazione note di rilascio..."
-
+# Release notes
 LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-RECENT_COMMITS=""
 if [ -n "${LAST_TAG}" ]; then
   RECENT_COMMITS=$(git log "${LAST_TAG}"..HEAD --pretty=format:"- %s" 2>/dev/null || echo "")
 else
   RECENT_COMMITS=$(git log -n 10 --pretty=format:"- %s" 2>/dev/null || echo "")
 fi
-
-if [ -z "${RECENT_COMMITS}" ]; then
-  RECENT_COMMITS="- Aggiornamento e miglioramenti prestazionali per KuroTV Android TV."
-fi
+[ -z "${RECENT_COMMITS}" ] && RECENT_COMMITS="- Aggiornamento e miglioramenti prestazionali per KuroTV Android TV."
 
 RELEASE_DATE=$(date "+%Y-%m-%d")
 ISO_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-
 TMP_NOTES=$(mktemp)
 trap 'rm -f "${TMP_NOTES}"' EXIT
 
 echo ""
-echo -e "${BOLD}Note di rilascio:${NC}"
-echo "  [INVIO]  Aggiorna solo versione e data (## [${NEW_VERSION}] - ${RELEASE_DATE})"
-echo "  'n'      Apri nano per modificare tutte le note con i commit recenti"
-echo "  <testo>  Inserisci direttamente le note di rilascio da console"
-echo ""
-
-read -rp "Note di rilascio [INVIO / n / testo]: " NOTES_INPUT || true
+echo -e "  Note di rilascio: ${DIM}[INVIO] solo data · [n] editor · [<testo>] inline${NC}"
+read -rp "  Note: " NOTES_INPUT || true
 NOTES_TRIMMED="$(echo -e "${NOTES_INPUT:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
 if [ -z "${NOTES_TRIMMED}" ]; then
-  cat <<EOF > "${TMP_NOTES}"
-## [${NEW_VERSION}] - ${RELEASE_DATE}
-EOF
-  log_info "Note di rilascio: impostata solo versione e data (## [${NEW_VERSION}] - ${RELEASE_DATE})."
-elif [ "${NOTES_TRIMMED}" = "n" ] || [ "${NOTES_TRIMMED}" = "N" ]; then
+  echo "## [${NEW_VERSION}] - ${RELEASE_DATE}" > "${TMP_NOTES}"
+elif [[ "${NOTES_TRIMMED}" =~ ^[nN]$ ]]; then
   cat <<EOF > "${TMP_NOTES}"
 ## [${NEW_VERSION}] - ${RELEASE_DATE}
 
 ${RECENT_COMMITS}
-
-### Dettagli Tecnici
-- Ottimizzato per Android TV / Leanback launcher
-- Supporto flussi multi-bitrate HLS ed ExoPlayer
 EOF
-
   EDITOR_TO_USE="${EDITOR:-nano}"
-  if ! command -v "${EDITOR_TO_USE}" &> /dev/null; then
-    EDITOR_TO_USE="vi"
-  fi
+  command -v "${EDITOR_TO_USE}" &> /dev/null || EDITOR_TO_USE="vi"
   "${EDITOR_TO_USE}" "${TMP_NOTES}"
 else
   cat <<EOF > "${TMP_NOTES}"
@@ -273,24 +231,17 @@ else
 
 ${NOTES_INPUT}
 EOF
-  log_info "Note di rilascio inserite da console."
 fi
 
 RELEASE_NOTES=$(cat "${TMP_NOTES}")
-if [ -z "${RELEASE_NOTES// /}" ]; then
-  RELEASE_NOTES="## [${NEW_VERSION}] - ${RELEASE_DATE}"
-fi
+[ -z "${RELEASE_NOTES// /}" ] && echo "## [${NEW_VERSION}] - ${RELEASE_DATE}" > "${TMP_NOTES}"
 
-# Update CHANGELOG.md cleanly preserving preamble
 CHANGELOG_FILE="${ROOT_DIR}/CHANGELOG.md"
 if [ ! -f "${CHANGELOG_FILE}" ]; then
   cat <<EOF > "${CHANGELOG_FILE}"
 # Changelog
 
 Tutte le modifiche degne di nota a questo progetto saranno documentate in questo file.
-
-Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
-e questo progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 EOF
 fi
 
@@ -307,7 +258,6 @@ node -e '
   if (versionRegex.test(content)) {
     content = content.replace(versionRegex, "\n\n" + notes + "\n");
   } else {
-    // Insert before the first version header (## [) to keep preamble intact
     const match = content.match(/\n##\s+\[/);
     if (match && typeof match.index === "number") {
       content = content.slice(0, match.index) + "\n\n" + notes + "\n\n" + content.slice(match.index + 1);
@@ -315,43 +265,24 @@ node -e '
       content = content.trimEnd() + "\n\n" + notes + "\n";
     }
   }
-
-  // Normalize excessive blank lines
   content = content.replace(/\n{3,}/g, "\n\n").trim() + "\n";
   fs.writeFileSync(changelogPath, content);
 ' "${CHANGELOG_FILE}" "${TMP_NOTES}" "${NEW_VERSION}"
 
-log_success "File CHANGELOG.md aggiornato."
-
-# ------------------------------------------------------------------------------
-# 5. Version Bump in package.json & app.json
-# ------------------------------------------------------------------------------
-log_info "Aggiornamento versione in package.json, package-lock.json e app.json..."
-
-# package.json
+# Bump package.json, package-lock.json, app.json
 node -e "
   const fs = require('fs');
   const pkg = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
   pkg.version = '${NEW_VERSION}';
   fs.writeFileSync('./package.json', JSON.stringify(pkg, null, 2) + '\n');
-"
 
-# package-lock.json (if present)
-if [ -f "./package-lock.json" ]; then
-  node -e "
-    const fs = require('fs');
+  if (fs.existsSync('./package-lock.json')) {
     const lock = JSON.parse(fs.readFileSync('./package-lock.json', 'utf8'));
     lock.version = '${NEW_VERSION}';
-    if (lock.packages && lock.packages['']) {
-      lock.packages[''].version = '${NEW_VERSION}';
-    }
+    if (lock.packages && lock.packages['']) lock.packages[''].version = '${NEW_VERSION}';
     fs.writeFileSync('./package-lock.json', JSON.stringify(lock, null, 2) + '\n');
-  "
-fi
+  }
 
-# app.json
-node -e "
-  const fs = require('fs');
   const app = JSON.parse(fs.readFileSync('./app.json', 'utf8'));
   app.expo.version = '${NEW_VERSION}';
   if (!app.expo.android) app.expo.android = {};
@@ -359,111 +290,106 @@ node -e "
   fs.writeFileSync('./app.json', JSON.stringify(app, null, 2) + '\n');
 "
 
-log_success "Version bump completato (v${NEW_VERSION}, build ${NEW_VERSION_CODE})."
+log_success "Aggiornati app.json, package.json e CHANGELOG.md"
 
 # ------------------------------------------------------------------------------
-# 6. Android Release APK Compilation
+# 3. Build Android Release (solo APK per architettura)
 # ------------------------------------------------------------------------------
-echo ""
-log_info "Inizio compilazione Android Release APK..."
+step "3/6" "Build Android Release"
 
-# Always read latest configuration from app.json as single source of truth
 APP_JSON_VERSION=$(node -p "try { require('./app.json').expo.version } catch { '' }")
 APP_JSON_VERSION_CODE=$(node -p "try { require('./app.json').expo.android.versionCode } catch { '' }")
-
 if [ -z "${APP_JSON_VERSION}" ] || [ -z "${APP_JSON_VERSION_CODE}" ]; then
-  log_error "Impossibile leggere version e versionCode da app.json!"
+  log_error "Impossibile leggere version / versionCode da app.json"
   exit 1
 fi
 
-log_info "Sincronizzazione dati nativi da app.json (v${APP_JSON_VERSION}, versionCode ${APP_JSON_VERSION_CODE})..."
-
-if [ ! -d "${ROOT_DIR}/android" ]; then
-  log_info "Directory android non presente. Esecuzione 'npx expo prebuild --platform android --no-install'..."
-  npx expo prebuild --platform android --no-install
-else
-  log_info "Directory android presente. Aggiornamento configurazione nativa con 'npx expo prebuild --platform android --no-clean --no-install'..."
-  npx expo prebuild --platform android --no-clean --no-install
-fi
-
-# Explicitly ensure android/app/build.gradle contains the exact version and versionCode from app.json
-node -e "
-  const fs = require('fs');
-  const gradlePath = '${ROOT_DIR}/android/app/build.gradle';
-  if (fs.existsSync(gradlePath)) {
-    let content = fs.readFileSync(gradlePath, 'utf8');
-    content = content.replace(/versionCode\s+\d+/, 'versionCode ${APP_JSON_VERSION_CODE}');
-    content = content.replace(/versionName\s+[\"'][^\"']+[\"']/, 'versionName \"${APP_JSON_VERSION}\"');
-    fs.writeFileSync(gradlePath, content);
-
-    const verified = fs.readFileSync(gradlePath, 'utf8');
-    const vCodeMatch = verified.match(/versionCode\s+(\d+)/);
-    const vNameMatch = verified.match(/versionName\s+[\"']([^\"']+)[\"']/);
-    if (!vCodeMatch || vCodeMatch[1] !== '${APP_JSON_VERSION_CODE}' || !vNameMatch || vNameMatch[1] !== '${APP_JSON_VERSION}') {
-      console.error('ERRORE: Allineamento versionCode / versionName in android/app/build.gradle non riuscito!');
-      process.exit(1);
-    }
-  }
-"
-
-# Ensure permanent release keystore is copied into android/app
-if [ -f "${ROOT_DIR}/credentials/kurotv-release.keystore" ]; then
-  mkdir -p "${ROOT_DIR}/android/app"
-  cp -f "${ROOT_DIR}/credentials/kurotv-release.keystore" "${ROOT_DIR}/android/app/release.keystore"
-  log_info "Release keystore permanente sincronizzata in android/app/release.keystore."
-fi
-
-# Clean previous release APK outputs to avoid stale artifact reuse
 APK_OUTPUT_DIR="${ROOT_DIR}/android/app/build/outputs/apk/release"
-rm -f "${APK_OUTPUT_DIR}"/*.apk
-rm -f "${APK_OUTPUT_DIR}/output-metadata.json"
 
-cd "${ROOT_DIR}/android"
-chmod +x ./gradlew 2>/dev/null || true
-log_info "Esecuzione Gradle assembleRelease con dati da app.json (v${APP_JSON_VERSION}, build ${APP_JSON_VERSION_CODE})..."
-./gradlew assembleRelease \
-  -PversionCode="${APP_JSON_VERSION_CODE}" \
-  -PversionName="${APP_JSON_VERSION}" \
-  --no-daemon
-cd "${ROOT_DIR}"
-
-APK_PATH="${APK_OUTPUT_DIR}/app-release.apk"
-
-if [ ! -f "${APK_PATH}" ]; then
-  # Try finding any release APK in the directory
-  FOUND_APK=$(find "${APK_OUTPUT_DIR}" -name "*.apk" 2>/dev/null | head -n 1 || echo "")
-  if [ -n "${FOUND_APK}" ]; then
-    APK_PATH="${FOUND_APK}"
+if [ "${SKIP_BUILD}" -eq 1 ]; then
+  log_info "Compilazione saltata (--skip-build), riutilizzo APK esistenti..."
+else
+  if [ ! -d "${ROOT_DIR}/android" ]; then
+    log_info "Esecuzione expo prebuild..."
+    npx expo prebuild --platform android --no-install
   else
-    log_error "Nessun file APK di release trovato in ${APK_OUTPUT_DIR}!"
-    exit 1
+    AUTOLINKING_JSON="${ROOT_DIR}/android/build/generated/autolinking/autolinking.json"
+    if [ -f "${AUTOLINKING_JSON}" ]; then
+      CACHED_ROOT=$(node -p "try { JSON.parse(require('fs').readFileSync('${AUTOLINKING_JSON}', 'utf8')).root || '' } catch { '' }")
+      if [ -n "${CACHED_ROOT}" ] && [ "${CACHED_ROOT}" != "${ROOT_DIR}" ]; then
+        log_warn "Cache Gradle obsoleta rilevata, pulizia in corso..."
+        rm -rf "${ROOT_DIR}/android/build" "${ROOT_DIR}/android/app/build" "${ROOT_DIR}/android/app/.cxx" "${ROOT_DIR}/android/.gradle"
+      fi
+    fi
+    log_info "Sincronizzazione progetto Android (prebuild --no-clean)..."
+    npx expo prebuild --platform android --no-clean --no-install
   fi
+
+  # Align build.gradle versionCode/versionName
+  node -e "
+    const fs = require('fs');
+    const gradlePath = '${ROOT_DIR}/android/app/build.gradle';
+    if (fs.existsSync(gradlePath)) {
+      let content = fs.readFileSync(gradlePath, 'utf8');
+      content = content.replace(/versionCode\s+\d+/, 'versionCode ${APP_JSON_VERSION_CODE}');
+      content = content.replace(/versionName\s+[\"'][^\"']+[\"']/, 'versionName \"${APP_JSON_VERSION}\"');
+      fs.writeFileSync(gradlePath, content);
+    }
+  "
+
+  if [ -f "${ROOT_DIR}/credentials/kurotv-release.keystore" ]; then
+    mkdir -p "${ROOT_DIR}/android/app"
+    cp -f "${ROOT_DIR}/credentials/kurotv-release.keystore" "${ROOT_DIR}/android/app/release.keystore"
+  fi
+
+  rm -f "${APK_OUTPUT_DIR}"/*.apk "${APK_OUTPUT_DIR}/output-metadata.json"
+
+  log_info "Compilazione Gradle assembleRelease..."
+  cd "${ROOT_DIR}/android"
+  chmod +x ./gradlew 2>/dev/null || true
+  ./gradlew assembleRelease \
+    -PversionCode="${APP_JSON_VERSION_CODE}" \
+    -PversionName="${APP_JSON_VERSION}" \
+    --no-daemon
+  cd "${ROOT_DIR}"
 fi
 
-log_success "APK compilato con successo: ${APK_PATH}"
-APK_SIZE=$(du -h "${APK_PATH}" | awk '{print $1}')
-log_info "Dimensione APK: ${APK_SIZE}"
+# Collect architecture split APKs (no universal APK)
+SUPPORTED_ABIS=("arm64-v8a" "armeabi-v7a" "x86_64")
+FOUND_ABIS=()
+declare -A APK_PATHS APK_SIZES_HUMAN APK_SIZES_BYTES APK_SHA256S
 
-# Compute SHA256
-APK_SHA256=$(sha256sum "${APK_PATH}" | awk '{print $1}')
-log_info "SHA256 Checksum: ${APK_SHA256}"
+for abi in "${SUPPORTED_ABIS[@]}"; do
+  candidate="${APK_OUTPUT_DIR}/app-${abi}-release.apk"
+  if [ -f "${candidate}" ]; then
+    FOUND_ABIS+=("${abi}")
+    APK_PATHS["${abi}"]="${candidate}"
+    APK_SIZES_HUMAN["${abi}"]="$(du -h "${candidate}" | awk '{print $1}')"
+    APK_SIZES_BYTES["${abi}"]="$(node -e "console.log(require('fs').statSync('${candidate}').size)")"
+    APK_SHA256S["${abi}"]="$(sha256sum "${candidate}" | awk '{print $1}')"
+    log_success "${abi}: ${APK_SIZES_HUMAN[${abi}]} ${DIM}(sha256: ${APK_SHA256S[${abi}]:0:12}…)${NC}"
+  fi
+done
 
-# ------------------------------------------------------------------------------
-# Post-Build APK Metadata Verification
-# ------------------------------------------------------------------------------
-log_info "Verifica dei metadati di versione nell'APK compilato..."
-APK_VERIFIED=0
+if [ "${#FOUND_ABIS[@]}" -eq 0 ]; then
+  log_error "Nessun APK per architettura trovato in ${APK_OUTPUT_DIR}!"
+  log_error "Attesi: app-arm64-v8a-release.apk / app-armeabi-v7a-release.apk / app-x86_64-release.apk"
+  exit 1
+fi
 
+# Verify output-metadata.json & aapt badging
 METADATA_JSON="${APK_OUTPUT_DIR}/output-metadata.json"
 if [ -f "${METADATA_JSON}" ]; then
-  META_VERSION_NAME=$(node -p "try { require('${METADATA_JSON}').elements[0].versionName } catch { '' }")
-  META_VERSION_CODE=$(node -p "try { String(require('${METADATA_JSON}').elements[0].versionCode) } catch { '' }")
-  
-  if [ "${META_VERSION_NAME}" = "${APP_JSON_VERSION}" ] && [ "${META_VERSION_CODE}" = "${APP_JSON_VERSION_CODE}" ]; then
-    log_success "Verifica output-metadata.json superata: v${META_VERSION_NAME} (versionCode: ${META_VERSION_CODE})."
-    APK_VERIFIED=1
-  else
-    log_error "Discrepanza metadati APK in output-metadata.json! Atteso: v${APP_JSON_VERSION} (code: ${APP_JSON_VERSION_CODE}), Trovato: v${META_VERSION_NAME} (code: ${META_VERSION_CODE})"
+  if ! node -e "
+    const fs = require('fs');
+    const meta = JSON.parse(fs.readFileSync('${METADATA_JSON}', 'utf8'));
+    const elements = meta.elements || [];
+    if (elements.length === 0) process.exit(1);
+    for (const el of elements) {
+      if (String(el.versionCode) !== '${APP_JSON_VERSION_CODE}' || el.versionName !== '${APP_JSON_VERSION}') process.exit(1);
+    }
+  " 2>/dev/null; then
+    log_error "Discrepanza metadati in output-metadata.json (atteso v${APP_JSON_VERSION}, build ${APP_JSON_VERSION_CODE})."
     exit 1
   fi
 fi
@@ -477,180 +403,241 @@ elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}/build-tools" ];
   AAPT_CMD=$(find "${ANDROID_SDK_ROOT}/build-tools" -name "aapt" -type f 2>/dev/null | sort -V | tail -n 1 || echo "")
 fi
 
+PRIMARY_ABI="${FOUND_ABIS[0]}"
 if [ -n "${AAPT_CMD}" ] && [ -x "${AAPT_CMD}" ]; then
-  AAPT_BADGING=$("${AAPT_CMD}" dump badging "${APK_PATH}" 2>/dev/null | grep -E "^package:" || echo "")
+  AAPT_BADGING=$("${AAPT_CMD}" dump badging "${APK_PATHS[${PRIMARY_ABI}]}" 2>/dev/null | grep -E "^package:" || echo "")
   if [ -n "${AAPT_BADGING}" ]; then
     AAPT_VNAME=$(echo "${AAPT_BADGING}" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
     AAPT_VCODE=$(echo "${AAPT_BADGING}" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
-    
-    if [ "${AAPT_VNAME}" = "${APP_JSON_VERSION}" ] && [ "${AAPT_VCODE}" = "${APP_JSON_VERSION_CODE}" ]; then
-      log_success "Verifica binaria aapt dump badging superata: v${AAPT_VNAME} (versionCode: ${AAPT_VCODE})."
-      APK_VERIFIED=1
-    else
-      log_error "Discrepanza aapt badging nell'APK! Atteso: v${APP_JSON_VERSION} (code: ${APP_JSON_VERSION_CODE}), Trovato nell'APK: v${AAPT_VNAME} (code: ${AAPT_VCODE})"
+    if [ "${AAPT_VNAME}" != "${APP_JSON_VERSION}" ] || [ "${AAPT_VCODE}" != "${APP_JSON_VERSION_CODE}" ]; then
+      log_error "Discrepanza aapt: atteso v${APP_JSON_VERSION} (${APP_JSON_VERSION_CODE}), trovato v${AAPT_VNAME} (${AAPT_VCODE})"
       exit 1
     fi
   fi
 fi
 
-if [ "${APK_VERIFIED}" -eq 0 ]; then
-  log_warn "Impossibile verificare i metadati binari dell'APK (output-metadata.json e aapt non disponibili)."
-fi
+log_success "Metadati APK verificati (${#FOUND_ABIS[@]} architetture)"
 
 # ------------------------------------------------------------------------------
-# 7. Generate Cloudflare R2 manifest.json
+# 4. Generazione Manifest OTA (Worker kuro-tv)
 # ------------------------------------------------------------------------------
-log_info "Generazione manifest.json per Cloudflare R2..."
+step "4/6" "Generazione Manifest OTA"
 
-MANIFEST_FILE="${ROOT_DIR}/dist/manifest.json"
+MANIFEST_WORKER_FILE="${ROOT_DIR}/dist/manifest-worker.json"
 mkdir -p "${ROOT_DIR}/dist"
 
-node -e "
-  const fs = require('fs');
-  const notes = fs.readFileSync('${TMP_NOTES}', 'utf8').trim();
+# Pass architecture entries as JSON via node
+APKS_JSON_ARGS=()
+for abi in "${FOUND_ABIS[@]}"; do
+  APKS_JSON_ARGS+=("${abi}" "${OTA_WORKER_BASE}/tv/latest-${abi}.apk" "${APK_SHA256S[${abi}]}" "${APK_SIZES_BYTES[${abi}]}")
+done
+
+node -e '
+  const fs = require("fs");
+  const [outPath, notesPath, version, versionCodeRaw, isoDate, primaryUrl, primarySha, ...rest] = process.argv.slice(1);
+  const notes = fs.readFileSync(notesPath, "utf8").trim();
+  const apks = {};
+  for (let i = 0; i < rest.length; i += 4) {
+    const [abi, url, sha256, size] = rest.slice(i, i + 4);
+    apks[abi] = { url, sha256, size: parseInt(size, 10) };
+  }
   const manifest = {
-    version: '${APP_JSON_VERSION}',
-    versionCode: ${APP_JSON_VERSION_CODE},
-    apkUrl: '${R2_PUBLIC_URL}/latest.apk',
+    version,
+    versionCode: parseInt(versionCodeRaw, 10),
+    apkUrl: primaryUrl,
+    apks,
     releaseNotes: notes,
-    sha256: '${APK_SHA256}',
+    sha256: primarySha,
     mandatory: false,
-    publishedAt: '${ISO_DATE}'
+    publishedAt: isoDate,
   };
-  fs.writeFileSync('${MANIFEST_FILE}', JSON.stringify(manifest, null, 2) + '\n');
-"
+  fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + "\n");
+' "${MANIFEST_WORKER_FILE}" "${TMP_NOTES}" "${APP_JSON_VERSION}" "${APP_JSON_VERSION_CODE}" "${ISO_DATE}" \
+  "${OTA_WORKER_BASE}/tv/latest-${PRIMARY_ABI}.apk" "${APK_SHA256S[${PRIMARY_ABI}]}" "${APKS_JSON_ARGS[@]}"
 
-log_success "Manifest generato in: ${MANIFEST_FILE}"
-cat "${MANIFEST_FILE}"
+log_success "Manifest generato: ${DIM}dist/manifest-worker.json${NC}"
 
 # ------------------------------------------------------------------------------
-# 8. Git Commit & Tag Locale
+# 5. Git Commit, Tag & GitHub Release
 # ------------------------------------------------------------------------------
-echo ""
-log_info "Creazione commit e tag Git..."
-
-git add package.json app.json CHANGELOG.md
-if [ -f "./package-lock.json" ]; then
-  git add package-lock.json
-fi
-
-if git diff --staged --quiet; then
-  log_info "Nessuna modifica ai metadati da committare per v${APP_JSON_VERSION}."
-else
-  git commit -m "chore(release): v${APP_JSON_VERSION} [build ${APP_JSON_VERSION_CODE}]"
-  log_success "Commit creato: chore(release): v${APP_JSON_VERSION} [build ${APP_JSON_VERSION_CODE}]"
-fi
+step "5/6" "Git & GitHub Release"
 
 TAG_NAME="v${APP_JSON_VERSION}"
-if git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
-  CURRENT_TAG_TARGET=$(git rev-parse "${TAG_NAME}^{commit}" 2>/dev/null || echo "")
-  HEAD_TARGET=$(git rev-parse HEAD)
-  if [ "${CURRENT_TAG_TARGET}" != "${HEAD_TARGET}" ]; then
-    log_warn "Tag '${TAG_NAME}' esistente su commit precedente. Aggiornamento forzato su HEAD..."
-    git tag -f -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
-    log_success "Tag '${TAG_NAME}' aggiornato con successo a HEAD."
+
+read -rp "  Creare commit locale delle modifiche sorgente? [Y/n]: " COMMIT_CONFIRM || true
+COMMIT_CONFIRM="${COMMIT_CONFIRM:-y}"
+
+if [[ "${COMMIT_CONFIRM}" =~ ^[Yy]$ ]]; then
+  git add -A
+
+  if ! git diff --staged --quiet; then
+    git commit -q -m "chore(release): v${APP_JSON_VERSION} [build ${APP_JSON_VERSION_CODE}]"
+    log_success "Commit creato: chore(release): v${APP_JSON_VERSION} [build ${APP_JSON_VERSION_CODE}]"
   else
-    log_info "Tag '${TAG_NAME}' già associato a HEAD."
+    log_info "Nessuna modifica locale da committare."
+  fi
+
+  if git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
+    git tag -f -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
+    log_success "Tag '${TAG_NAME}' aggiornato a HEAD (data corrente)."
+  else
+    git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
+    log_success "Tag '${TAG_NAME}' creato."
   fi
 else
-  git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
-  log_success "Tag '${TAG_NAME}' creato con successo."
+  log_info "Commit locale saltato su richiesta."
 fi
 
-# ------------------------------------------------------------------------------
-# 9. Pubblicazione GitHub (Push commit/tag e GitHub Release)
-# ------------------------------------------------------------------------------
 echo ""
-echo -e "${BOLD}1. Pubblicazione GitHub:${NC}"
-GH_CONFIRM="y"
-read -rp "Desideri pubblicare la release oltre al commit su GitHub? [Y/n]: " GH_CONFIRM || true
+read -rp "  Pubblicare sorgente (commit/tag) e APK su GitHub? [Y/n]: " GH_CONFIRM || true
 GH_CONFIRM="${GH_CONFIRM:-y}"
 
+GH_PUBLISHED=0
 if [[ "${GH_CONFIRM}" =~ ^[Yy]$ ]]; then
-  log_info "Push del commit e del tag su GitHub (indicatore di progresso)..."
-  git push origin HEAD --progress || true
-  git push origin "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}" --force --progress || true
-  log_success "Push completato."
-
-  log_info "Creazione release su GitHub ${TAG_NAME}..."
-  if ! gh release view "${TAG_NAME}" &>/dev/null; then
-    gh release create "${TAG_NAME}" \
-      --title "KuroTV ${TAG_NAME}" \
-      --notes-file "${TMP_NOTES}"
-    log_success "Release GitHub creata."
-  else
-    log_info "Release ${TAG_NAME} già presente su GitHub."
+  if [[ "${COMMIT_CONFIRM}" =~ ^[Yy]$ ]] && [ -n "$(git status --porcelain)" ]; then
+    log_info "Modifiche residue rilevate, creazione commit..."
+    git add -A
+    if ! git diff --staged --quiet; then
+      git commit -q -m "chore(release): v${APP_JSON_VERSION} [build ${APP_JSON_VERSION_CODE}]"
+      git tag -f -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
+    fi
   fi
 
-  log_info "Caricamento APK (${APK_SIZE}) su GitHub Release con barra di progresso in tempo reale..."
-  if [ -f "${ROOT_DIR}/scripts/upload-github-release.mjs" ]; then
-    node "${ROOT_DIR}/scripts/upload-github-release.mjs" "${TAG_NAME}" "${APK_PATH}" "app-release.apk" "application/vnd.android.package-archive"
-    log_success "GitHub Release pubblicata e APK caricato con successo!"
-  else
-    log_info "Upload fallback tramite gh release upload..."
-    gh release upload "${TAG_NAME}" "${APK_PATH}" --clobber
-    log_success "GitHub Release pubblicata con successo!"
+  CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+  if [ -z "${CURRENT_BRANCH}" ] || [ "${CURRENT_BRANCH}" = "HEAD" ]; then
+    CURRENT_BRANCH="main"
   fi
+
+  log_info "Push branch '${CURRENT_BRANCH}' e tag '${TAG_NAME}' su GitHub..."
+  if ! git push origin "${CURRENT_BRANCH}" --progress; then
+    if ! git push origin "HEAD:${CURRENT_BRANCH}" --progress; then
+      log_error "Push del branch '${CURRENT_BRANCH}' su origin fallito!"
+      exit 1
+    fi
+  fi
+
+  if ! git push origin "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}" --force --progress; then
+    log_error "Push del tag '${TAG_NAME}' su origin fallito!"
+    exit 1
+  fi
+
+  if gh release view "${TAG_NAME}" &>/dev/null; then
+    # GitHub non consente di modificare published_at su una release esistente:
+    # ricreiamo la release (senza toccare il tag Git) per aggiornare la data di pubblicazione.
+    if gh release delete "${TAG_NAME}" --yes &>/dev/null; then
+      gh release create "${TAG_NAME}" --title "KuroTV ${TAG_NAME}" --notes-file "${TMP_NOTES}" --latest
+      log_success "Release '${TAG_NAME}' ricreata con data aggiornata."
+    else
+      gh release edit "${TAG_NAME}" --title "KuroTV ${TAG_NAME}" --notes-file "${TMP_NOTES}" --latest
+    fi
+  else
+    gh release create "${TAG_NAME}" --title "KuroTV ${TAG_NAME}" --notes-file "${TMP_NOTES}" --latest
+  fi
+
+  for abi in "${FOUND_ABIS[@]}"; do
+    asset_name="kurotv-v${APP_JSON_VERSION}-${APP_JSON_VERSION_CODE}-${abi}.apk"
+    apk_file="${APK_PATHS[${abi}]}"
+    if [ -f "${ROOT_DIR}/scripts/upload-github-release.mjs" ]; then
+      node "${ROOT_DIR}/scripts/upload-github-release.mjs" "${TAG_NAME}" "${apk_file}" "${asset_name}" "application/vnd.android.package-archive"
+    else
+      gh release upload "${TAG_NAME}" "${apk_file}#${asset_name}" --clobber
+    fi
+  done
+
+  # Rimozione post-upload di eventuali vecchie build / APK obsoleti sulla release
+  EXPECTED_GH_ASSETS=()
+  for abi in "${FOUND_ABIS[@]}"; do
+    EXPECTED_GH_ASSETS+=("kurotv-v${APP_JSON_VERSION}-${APP_JSON_VERSION_CODE}-${abi}.apk")
+  done
+
+  EXISTING_GH_ASSETS=$(gh release view "${TAG_NAME}" --json assets -q '.assets[].name' 2>/dev/null || echo "")
+  while IFS= read -r old_asset; do
+    [ -z "${old_asset}" ] && continue
+    if [[ "${old_asset}" =~ \.apk(\.sha256)?$ ]]; then
+      keep_asset=0
+      for expected in "${EXPECTED_GH_ASSETS[@]}"; do
+        if [ "${old_asset}" = "${expected}" ]; then
+          keep_asset=1
+          break
+        fi
+      done
+      if [ "${keep_asset}" -eq 0 ]; then
+        log_warn "Rimozione vecchia build dalla release '${TAG_NAME}': ${old_asset}"
+        gh release delete-asset "${TAG_NAME}" "${old_asset}" --yes 2>/dev/null || log_warn "Impossibile rimuovere ${old_asset}"
+      fi
+    fi
+  done <<< "${EXISTING_GH_ASSETS}"
+
+  GH_PUBLISHED=1
+  log_success "Sorgente (${CURRENT_BRANCH}) e GitHub Release ${TAG_NAME} pubblicati (${#FOUND_ABIS[@]} APK)"
 else
-  log_info "Pubblicazione su GitHub ignorata."
+  log_info "Pubblicazione GitHub saltata."
 fi
 
 # ------------------------------------------------------------------------------
-# 10. Caricamento OTA su Cloudflare R2
+# 6. Upload OTA Cloudflare R2 & Backup
 # ------------------------------------------------------------------------------
-echo ""
-echo -e "${BOLD}2. Caricamento OTA Cloudflare:${NC}"
-R2_CONFIRM="y"
-read -rp "Desideri caricare la versione per gli OTA su Cloudflare R2? [Y/n]: " R2_CONFIRM || true
+step "6/6" "Upload Cloudflare R2 & Backup"
+
+upload_r2() {
+  local key="$1"
+  local file="$2"
+  local ctype="$3"
+  if [ -f "${ROOT_DIR}/scripts/upload-r2.mjs" ]; then
+    node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_PRIVATE_BUCKET_NAME}" "${key}" "${file}" "${ctype}" && return 0
+    log_warn "Fallback su Wrangler per ${key}..."
+  fi
+  npm --prefix "${ROOT_DIR}/workers/kuro-tv" exec -- wrangler r2 object put "${R2_PRIVATE_BUCKET_NAME}/${key}" --file="${file}" --content-type="${ctype}" --remote
+}
+
+read -rp "  Caricare gli APK OTA su Cloudflare R2 (${R2_PRIVATE_BUCKET_NAME})? [Y/n]: " R2_CONFIRM || true
 R2_CONFIRM="${R2_CONFIRM:-y}"
 
+R2_PUBLISHED=0
 if [[ "${R2_CONFIRM}" =~ ^[Yy]$ ]]; then
-  log_info "Caricamento su Cloudflare R2 con barre di progresso in tempo reale..."
+  for abi in "${FOUND_ABIS[@]}"; do
+    upload_r2 "tv/latest-${abi}.apk" "${APK_PATHS[${abi}]}" "application/vnd.android.package-archive"
+  done
+  upload_r2 "tv/manifest.json" "${MANIFEST_WORKER_FILE}" "application/json"
 
-  if [ -f "${ROOT_DIR}/scripts/upload-r2.mjs" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ]; then
-    log_info "Avvio upload tramite Node.js S3 Client..."
-    node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_BUCKET_NAME}" "latest.apk" "${APK_PATH}" "application/vnd.android.package-archive"
-    node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_BUCKET_NAME}" "manifest.json" "${MANIFEST_FILE}" "application/json"
-    log_success "Tutti i file sono stati caricati su R2 con successo!"
-  elif [ "${R2_TOOL}" = "wrangler" ] || [ "${R2_TOOL}" = "npx wrangler" ]; then
-    log_info "Caricamento tramite Cloudflare Wrangler (${R2_TOOL})..."
-    npx wrangler r2 object put "${R2_BUCKET_NAME}/latest.apk" --file="${APK_PATH}" --content-type="application/vnd.android.package-archive"
-    npx wrangler r2 object put "${R2_BUCKET_NAME}/manifest.json" --file="${MANIFEST_FILE}" --content-type="application/json"
-    log_success "File caricati su R2 con Wrangler!"
-  elif [ "${R2_TOOL}" = "aws" ] && command -v aws >/dev/null 2>&1 && [ -n "${R2_ENDPOINT_URL:-}" ]; then
-    log_info "Caricamento tramite AWS CLI S3 endpoint (con barra di progresso nativa)..."
-    AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}" \
-    AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:-}" \
-    AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:-}" \
-    aws s3 cp "${APK_PATH}" "s3://${R2_BUCKET_NAME}/latest.apk" \
-      --endpoint-url "${R2_ENDPOINT_URL}" \
-      --content-type "application/vnd.android.package-archive"
-
-    AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}" \
-    AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:-}" \
-    AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:-}" \
-    aws s3 cp "${MANIFEST_FILE}" "s3://${R2_BUCKET_NAME}/manifest.json" \
-      --endpoint-url "${R2_ENDPOINT_URL}" \
-      --content-type "application/json"
-    log_success "File caricati su R2 con AWS CLI!"
-  else
-    log_warn "Caricamento R2 automatico ignorato (tool non configurato o credenziali assenti)."
-    log_warn "Puoi caricare manualmente i seguenti file sul bucket '${R2_BUCKET_NAME}':"
-    log_warn "  1. ${APK_PATH}  ==>  latest.apk"
-    log_warn "  2. ${MANIFEST_FILE} ==>  manifest.json"
+  if [ -f "${ROOT_DIR}/scripts/clean-r2-old-versions.mjs" ]; then
+    node "${ROOT_DIR}/scripts/clean-r2-old-versions.mjs" --yes "${R2_PRIVATE_BUCKET_NAME}" || true
   fi
+
+  R2_PUBLISHED=1
+  log_success "Bucket R2 '${R2_PRIVATE_BUCKET_NAME}' aggiornato (${#FOUND_ABIS[@]} APK + manifest.json)"
 else
-  log_info "Caricamento OTA su Cloudflare R2 ignorato."
+  log_info "Upload Cloudflare R2 saltato."
 fi
 
 echo ""
-echo -e "${GREEN}${BOLD}═══════════════════════════════════════════════════════════════════${NC}"
-echo -e "${GREEN}${BOLD} Release v${APP_JSON_VERSION} (Build ${APP_JSON_VERSION_CODE}) completata con successo! ${NC}"
-echo -e "${GREEN}${BOLD}═══════════════════════════════════════════════════════════════════${NC}"
+read -rp "  Creare backup cifrato di keystore, password e .env su R2? [y/N]: " BACKUP_CONFIRM || true
+if [[ "${BACKUP_CONFIRM:-n}" =~ ^[Yy]$ ]]; then
+  if [ -f "${ROOT_DIR}/scripts/backup-secrets-r2.sh" ]; then
+    bash "${ROOT_DIR}/scripts/backup-secrets-r2.sh"
+  else
+    log_warn "Script backup-secrets-r2.sh non trovato."
+  fi
+fi
+
+# ------------------------------------------------------------------------------
+# Riepilogo Finale
+# ------------------------------------------------------------------------------
 echo ""
-echo "Riepilogo:"
-echo " - APK: ${APK_PATH} (${APK_SIZE})"
-echo " - SHA256: ${APK_SHA256}"
-echo " - R2 Manifest: ${R2_PUBLIC_URL}/manifest.json"
-echo " - R2 APK: ${R2_PUBLIC_URL}/latest.apk"
+echo -e "${GREEN}${BOLD}  ╔═══════════════════════════════════════════════════════════════╗${NC}"
+echo -e "${GREEN}${BOLD}  ║  Release v${APP_JSON_VERSION} (Build ${APP_JSON_VERSION_CODE}) completata!${NC}"
+echo -e "${GREEN}${BOLD}  ╚═══════════════════════════════════════════════════════════════╝${NC}"
+echo ""
+echo -e "  ${BOLD}APK compilati:${NC}"
+for abi in "${FOUND_ABIS[@]}"; do
+  echo -e "    • ${CYAN}${abi}${NC}  ${APK_SIZES_HUMAN[${abi}]}  ${DIM}${APK_SHA256S[${abi}]:0:16}…${NC}"
+done
+echo ""
+echo -e "  ${BOLD}Destinazioni:${NC}"
+[ "${GH_PUBLISHED}" -eq 1 ] && echo -e "    • GitHub Release : ${GREEN}${TAG_NAME}${NC}" || echo -e "    • GitHub Release : ${DIM}saltata${NC}"
+if [ "${R2_PUBLISHED}" -eq 1 ]; then
+  echo -e "    • OTA Manifest   : ${GREEN}${OTA_WORKER_BASE}/tv/manifest.json${NC}"
+else
+  echo -e "    • OTA Manifest   : ${DIM}non caricato${NC}"
+fi
 echo ""

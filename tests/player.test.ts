@@ -168,6 +168,7 @@ const readSearchContent = () => {
   const dir = path.resolve(process.cwd(), 'src/screens/search');
   const files = [
     'index.tsx',
+    'helpers.ts',
     'search.styles.ts',
     'components/SearchVirtualKeyboard.tsx',
     'components/SearchResultsGrid.tsx',
@@ -527,23 +528,26 @@ describe('Player Core Algorithms & Edge Cases', () => {
       );
     });
 
-    it('should place Preferiti (heart only), Riproduci (play only), and Restart (counter-clockwise only) on same row', () => {
+    it('should place TRAILER, PLAY/RESUME, RESTART, and PREFERITO in vertical column next to cover', () => {
       const content = readDetailContent();
-      const actionRowStart = content.indexOf('styles.actionButtonsRow');
-      const rightPanelStart = content.indexOf('styles.rightPanel');
-      const actionSection = content.substring(actionRowStart, rightPanelStart);
+      const colStart = content.indexOf('styles.posterActionsColumn');
+      const titleStart = content.indexOf('styles.mainTitle');
+      assert.ok(colStart !== -1 && titleStart !== -1, 'posterActionsColumn must appear before mainTitle');
+      const actionSection = content.substring(colStart, titleStart);
 
-      // Verify all 3 icons present
-      assert.ok(actionSection.includes('<Heart'), 'Action row must contain Heart icon');
-      assert.ok(actionSection.includes('<Play'), 'Action row must contain Play icon');
-      assert.ok(actionSection.includes('<ArrowCounterClockwise'), 'Action row must contain ArrowCounterClockwise restart icon');
+      assert.ok(actionSection.includes('<YoutubeLogo'), 'Action column must contain YoutubeLogo icon');
+      assert.ok(actionSection.includes('<Play'), 'Action column must contain Play icon');
+      assert.ok(actionSection.includes('<ArrowCounterClockwise'), 'Action column must contain ArrowCounterClockwise restart icon');
+      assert.ok(actionSection.includes('<Heart'), 'Action column must contain Heart icon');
 
-      // Verify heart is left of play and play is left of restart
-      const heartIdx = actionSection.indexOf('<Heart');
+      const trailerIdx = actionSection.indexOf('<YoutubeLogo');
       const playIdx = actionSection.indexOf('<Play');
       const restartIdx = actionSection.indexOf('<ArrowCounterClockwise');
-      assert.ok(heartIdx < playIdx, 'Preferiti (Heart) must be on the left of Riproduci (Play)');
-      assert.ok(playIdx < restartIdx, 'Riproduci (Play) must be to the left of Restart');
+      const heartIdx = actionSection.indexOf('<Heart');
+      assert.ok(
+        trailerIdx < playIdx && playIdx < restartIdx && restartIdx < heartIdx,
+        'Column buttons must be ordered: TRAILER -> PLAY/RESUME -> RESTART -> PREFERITO',
+      );
     });
 
     it('should eliminate elevation on posterContainer and set overflow hidden to prevent Android clipping glitches', () => {
@@ -563,24 +567,23 @@ describe('Player Core Algorithms & Edge Cases', () => {
       );
     });
 
-    it('should set autoFocus on Back button by default and not on Riproduci button', () => {
+    it('should set autoFocus on Cover/Back by default and not on Riproduci button', () => {
       const content = readDetailContent();
       const leftPanelStart = content.indexOf('styles.leftPanel');
-      const panelScrollStart = content.indexOf('styles.panelScrollView');
-      const headerSection = content.substring(leftPanelStart, panelScrollStart);
+      const colStart = content.indexOf('styles.posterActionsColumn');
+      const headerSection = content.substring(leftPanelStart, colStart);
 
       assert.ok(
         headerSection.includes('autoFocus'),
-        'Back button in leftPanel must have autoFocus attribute to prevent lost focus on entry',
+        'Cover/Back in leftPanel must have autoFocus attribute to prevent lost focus on entry',
       );
 
-      // Verify Riproduci button does not steal autoFocus
-      const actionRowStart = content.indexOf('styles.actionButtonsRow');
-      const rightPanelStart = content.indexOf('styles.rightPanel');
-      const actionSection = content.substring(actionRowStart, rightPanelStart);
+      // Verify action column buttons do not steal autoFocus
+      const titleStart = content.indexOf('styles.mainTitle');
+      const actionSection = content.substring(colStart, titleStart);
       assert.ok(
         !actionSection.includes('autoFocus'),
-        'Action buttons (Play/Favorite/Restart) must not have autoFocus',
+        'Action buttons (Trailer/Play/Restart/Favorite) must not have autoFocus',
       );
     });
 
@@ -682,8 +685,8 @@ describe('Player Core Algorithms & Edge Cases', () => {
         'Search must calculate availableGridWidth dynamically from useWindowDimensions',
       );
       assert.ok(
-        content.includes('const chunkSize = 4;'),
-        'Search must chunk results with chunkSize = 4 for 2D spatial navigation',
+        content.includes('chunkSearchRows(items, numColumns)'),
+        'Search must chunk results dynamically by numColumns for 2D spatial navigation',
       );
       assert.ok(
         content.includes('Math.round(cardWidth * 1.48)'),
@@ -740,10 +743,10 @@ describe('Player Core Algorithms & Edge Cases', () => {
       const content = readSearchContent();
 
       // Key row width: 6 keys * 44px + 5 gaps * 8px = 304px
-      // keyboardColumn width: 380px, paddingLeft: 56px (screenHorizontal), paddingRight: 20px -> available: 304px
+      // keyboardColumn width: 340px, paddingHorizontal: 14px -> available: 312px (>= 304px)
       assert.ok(
-        content.includes('paddingRight: 20'),
-        'keyboardColumn must use paddingRight: 20 to match 304px keyboard row without horizontal overflow',
+        content.includes('width: 340') && content.includes('paddingHorizontal: 14'),
+        'keyboardColumn must use width: 340 and paddingHorizontal: 14 to match 304px keyboard row without horizontal overflow',
       );
       assert.ok(
         content.includes('minHeight: Math.ceil(cardHeight * 1.05 + 6)'),
@@ -753,16 +756,21 @@ describe('Player Core Algorithms & Edge Cases', () => {
   });
 
   describe('Player Title Scaling for Extreme Title Lengths', () => {
-    it('should include downscale step to 18px for titles longer than 70 characters', () => {
+    it('should scale titleFontSize from 20px down to 14px for titles longer than 70 characters', () => {
       const content = readPlayerContent();
 
       assert.ok(
-        content.includes('if (len > 70) return 18;'),
-        'titleFontSize must scale down to 18px for titles > 70 characters to guarantee single-line fit',
+        content.includes('if (len > 70) return 14;') &&
+          content.includes('return 20;'),
+        'titleFontSize must scale from 20px down to 14px for titles > 70 characters to guarantee single-line fit on 960x540dp',
       );
       assert.ok(
         content.includes('ellipsizeMode="tail"'),
         'animeTitleText must specify ellipsizeMode="tail" to gracefully handle extreme titles',
+      );
+      assert.ok(
+        !content.includes('rgba('),
+        'Player screen modules must not contain hardcoded rgba literals',
       );
     });
   });
@@ -812,11 +820,12 @@ describe('Player Core Algorithms & Edge Cases', () => {
       );
     });
 
-    it('should keep actionButtonsRow persistently available for left spatial navigation', () => {
+    it('should keep posterActionsColumn and externalLinksRow persistently mounted for left spatial navigation', () => {
       const content = readDetailContent();
       assert.ok(
-        content.includes('style={styles.actionButtonsRow}'),
-        'DetailScreen must render actionButtonsRow outside the conditional showcase',
+        content.includes('style={styles.posterActionsColumn}') &&
+          content.includes('style={styles.externalLinksRow}'),
+        'DetailHeroPanel must keep posterActionsColumn and externalLinksRow mounted for LRUD navigation',
       );
       assert.ok(
         !content.includes('backgroundColor: "rgba(0, 0, 0, 0.75)"'),
@@ -861,8 +870,9 @@ describe('Player Core Algorithms & Edge Cases', () => {
         'drawerEpisodeNumbers must return empty array when drawer is closed',
       );
       assert.ok(
-        content.includes('Math.floor((targetEpNumber - 1) / 20)'),
-        'drawerEpisodeNumbers must compute 20-episode batch window for large catalogs',
+        (content.includes('anchor - 4') && content.includes('anchor + 4')) ||
+          content.includes('Math.floor((targetEpNumber - 1) / 20)'),
+        'drawerEpisodeNumbers must compute sliding window for large catalogs',
       );
     });
 
@@ -901,8 +911,12 @@ describe('Player Core Algorithms & Edge Cases', () => {
         'Player handleRetry must invalidate animeQueryKeys.video cache to avoid serving stale/failed stream URLs',
       );
       assert.ok(
-        content.includes('setSelectedQualityUrl(null)'),
-        'Player handleRetry must reset stale selectedQualityUrl',
+        content.includes('resolveBestStreamUrl(videoSource)'),
+        'Player must resolve activeStreamUrl via resolveBestStreamUrl(videoSource)',
+      );
+      assert.ok(
+        !content.includes('selectedQualityUrl') && !content.includes('getPreferredQuality'),
+        'Player must not retain manual selectedQualityUrl or getPreferredQuality selection',
       );
       assert.ok(
         content.includes('activeStreamUrl && !isRetrying'),

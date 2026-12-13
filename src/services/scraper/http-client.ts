@@ -92,7 +92,7 @@ export class HttpClient {
       mergedHeaders["Cookie"] = cookieString;
     }
 
-    let response: AxiosResponse<T>;
+    let response: AxiosResponse<T> = undefined as unknown as AxiosResponse<T>;
     try {
       response = await this.client.request<T>({
         ...config,
@@ -101,7 +101,12 @@ export class HttpClient {
       });
     } catch (err: unknown) {
       // If axios threw on 3xx redirect status code when validateStatus isn't applied
-      const axiosErr = err as { response?: AxiosResponse<T> };
+      const axiosErr = err as {
+        response?: AxiosResponse<T>;
+        code?: string;
+        name?: string;
+        message?: string;
+      };
       if (
         axiosErr.response &&
         axiosErr.response.status >= 300 &&
@@ -109,7 +114,95 @@ export class HttpClient {
       ) {
         response = axiosErr.response;
       } else {
-        throw err;
+        const isCanceled =
+          Boolean(config.signal?.aborted) ||
+          axiosErr.code === "ERR_CANCELED" ||
+          axiosErr.name === "CanceledError";
+        const isServerDown =
+          axiosErr.response &&
+          (axiosErr.response.status === 502 ||
+            axiosErr.response.status === 503 ||
+            axiosErr.response.status === 504);
+        const errMessage = typeof axiosErr.message === "string" ? axiosErr.message.toLowerCase() : "";
+        const isTimeoutOrNetwork =
+          axiosErr.code === "ECONNABORTED" ||
+          axiosErr.code === "ETIMEDOUT" ||
+          axiosErr.code === "ERR_NETWORK" ||
+          axiosErr.code === "ENOTFOUND" ||
+          axiosErr.code === "EAI_AGAIN" ||
+          axiosErr.code === "ECONNREFUSED" ||
+          axiosErr.code === "ECONNRESET" ||
+          axiosErr.code === "EHOSTUNREACH" ||
+          axiosErr.code === "EPIPE" ||
+          errMessage.includes("timeout") ||
+          errMessage.includes("network error");
+
+        const animeworldMatch = currentUrl.match(
+          /https?:\/\/(?:www\.)?animeworld\.([a-z]+)(\/.*)?$/i,
+        );
+        if (
+          !isCanceled &&
+          (isServerDown || isTimeoutOrNetwork) &&
+          animeworldMatch &&
+          redirectCount === 0
+        ) {
+          const currentTld = animeworldMatch[1].toLowerCase();
+          const alternativeTlds = scraperConfig.getAlternativeTlds(currentTld);
+
+          let fallbackSuccess = false;
+          for (const altTld of alternativeTlds) {
+            if (config.signal?.aborted) break;
+            const fallbackUrl = currentUrl.replace(
+              new RegExp(`(animeworld\\.)${currentTld}`, "i"),
+              `$1${altTld}`,
+            );
+            try {
+              const fallbackHeaders: Record<string, string> = { ...mergedHeaders };
+              const rawConfigHeaders = config.headers as Record<string, string> | undefined;
+              const explicitCookie = rawConfigHeaders?.Cookie || rawConfigHeaders?.cookie;
+              if (!explicitCookie) {
+                const altCookie = this.cookieJar.getCookieString(fallbackUrl);
+                if (altCookie) {
+                  fallbackHeaders["Cookie"] = altCookie;
+                } else {
+                  delete fallbackHeaders["Cookie"];
+                }
+              }
+
+              const fallbackResponse = await this.client.request<T>({
+                ...config,
+                url: fallbackUrl,
+                headers: fallbackHeaders,
+              });
+              if (fallbackResponse.status >= 200 && fallbackResponse.status < 400) {
+                scraperConfig.setTld(altTld);
+                response = fallbackResponse;
+                currentUrl = fallbackUrl;
+                fallbackSuccess = true;
+                break;
+              }
+            } catch (fallbackErr: unknown) {
+              const fbAxiosErr = fallbackErr as { response?: AxiosResponse<T> };
+              if (
+                fbAxiosErr.response &&
+                fbAxiosErr.response.status >= 300 &&
+                fbAxiosErr.response.status < 400
+              ) {
+                scraperConfig.setTld(altTld);
+                response = fbAxiosErr.response;
+                currentUrl = fallbackUrl;
+                fallbackSuccess = true;
+                break;
+              }
+            }
+          }
+
+          if (!fallbackSuccess) {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
       }
     }
 

@@ -93,7 +93,7 @@ const UpdateModalCard: React.FC<UpdateModalCardProps> = ({ manifest, onClose }) 
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.iconContainer}>
-            <Package size={28} color={theme.colors.primary} weight="duotone" />
+            <Package size={22} color={theme.colors.primary} weight="duotone" />
           </View>
           <View>
             <View style={styles.titleRow}>
@@ -110,7 +110,7 @@ const UpdateModalCard: React.FC<UpdateModalCardProps> = ({ manifest, onClose }) 
 
         {isMandatory && (
           <View style={styles.mandatoryBadge}>
-            <WarningCircle size={16} color={theme.colors.text} weight="fill" />
+            <WarningCircle size={14} color={theme.colors.textOnPrimary} weight="fill" />
             <Text style={styles.mandatoryBadgeText}>OBBLIGATORIO</Text>
           </View>
         )}
@@ -119,7 +119,7 @@ const UpdateModalCard: React.FC<UpdateModalCardProps> = ({ manifest, onClose }) 
       {/* Release Notes */}
       <View style={styles.notesContainer}>
         <View style={styles.notesHeader}>
-          <Sparkle size={18} color={theme.colors.primary} weight="fill" />
+          <Sparkle size={16} color={theme.colors.primary} weight="fill" />
           <Text style={styles.notesTitle}>Note di rilascio</Text>
         </View>
         <ScrollView
@@ -186,8 +186,8 @@ const UpdateModalCard: React.FC<UpdateModalCardProps> = ({ manifest, onClose }) 
               {({ isFocused }) => (
                 <View style={styles.buttonInner}>
                   <DownloadSimple
-                    size={20}
-                    color={theme.colors.text}
+                    size={18}
+                    color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
                     weight="bold"
                   />
                   <Text
@@ -265,8 +265,8 @@ const UpdateModalCard: React.FC<UpdateModalCardProps> = ({ manifest, onClose }) 
               {({ isFocused }) => (
                 <View style={styles.buttonInner}>
                   <Package
-                    size={20}
-                    color={theme.colors.text}
+                    size={18}
+                    color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
                     weight="bold"
                   />
                   <Text
@@ -310,8 +310,8 @@ const UpdateModalCard: React.FC<UpdateModalCardProps> = ({ manifest, onClose }) 
               {({ isFocused }) => (
                 <View style={styles.buttonInner}>
                   <ArrowsClockwise
-                    size={20}
-                    color={theme.colors.text}
+                    size={18}
+                    color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
                     weight="bold"
                   />
                   <Text
@@ -394,13 +394,13 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing.xl,
   },
   card: {
-    width: '80%',
-    maxWidth: 720,
+    width: '86%',
+    maxWidth: 600,
     backgroundColor: theme.colors.card,
     borderRadius: theme.radius.lg,
-    borderWidth: 2,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
+    padding: 20,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.5,
@@ -411,7 +411,7 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: theme.spacing.lg,
+    marginBottom: theme.spacing.md,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -419,10 +419,12 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing.md,
   },
   iconContainer: {
-    width: 48,
-    height: 48,
+    width: 40,
+    height: 40,
     borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceGlass,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -432,25 +434,33 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing.sm,
   },
   title: {
-    fontSize: theme.typography.title.fontSize,
+    fontFamily: theme.typography.title.fontFamily,
+    fontSize: 18,
+    lineHeight: 24,
+    letterSpacing: -0.2,
     fontWeight: 'bold',
     color: theme.colors.text,
     textTransform: 'uppercase',
   },
   versionBadge: {
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.primaryTint,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
     paddingHorizontal: theme.spacing.sm,
     paddingVertical: 2,
     borderRadius: theme.radius.sm,
   },
   versionBadgeText: {
-    fontSize: theme.typography.caption.fontSize,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 10,
     fontWeight: '700',
     color: theme.colors.primary,
     textTransform: 'uppercase',
   },
   subtitle: {
+    fontFamily: theme.typography.caption.fontFamily,
     fontSize: theme.typography.caption.fontSize,
+    letterSpacing: theme.typography.caption.letterSpacing,
     color: theme.colors.textSecondary,
     marginTop: 2,
     textTransform: 'uppercase',
@@ -465,18 +475,21 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.radius.sm,
   },
   mandatoryBadgeText: {
-    color: theme.colors.text,
-    fontSize: 11,
+    fontFamily: theme.typography.fontFamily,
+    color: theme.colors.textOnPrimary,
+    fontSize: 10,
     fontWeight: 'bold',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
   notesContainer: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceGlass,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
     borderRadius: theme.radius.md,
     padding: theme.spacing.md,
-    marginBottom: theme.spacing.lg,
-    maxHeight: 180,
+    marginBottom: theme.spacing.md,
+    maxHeight: 140,
   },
   notesHeader: {
     flexDirection: 'row',
@@ -485,38 +498,41 @@ const styles = StyleSheet.create((theme) => ({
     marginBottom: theme.spacing.xs,
   },
   notesTitle: {
+    fontFamily: theme.typography.caption.fontFamily,
     fontSize: theme.typography.caption.fontSize,
     fontWeight: 'bold',
     color: theme.colors.text,
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   notesScrollView: {
-    maxHeight: 140,
+    maxHeight: 96,
   },
   notesContent: {
-    paddingVertical: theme.spacing.xs,
+    paddingVertical: 2,
   },
   notesText: {
-    fontSize: theme.typography.body.fontSize,
+    fontFamily: theme.typography.body.fontFamily,
+    fontSize: 12,
     color: theme.colors.textSecondary,
-    lineHeight: 20,
+    lineHeight: 17,
+    letterSpacing: 0.2,
     textTransform: 'uppercase',
   },
   progressSection: {
-    marginBottom: theme.spacing.lg,
+    marginBottom: theme.spacing.md,
   },
   progressBarBackground: {
-    height: 10,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: 5,
+    height: 8,
+    backgroundColor: theme.colors.surfaceGlassElevated,
+    borderRadius: 4,
     overflow: 'hidden',
     marginBottom: theme.spacing.xs,
   },
   progressBarFill: {
     height: '100%',
     backgroundColor: theme.colors.primary,
-    borderRadius: 5,
+    borderRadius: 4,
   },
   progressInfoRow: {
     flexDirection: 'row',
@@ -524,12 +540,14 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: 'center',
   },
   progressPercentText: {
+    fontFamily: theme.typography.caption.fontFamily,
     fontSize: theme.typography.caption.fontSize,
     fontWeight: 'bold',
     color: theme.colors.text,
     textTransform: 'uppercase',
   },
   progressBytesText: {
+    fontFamily: theme.typography.caption.fontFamily,
     fontSize: theme.typography.caption.fontSize,
     color: theme.colors.textSecondary,
     textTransform: 'uppercase',
@@ -538,14 +556,15 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceGlass,
     borderColor: theme.colors.success,
     borderWidth: 1,
     borderRadius: theme.radius.md,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.lg,
+    padding: theme.spacing.sm,
+    marginBottom: theme.spacing.md,
   },
   successBannerText: {
+    fontFamily: theme.typography.caption.fontFamily,
     flex: 1,
     color: theme.colors.success,
     fontSize: theme.typography.caption.fontSize,
@@ -556,14 +575,15 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceGlass,
     borderColor: theme.colors.error,
     borderWidth: 1,
     borderRadius: theme.radius.md,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.lg,
+    padding: theme.spacing.sm,
+    marginBottom: theme.spacing.md,
   },
   errorBannerText: {
+    fontFamily: theme.typography.caption.fontFamily,
     flex: 1,
     color: theme.colors.error,
     fontSize: theme.typography.caption.fontSize,
@@ -578,40 +598,43 @@ const styles = StyleSheet.create((theme) => ({
   },
   primaryButton: {
     backgroundColor: theme.colors.primary,
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.md,
     borderWidth: 2,
     borderColor: 'transparent',
   },
   installButton: {
     backgroundColor: theme.colors.success,
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.md,
     borderWidth: 2,
     borderColor: 'transparent',
   },
   secondaryButton: {
-    backgroundColor: 'transparent',
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceGlass,
+    borderColor: theme.colors.borderSubtle,
     borderWidth: 2,
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.md,
   },
   disabledButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
+    backgroundColor: theme.colors.surfaceGlass,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.md,
     opacity: 0.7,
   },
   disabledButtonText: {
-    fontSize: theme.typography.body.fontSize,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
     color: theme.colors.textMuted,
     fontWeight: '600',
     textTransform: 'uppercase',
@@ -622,16 +645,20 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing.sm,
   },
   primaryButtonText: {
-    fontSize: theme.typography.body.fontSize,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
     fontWeight: 'bold',
-    color: theme.colors.text,
+    color: theme.colors.textOnPrimary,
     textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
   secondaryButtonText: {
-    fontSize: theme.typography.body.fontSize,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
     fontWeight: '600',
     color: theme.colors.textSecondary,
     textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
   textFocused: {
     color: theme.colors.text,

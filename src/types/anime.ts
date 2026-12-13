@@ -3,18 +3,24 @@ export interface AnimeItem {
   title: string;
   japaneseTitle?: string;
   thumbnail: string;
+  image?: string;
   banner?: string;
   synopsis?: string;
+  description?: string;
   type?: 'TV' | 'Movie' | 'OVA' | 'ONA' | 'Special' | string;
   releaseYear?: number;
   status?: 'Ongoing' | 'Completed' | 'Upcoming' | string;
+  state?: string;
   score?: number;
-  totalEpisodes?: number;
+  totalEpisodes?: number | string;
+  episode?: number | string;
   genres: string[];
   link: string;
   rank?: string;
   audio?: string;
+  subOrDub?: string;
   badge?: string;
+  updatedAt?: number;
 }
 
 export interface VideoServer {
@@ -32,6 +38,7 @@ export interface Episode {
   id: string;
   number: number;
   title?: string;
+  description?: string;
   thumbnail?: string;
   videoUrl?: string;
   servers?: VideoServer[];
@@ -56,6 +63,8 @@ export interface AnimeDetail extends AnimeItem {
   releaseDate?: string;
   views?: string;
   nextEpisode?: string;
+  trailer?: string;
+  trailerUrl?: string;
   anilistId?: number;
   anilistLink?: string;
   malId?: number;
@@ -70,10 +79,12 @@ export interface AnimeDetail extends AnimeItem {
 export interface SearchFilter {
   query?: string;
   keyword?: string;
-  genre?: string | number;
+  genre?: string | number | (string | number)[];
+  genres?: (string | number)[];
   genreMode?: 'and' | 'or';
   year?: number;
   order?: number | string;
+  sort?: number | string;
   status?: number | string;
   season?: number | string;
   type?: 'music' | 'movie' | 'ova' | 'ona' | 'special' | 'anime' | string;

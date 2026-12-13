@@ -21,7 +21,10 @@ export async function getInfoAsync(uri) {
   return { exists: true, size: 1024 * 1024 * 20, isDirectory: false, uri };
 }
 
+export const deletedUris = [];
+
 export async function deleteAsync(uri, options) {
+  deletedUris.push(uri);
   return;
 }
 
@@ -32,6 +35,7 @@ export async function getContentUriAsync(uri) {
 export default {
   cacheDirectory,
   documentDirectory,
+  deletedUris,
   createDownloadResumable,
   getInfoAsync,
   deleteAsync,

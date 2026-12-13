@@ -40,14 +40,26 @@ export function cleanGrabberUrl(grabber: string): string {
   return cleaned.trim();
 }
 
+function parseHlsQualityScore(quality: string): number {
+  const normalized = quality.trim().toLowerCase();
+  if (!normalized) return 0;
+  if (normalized.includes("4k") || normalized.includes("uhd")) return 2160;
+  const pMatch = normalized.match(/(\d{3,4})\s*p/);
+  if (pMatch && pMatch[1]) {
+    return parseInt(pMatch[1], 10) || 0;
+  }
+  return parseInt(normalized.replace(/\D+/g, ""), 10) || 0;
+}
+
 export function parseHlsMasterPlaylist(
   playlistText: string,
   masterPlaylistUrl: string,
 ): DirectVideoQuality[] {
-  const qualities: DirectVideoQuality[] = [];
+  const qualities: (DirectVideoQuality & { bandwidth: number })[] = [];
   const lines = playlistText.split(/\r?\n/);
 
   let currentQuality = "";
+  let currentBandwidth = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
@@ -55,6 +67,8 @@ export function parseHlsMasterPlaylist(
     if (line.startsWith("#EXT-X-STREAM-INF")) {
       const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
       const nameMatch = line.match(/NAME="?([^",]+)"?/i);
+      const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+      currentBandwidth = bwMatch && bwMatch[1] ? parseInt(bwMatch[1], 10) || 0 : 0;
 
       if (resMatch && resMatch[1]) {
         currentQuality = `${resMatch[1]}p`;
@@ -70,20 +84,23 @@ export function parseHlsMasterPlaylist(
       qualities.push({
         quality: currentQuality || "Default",
         url: streamUrl,
+        bandwidth: currentBandwidth,
       });
 
       currentQuality = "";
+      currentBandwidth = 0;
     }
   }
 
-  // Sort qualities descending by resolution (1080p -> 720p -> 480p -> 360p)
+  // Sort qualities descending by resolution (1080p -> 720p -> 480p -> 360p), with BANDWIDTH tie-breaker
   qualities.sort((a, b) => {
-    const aNum = parseInt(a.quality.replace(/\D+/g, ""), 10) || 0;
-    const bNum = parseInt(b.quality.replace(/\D+/g, ""), 10) || 0;
-    return bNum - aNum;
+    const aNum = parseHlsQualityScore(a.quality);
+    const bNum = parseHlsQualityScore(b.quality);
+    if (bNum !== aNum) return bNum - aNum;
+    return b.bandwidth - a.bandwidth;
   });
 
-  return qualities;
+  return qualities.map(({ quality, url }) => ({ quality, url }));
 }
 
 export async function resolveVideoSource(
@@ -107,9 +124,11 @@ export async function resolveVideoSource(
     const format = isM3u8 ? "hls" : "mp4";
 
     let qualities: DirectVideoQuality[] = [];
+    let hasDemuxedAudio = false;
     if (isM3u8) {
       try {
         const response = await httpClient.getPage(cleanedUrl, defaultHeaders);
+        hasDemuxedAudio = /#EXT-X-MEDIA:/i.test(response);
         qualities = parseHlsMasterPlaylist(response, cleanedUrl);
       } catch (err) {
         // If master playlist fetch fails, still return master URL directly
@@ -128,6 +147,7 @@ export async function resolveVideoSource(
       serverId: "9",
       qualities: qualities.length > 0 ? qualities : undefined,
       masterUrl: isM3u8 ? cleanedUrl : undefined,
+      ...(isM3u8 ? { hasDemuxedAudio } : {}),
     };
   }
 

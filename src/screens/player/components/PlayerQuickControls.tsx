@@ -5,31 +5,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Gauge, CaretDown } from 'phosphor-react-native';
 import { SpatialNavigationView } from 'react-tv-space-navigation';
 import { TVFocusable } from '@/components';
-import type { Episode, VideoServer, DirectVideoQuality } from '@/types';
 import { styles } from '../player.styles';
-
-export interface AudioTrackItem {
-  index: number;
-  title?: string;
-  language?: string;
-}
 
 export interface PlayerQuickControlsProps {
   visible: boolean;
-  prevEpisode?: Episode | null;
-  nextEpisode?: Episode | null;
-  detailServers?: VideoServer[];
-  activeServerId?: string;
-  videoSource?: any;
-  selectedQualityUrl?: string | null;
-  audioTracks?: AudioTrackItem[];
-  selectedAudioTrackIndex?: number | null;
   playbackRate?: number;
   onClose: () => void;
-  onSwitchEpisode?: (ep: Episode) => void;
-  onSelectServer?: (server: VideoServer) => void;
-  onSelectQuality?: (quality: DirectVideoQuality) => void;
-  onSelectAudioTrack?: (trackIndex: number) => void;
   onSelectPlaybackRate?: (rate: number) => void;
 }
 
@@ -40,7 +21,8 @@ export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
   playbackRate = 1.0,
   onSelectPlaybackRate,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
 
   if (!visible) return null;
 
@@ -48,21 +30,21 @@ export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
     <View style={styles.quickControlsOverlay}>
       <LinearGradient
         colors={[
-          theme.colors.background,
-          theme.colors.overlay,
+          theme.colors.scrimStrong,
+          theme.colors.scrimMid,
           'transparent',
         ]}
         style={styles.quickControlsInner}
       >
         <View style={styles.quickControlsHeader}>
           <View style={styles.drawerTitleRow}>
-            <Gauge size={24} color={theme.colors.primary} weight="bold" />
+            <Gauge size={20} color={theme.colors.primary} weight="bold" />
             <Text style={styles.drawerTitle}>VELOCITÀ RIPRODUZIONE</Text>
           </View>
 
           {/* Indicatore visivo per far capire chiaramente che premendo GIÙ si richiude l'overlay */}
           <View style={styles.quickCloseHint}>
-            <CaretDown size={18} weight="bold" color={theme.colors.primary} />
+            <CaretDown size={14} weight="bold" color={theme.colors.primary} />
             <Text style={styles.quickCloseHintText}>PREMI GIÙ PER CHIUDERE</Text>
           </View>
         </View>
@@ -77,14 +59,14 @@ export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
                   autoFocus={isSelected || (rate === 1.0 && !playbackRate)}
                   onSelect={() => onSelectPlaybackRate?.(rate)}
                   style={[
-                    styles.quickQualityBtn,
+                    styles.quickRateBtn,
                     isSelected && styles.quickServerBtnActive,
                   ]}
                 >
                   {({ isFocused }) => (
                     <View style={styles.actionInner}>
                       <Gauge
-                        size={18}
+                        size={16}
                         color={
                           isSelected
                             ? theme.colors.primary
@@ -100,7 +82,7 @@ export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
                           isFocused && styles.textFocused,
                         ]}
                       >
-                        {rate}x {isSelected ? '(Attivo)' : ''}
+                        {rate.toFixed(2)}x
                       </Text>
                     </View>
                   )}

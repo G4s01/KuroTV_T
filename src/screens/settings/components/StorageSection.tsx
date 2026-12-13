@@ -10,20 +10,21 @@ export interface StorageSectionProps {
   onClearCache: () => void;
   onResetAppData?: () => void;
   onClearHistory?: () => void;
+  isPikachuActive?: boolean;
 }
 
 export const StorageSection: React.FC<StorageSectionProps> = ({
   onClearCache,
   onResetAppData,
+  isPikachuActive,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
 
   return (
-    <View style={styles.cardSection}>
+    <SpatialNavigationView direction="vertical" style={styles.groupSubSection}>
       <View style={styles.cardHeader}>
-        <View style={styles.iconCircle}>
-          <Broom size={22} color={theme.colors.primary} weight="duotone" />
-        </View>
+        <Broom size={20} color={theme.colors.primary} weight="duotone" />
         <View style={styles.headerTexts}>
           <Text style={styles.sectionTitle}>ARCHIVIO</Text>
           <Text style={styles.sectionSubtitle}>
@@ -36,24 +37,32 @@ export const StorageSection: React.FC<StorageSectionProps> = ({
         <TVFocusable
           onSelect={onClearCache}
           style={styles.actionButtonSecondary}
+          focusedStyle={styles.noOuterBorderFocused}
         >
           {({ isFocused }) => (
-            <View style={styles.actionButtonContent}>
-              <Broom
-                size={20}
-                color={
-                  isFocused ? theme.colors.text : theme.colors.textSecondary
-                }
-                weight="duotone"
-              />
-              <Text
-                style={[
-                  styles.actionButtonText,
-                  isFocused && styles.textFocused,
-                ]}
-              >
-                SVUOTA CACHE
-              </Text>
+            <View
+              style={[
+                styles.actionButtonSecondaryInner,
+                isFocused && styles.buttonInnerFocused,
+              ]}
+            >
+              <View style={styles.actionButtonContent}>
+                <Broom
+                  size={16}
+                  color={
+                    isFocused ? theme.colors.text : theme.colors.textSecondary
+                  }
+                  weight="duotone"
+                />
+                <Text
+                  style={[
+                    styles.actionButtonText,
+                    isFocused && styles.textFocused,
+                  ]}
+                >
+                  SVUOTA CACHE
+                </Text>
+              </View>
             </View>
           )}
         </TVFocusable>
@@ -62,27 +71,43 @@ export const StorageSection: React.FC<StorageSectionProps> = ({
           <TVFocusable
             onSelect={onResetAppData}
             style={styles.actionButtonDanger}
+            focusedStyle={styles.noOuterBorderFocused}
           >
             {({ isFocused }) => (
-              <View style={styles.actionButtonContent}>
-                <ArrowCounterClockwise
-                  size={20}
-                  color={isFocused ? theme.colors.text : theme.colors.error}
-                  weight="duotone"
-                />
-                <Text
-                  style={[
-                    styles.actionButtonDangerText,
-                    isFocused && styles.textFocused,
-                  ]}
-                >
-                  RESET DATI APP
-                </Text>
+              <View
+                style={[
+                  styles.actionButtonDangerInner,
+                  isPikachuActive && { borderColor: theme.colors.primary },
+                  isFocused && styles.buttonInnerFocused,
+                ]}
+              >
+                <View style={styles.actionButtonContent}>
+                  <ArrowCounterClockwise
+                    size={16}
+                    color={
+                      isFocused
+                        ? theme.colors.text
+                        : isPikachuActive
+                          ? theme.colors.primary
+                          : theme.colors.error
+                    }
+                    weight="duotone"
+                  />
+                  <Text
+                    style={[
+                      styles.actionButtonDangerText,
+                      isPikachuActive && { color: theme.colors.primary },
+                      isFocused && styles.textFocused,
+                    ]}
+                  >
+                    RESET DATI APP
+                  </Text>
+                </View>
               </View>
             )}
           </TVFocusable>
         )}
       </SpatialNavigationView>
-    </View>
+    </SpatialNavigationView>
   );
 };

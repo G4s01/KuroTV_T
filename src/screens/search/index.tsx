@@ -1,337 +1,342 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-  View,
-  Text,
-  ActivityIndicator,
-  DeviceEventEmitter,
-  Platform,
-} from 'react-native';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { View, Text, DeviceEventEmitter, Platform } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
-import { useRouter } from 'expo-router';
-import {
-  SpatialNavigationScrollView,
-  SpatialNavigationView,
-} from 'react-tv-space-navigation';
-import { MagnifyingGlass } from 'phosphor-react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SpatialNavigationScrollView, SpatialNavigationView } from 'react-tv-space-navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { MagnifyingGlass, WarningCircle } from 'phosphor-react-native';
 import { TVScreen, TVEmptyState } from '@/components';
-import { useAnimeSearch, AppStorage, type SearchMode } from '@/services';
+import { animeSearchQueryOptions, useAnimeSearch, AppStorage, stopNativeVoiceListening } from '@/services';
+import { useDpadPrefetch } from '@/hooks';
 import type { AnimeItem } from '@/types';
+import type { SearchResult } from '@/services/scraper/parsers/search.parser';
+import { computeLocalAutocompleteSuggestions, resolvePrintableHardwareKey } from './helpers';
 import { styles } from './search.styles';
+import { useVoiceDictation } from './use-voice-dictation';
 import {
   SearchVirtualKeyboard,
   SearchSuggestions,
   SearchResultsGrid,
+  SearchResultsSkeleton,
+  SearchHistoryChips,
+  SearchVoiceOverlay,
+  SearchVoiceAlternatives,
+  type SearchHistoryConfirmModal,
+  type PaginationFocusTarget,
 } from './components';
+
+const HARDWARE_NAVIGATION_KEYS = [
+  'up', 'down', 'left', 'right', 'select', 'enter',
+  'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight', 'dpadCenter',
+  'longUp', 'longDown', 'longLeft', 'longRight', 'longSelect',
+  'playPause', 'play', 'pause', 'next', 'previous', 'rewind',
+  'fastForward', 'stop', 'menu', 'info', 'channelUp', 'channelDown',
+  'back', 'escape', 'tab', 'volumeUp', 'volumeDown', 'volumeMute', 'mute',
+];
 
 export const SearchScreen: React.FC = () => {
   const router = useRouter();
-  const { theme } = useUnistyles();
-
-  const [settings, setSettings] = useState(() => AppStorage.getSettings());
-  const searchMode: SearchMode = settings.searchMode ?? 'auto';
-  const debounceMs = settings.searchDebounceMs ?? 800;
-  const minChars = settings.searchMinChars ?? 3;
+  const queryClient = useQueryClient();
+  const { voiceTrigger } = useLocalSearchParams<{ voiceTrigger?: string }>();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
 
   const [query, setQuery] = useState('');
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
-  const [manualHint, setManualHint] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [autoFocusFirstResult, setAutoFocusFirstResult] = useState(false);
+  const [pendingPaginationFocus, setPendingPaginationFocus] = useState<PaginationFocusTarget>(null);
+  const [historyConfirmModal, setHistoryConfirmModal] = useState<SearchHistoryConfirmModal>(null);
+  const [lastPageData, setLastPageData] = useState<{ query: string; data: SearchResult } | null>(null);
+  const [focusedAnime, setFocusedAnime] = useState<AnimeItem | null>(null);
+  const [isResultsFocused, setIsResultsFocused] = useState(false);
 
-  // Auto-debounce pre-ricerca per l'inserimento successivo (previene scrape su ogni lettera)
-  useEffect(() => {
-    const trimmed = query.trim();
+  const isSearchActive = Boolean(activeSearchQuery);
+  const isHistoryConfirmOpen = !isSearchActive && historyConfirmModal !== null;
+  useDpadPrefetch(focusedAnime, 200);
 
-    if (trimmed.length < minChars) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setActiveSearchQuery((prev) => (prev !== '' ? '' : prev));
-      return;
-    }
-
-    // In modalità manuale non esegue la ricerca automatica
-    if (searchMode === 'manual') {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setActiveSearchQuery(trimmed);
-    }, debounceMs);
-
-    return () => clearTimeout(timer);
-  }, [query, searchMode, debounceMs, minChars]);
-
-  const handleExecuteSearch = (explicitQuery?: string) => {
+  const handleExecuteSearch = useCallback((explicitQuery?: string) => {
     const target = (explicitQuery ?? query).trim();
-    if (target.length < minChars) {
-      setManualHint(`Inserisci almeno ${minChars} caratteri per cercare`);
-      setTimeout(() => setManualHint(null), 3000);
-      return;
-    }
-    setManualHint(null);
+    if (target.length === 0) return;
+    if (target.length >= 2) AppStorage.addSearchHistory(target);
+    setHistoryConfirmModal(null);
+    setAutoFocusFirstResult(false);
+    setPendingPaginationFocus(null);
+    setLastPageData(null);
+    setPage(1);
     setActiveSearchQuery(target);
-  };
+  }, [query]);
 
-  // Search Query via Scraper
-  const {
-    data: searchResult,
-    isLoading,
-    isFetching,
-  } = useAnimeSearch(activeSearchQuery, {
-    enabled: activeSearchQuery.length >= minChars,
-  });
+  const handleVoiceSuccess = useCallback((top: string) => {
+    setQuery(top);
+    handleExecuteSearch(top);
+  }, [handleExecuteSearch]);
 
-  const handleKeyPress = (char: string) => {
+  const voice = useVoiceDictation({ voiceTrigger, onVoiceSearchSuccess: handleVoiceSuccess });
+  const { setVoiceAlternatives } = voice;
+
+  const handleSelectAlternative = useCallback((alt: string) => {
+    setQuery(alt);
+    setVoiceAlternatives((prev) => prev.filter((item) => item.toLowerCase() !== alt.toLowerCase()));
+    handleExecuteSearch(alt);
+  }, [handleExecuteSearch, setVoiceAlternatives]);
+
+  const searchFilter = useMemo(() => (page > 1 ? { query: activeSearchQuery, page } : activeSearchQuery), [activeSearchQuery, page]);
+  const { data: searchResult, isLoading, isFetching, isError, refetch } = useAnimeSearch(
+    searchFilter,
+    { enabled: activeSearchQuery.length > 0 },
+  );
+
+  const handleKeyPress = useCallback((char: string) => {
+    setVoiceAlternatives([]);
     setQuery((prev) => prev + char);
-  };
+  }, [setVoiceAlternatives]);
 
-  const handleBackspace = () => {
-    setQuery((prev) => prev.slice(0, -1));
-  };
+  const handleBackspace = useCallback(() => {
+    setVoiceAlternatives([]);
+    setQuery((prev) => {
+      const next = prev.slice(0, -1);
+      if (next.trim().length === 0) { setActiveSearchQuery(''); setPage(1); }
+      return next;
+    });
+  }, [setVoiceAlternatives]);
 
-  const handleClear = () => {
-    setQuery('');
-    setActiveSearchQuery('');
-    setManualHint(null);
-  };
+  const handleClear = useCallback(() => {
+    setQuery(''); setActiveSearchQuery(''); setPage(1);
+    setAutoFocusFirstResult(false); setPendingPaginationFocus(null); setLastPageData(null);
+    setVoiceAlternatives([]); setFocusedAnime(null); setHistoryConfirmModal(null);
+  }, [setVoiceAlternatives]);
 
-  // Hardware & Physical Keyboard direct typing support (Bluetooth/USB keyboard and QWERTY remotes)
+  const executeRef = useRef(handleExecuteSearch);
+  const startVoiceRef = useRef(voice.startVoiceDictation);
+  const overlayVisibleRef = useRef(voice.isVoiceOverlayVisible);
+  useEffect(() => {
+    executeRef.current = handleExecuteSearch;
+    startVoiceRef.current = voice.startVoiceDictation;
+    overlayVisibleRef.current = voice.isVoiceOverlayVisible;
+  }, [handleExecuteSearch, voice.startVoiceDictation, voice.isVoiceOverlayVisible]);
+
+  // Hardware & Physical Keyboard + Remote shortcuts (Mic/Search, Play=Space, Rew=Backspace, FF=Search)
   useEffect(() => {
     const activeDownKeys = new Set<string>();
-
+    const navigationKeys = HARDWARE_NAVIGATION_KEYS;
     if (Platform.OS === 'web') {
       const handleWebKeyDown = (e: KeyboardEvent) => {
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-        // Navigation keys must be left untouched for spatial navigation
-        if (
-          e.key === 'ArrowUp' ||
-          e.key === 'ArrowDown' ||
-          e.key === 'ArrowLeft' ||
-          e.key === 'ArrowRight' ||
-          e.key === 'Enter' ||
-          e.key === 'Tab' ||
-          e.key === 'Escape'
-        ) {
-          return;
-        }
-
-        if (e.key === 'Backspace' || e.key === 'Delete') {
-          e.preventDefault?.();
-          setQuery((prev) => prev.slice(0, -1));
-          return;
-        }
-
-        if (e.key === ' ' || e.code === 'Space') {
-          e.preventDefault?.();
-          setQuery((prev) => prev + ' ');
-          return;
-        }
-
-        // Direct printable character input
-        if (e.key.length === 1) {
-          e.preventDefault?.();
-          setQuery((prev) => prev + e.key.toUpperCase());
-        }
+        if (e.ctrlKey || e.metaKey || e.altKey || overlayVisibleRef.current) return;
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab', 'Escape'].includes(e.key)) return;
+        if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault?.(); handleBackspace(); return; }
+        const resolved = resolvePrintableHardwareKey('', e.key, e.code);
+        if (resolved?.action === 'space') { e.preventDefault?.(); handleKeyPress(' '); }
+        else if (resolved?.action === 'char' && resolved.char) { e.preventDefault?.(); handleKeyPress(resolved.char); }
       };
-
       window.addEventListener('keydown', handleWebKeyDown);
-      return () => {
-        window.removeEventListener('keydown', handleWebKeyDown);
-      };
-    } else {
-      const sub = DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
-        if (!event || !event.eventType) return;
-        const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
-        const eventType = String(event.eventType);
-        const lowerType = eventType.toLowerCase();
-
-        // Deduplication: ACTION_DOWN (0) adds to active set; ACTION_UP (1) discards if already handled
-        if (action === 0) {
-          activeDownKeys.add(eventType);
-        } else if (action === 1) {
-          if (activeDownKeys.has(eventType)) {
-            activeDownKeys.delete(eventType);
-            return;
-          }
-        }
-
-        // Navigation and D-Pad keys must be preserved for spatial navigation (case-insensitive)
-        const navigationKeys = [
-          'up', 'down', 'left', 'right', 'select', 'enter',
-          'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight', 'dpadCenter',
-          'longUp', 'longDown', 'longLeft', 'longRight', 'longSelect',
-          'playPause', 'play', 'pause', 'next', 'previous', 'rewind',
-          'fastForward', 'stop', 'menu', 'info', 'channelUp', 'channelDown',
-          'back', 'escape', 'tab', 'volumeUp', 'volumeDown', 'volumeMute', 'mute',
-        ];
-        if (
-          navigationKeys.includes(eventType) ||
-          navigationKeys.some((k) => k.toLowerCase() === lowerType)
-        ) {
-          return;
-        }
-
-        // Also guard event.key for navigation keys from keyboards
-        if (typeof event.key === 'string') {
-          const lk = event.key.toLowerCase();
-          if (
-            lk.startsWith('arrow') ||
-            lk === 'enter' ||
-            lk === 'escape' ||
-            lk === 'tab' ||
-            lk === 'back'
-          ) {
-            return;
-          }
-        }
-
-        // Backspace / Delete
-        if (
-          eventType === 'delete' ||
-          eventType === 'backspace' ||
-          lowerType === 'delete' ||
-          lowerType === 'backspace' ||
-          event.key === 'Backspace' ||
-          event.key === 'Delete'
-        ) {
-          setQuery((prev) => prev.slice(0, -1));
-          return;
-        }
-
-        // Space from physical keyboard
-        if (
-          eventType === 'space' ||
-          lowerType === 'space' ||
-          event.key === ' ' ||
-          event.code === 'Space'
-        ) {
-          setQuery((prev) => prev + ' ');
-          return;
-        }
-
-        // Special character name aliases
-        const specialKeyMap: Record<string, string> = {
-          minus: '-', hyphen: '-', dash: '-', colon: ':', quote: "'",
-          apostrophe: "'", singlequote: "'", exclamation: '!', exclamationmark: '!',
-          period: '.', dot: '.', slash: '/', comma: ',', underscore: '_', question: '?',
-        };
-
-        if (specialKeyMap[lowerType]) {
-          setQuery((prev) => prev + specialKeyMap[lowerType]);
-          return;
-        }
-
-        // Single printable character (letters, numbers, symbols)
-        if (eventType.length === 1) {
-          setQuery((prev) => prev + eventType.toUpperCase());
-        } else if (typeof event.key === 'string' && event.key.length === 1) {
-          setQuery((prev) => prev + event.key.toUpperCase());
-        }
-      });
-
-      return () => {
-        sub.remove();
-      };
+      return () => window.removeEventListener('keydown', handleWebKeyDown);
     }
-  }, []);
 
-  const handleSelectAnime = (anime: AnimeItem) => {
-    router.push({
-      pathname: '/detail',
-      params: {
-        id: anime.id,
-        slug: anime.id,
-        title: anime.title,
-      },
+    const sub = DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
+      if (!event?.eventType) return;
+      const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
+      const eventType = String(event.eventType);
+      const lowerType = eventType.toLowerCase();
+      if (action === 0) activeDownKeys.add(eventType);
+      else if (action === 1 && activeDownKeys.has(eventType)) { activeDownKeys.delete(eventType); return; }
+
+      if (eventType === 'voiceSearch') {
+        if (overlayVisibleRef.current) void stopNativeVoiceListening();
+        else void startVoiceRef.current();
+        return;
+      }
+      if (overlayVisibleRef.current) return;
+      if (eventType === 'playPause') { handleKeyPress(' '); return; }
+      if (eventType === 'rewind') { handleBackspace(); return; }
+      if (eventType === 'fastForward') { executeRef.current(); return; }
+      if (navigationKeys.includes(eventType) || navigationKeys.some((k) => k.toLowerCase() === lowerType)) return;
+      if (typeof event.key === 'string') {
+        const lk = event.key.toLowerCase();
+        if (lk.startsWith('arrow') || lk === 'enter' || lk === 'escape' || lk === 'tab' || lk === 'back') return;
+      }
+      const resolved = resolvePrintableHardwareKey(eventType, event.key, event.code);
+      if (resolved?.action === 'backspace') handleBackspace();
+      else if (resolved?.action === 'space') handleKeyPress(' ');
+      else if (resolved?.action === 'char' && resolved.char) handleKeyPress(resolved.char);
     });
-  };
+    return () => sub.remove();
+  }, [handleBackspace, handleKeyPress]);
 
-  const items = useMemo(() => searchResult?.items || [], [searchResult?.items]);
+  const handleSelectAnime = useCallback((anime: AnimeItem) => {
+    const historyTerm = activeSearchQuery.trim() || anime.title;
+    if (historyTerm.length >= 2) AppStorage.addSearchHistory(historyTerm);
+    router.push({ pathname: '/detail', params: { id: anime.id, slug: anime.id, title: anime.title } });
+  }, [activeSearchQuery, router]);
+
+  const effectiveResult =
+    searchResult ??
+    (isSearchActive && lastPageData?.query === activeSearchQuery ? lastPageData.data : undefined);
+
+  const items = useMemo(() => effectiveResult?.items || [], [effectiveResult?.items]);
+  const isInitialLoading = isLoading && items.length === 0;
+  const currentPage = effectiveResult?.currentPage ?? page;
+  const totalPages = effectiveResult?.totalPages ?? 1;
+  const localCompletions = useMemo(() => (isSearchActive ? [] : computeLocalAutocompleteSuggestions(query, 8)), [isSearchActive, query]);
+
+  useEffect(() => {
+    if (!isSearchActive || isInitialLoading || currentPage >= totalPages) return;
+    void queryClient.prefetchQuery(animeSearchQueryOptions({ query: activeSearchQuery, page: currentPage + 1 }));
+  }, [activeSearchQuery, currentPage, isInitialLoading, isSearchActive, queryClient, totalPages]);
+
+  const handleFocusKeyboard = useCallback(() => {
+    setIsResultsFocused(false); setPendingPaginationFocus(null); setFocusedAnime(null);
+  }, []);
+  const handleFocusResultCard = useCallback(() => setPendingPaginationFocus(null), []);
+  const handleFocusResultsPanel = useCallback(() => setIsResultsFocused(true), []);
+  const handleSelectPage = useCallback((nextPage: number, source: 'prev' | 'next') => {
+    if (effectiveResult && isSearchActive) setLastPageData({ query: activeSearchQuery, data: effectiveResult });
+    setAutoFocusFirstResult(false); setPendingPaginationFocus(source); setFocusedAnime(null); setPage(nextPage);
+  }, [activeSearchQuery, effectiveResult, isSearchActive]);
+  const handleRunSuggestion = useCallback((term: string) => {
+    setHistoryConfirmModal(null); setPendingPaginationFocus(null); setVoiceAlternatives([]); setQuery(term); handleExecuteSearch(term);
+  }, [handleExecuteSearch, setVoiceAlternatives]);
+
+  const headerTitle = activeSearchQuery ? `Risultati per "${activeSearchQuery}"` : 'Esplora & Cerca';
+  const backHandler = voice.isVoiceOverlayVisible ? voice.cancelVoiceOverlay : isHistoryConfirmOpen ? () => setHistoryConfirmModal(null) : undefined;
 
   return (
-    <TVScreen withSidebar>
+    <TVScreen withSidebar onBack={backHandler}>
       <SpatialNavigationView direction="horizontal" style={styles.container}>
-        {/* LEFT COLUMN: Search Bar & On-Screen TV Keyboard */}
         <SpatialNavigationView direction="vertical" style={styles.keyboardColumn}>
-          <SearchVirtualKeyboard
-            query={query}
-            manualHint={manualHint}
-            isFetching={isFetching}
-            searchMode={searchMode}
-            debounceMs={debounceMs}
-            minChars={minChars}
-            onKeyPress={handleKeyPress}
-            onBackspace={handleBackspace}
-            onClear={handleClear}
-            onExecuteSearch={handleExecuteSearch}
-          />
+          <View style={isResultsFocused ? styles.keyboardColumnDimmed : styles.keyboardColumnInner}>
+            <SearchVirtualKeyboard
+              query={query}
+              isFetching={isFetching}
+              isVoiceAvailable={voice.isVoiceAvailable}
+              voiceLanguage={voice.voiceLanguage}
+              onKeyPress={handleKeyPress}
+              onBackspace={handleBackspace}
+              onClear={handleClear}
+              onExecuteSearch={handleExecuteSearch}
+              onStartVoice={() => void voice.startVoiceDictation()}
+              onToggleVoiceLanguage={voice.toggleVoiceLanguage}
+              onFocusKeyboard={handleFocusKeyboard}
+            />
+          </View>
         </SpatialNavigationView>
 
-        {/* RIGHT COLUMN: Search Results or Suggestions Grid */}
         <SpatialNavigationView direction="vertical" style={styles.resultsColumn}>
-          <SpatialNavigationScrollView
-            offsetFromStart={110}
-            style={styles.resultsScrollView}
-            contentContainerStyle={styles.resultsScrollContent}
-          >
-            {/* Header info */}
-            <View style={styles.resultsHeader}>
-              <Text style={styles.resultsTitle}>
-                {activeSearchQuery
-                  ? `Risultati per "${activeSearchQuery}"`
-                  : 'Suggerimenti Popolari'}
+          <View style={styles.resultsHeader}>
+            <View style={styles.resultsTitleRow}>
+              <Text numberOfLines={1} style={styles.resultsTitle}>{headerTitle}</Text>
+            </View>
+            {isSearchActive && !isInitialLoading && !isError && (
+              <Text style={styles.resultsSubtitle}>
+                {totalPages > 1
+                  ? `${items.length} anime in questa pagina • Pagina ${currentPage} di ${totalPages}`
+                  : `${items.length} ${items.length === 1 ? 'anime trovato' : 'anime trovati'}`}
               </Text>
-              {activeSearchQuery && !isLoading && (
-                <Text style={styles.resultsSubtitle}>
-                  {items.length} anime trovati
+            )}
+          </View>
+
+          {voice.voiceNotice ? (
+            <View style={styles.voiceNoticeBanner}>
+              <WarningCircle size={15} color={theme.colors.warning} weight="bold" />
+              <Text numberOfLines={1} style={styles.voiceNoticeText}>{voice.voiceNotice}</Text>
+            </View>
+          ) : null}
+
+          {isSearchActive && !isInitialLoading && !isError && items.length > 0 && (
+            <View style={styles.spotlightBar}>
+              {focusedAnime ? (
+                <>
+                  <Text numberOfLines={2} style={styles.spotlightTitle}>{focusedAnime.title}</Text>
+                  {(focusedAnime.genres?.length > 0 || focusedAnime.badge) ? (
+                    <Text numberOfLines={1} style={styles.spotlightMeta}>
+                      {focusedAnime.genres?.length > 0 ? focusedAnime.genres.slice(0, 3).join(' • ') : focusedAnime.badge}
+                    </Text>
+                  ) : null}
+                </>
+              ) : (
+                <Text numberOfLines={1} style={styles.spotlightPlaceholder}>
+                  Scorri i risultati per vedere il titolo completo
                 </Text>
               )}
             </View>
+          )}
 
-            {/* Empty or under-threshold query: Show Suggestions */}
-            {!activeSearchQuery && (
-              <SearchSuggestions
-                query={query}
-                minChars={minChars}
-                searchMode={searchMode}
-                activeSearchQuery={activeSearchQuery}
-                onSelectSuggestion={(sug) => {
-                  setQuery(sug);
-                  handleExecuteSearch(sug);
-                }}
-                onExecuteSearch={handleExecuteSearch}
-              />
-            )}
-
-            {/* Loading Indicator */}
-            {isLoading && (
-              <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color={theme.colors.primary} />
-                <Text style={styles.loadingMessage}>
-                  Ricerca in corso su AnimeWorld...
-                </Text>
-              </View>
-            )}
-
-            {/* No results notice */}
-            {activeSearchQuery && !isLoading && items.length === 0 && (
-              <TVEmptyState
-                icon={<MagnifyingGlass size={56} color={theme.colors.border} weight="duotone" />}
-                title="Nessun risultato trovato"
-                subtitle={`Non abbiamo trovato nessun anime corrispondente a "${activeSearchQuery}". Prova a verificare l'ortografia o a cercare in lingua originale (romaji).`}
-                actionLabel="CANCELLA RICERCA"
-                onAction={handleClear}
-              />
-            )}
-
-            {/* Results Grid */}
-            {items.length > 0 && (
+          {isSearchActive && !isInitialLoading && items.length > 0 ? (
+            <SpatialNavigationView direction="vertical" key={`search-results-view-${voice.voiceAlternatives.length > 0 ? 'alts' : 'noalts'}`} style={styles.resultsBody}>
+              <SearchVoiceAlternatives alternatives={voice.voiceAlternatives} onSelectAlternative={handleSelectAlternative} onFocusResultsPanel={handleFocusResultsPanel} />
               <SearchResultsGrid
                 items={items}
+                currentPage={currentPage}
+                totalPages={totalPages}
+                isFetchingPage={isFetching && !searchResult}
+                autoFocusFirstResult={autoFocusFirstResult}
+                pendingPaginationFocus={pendingPaginationFocus}
                 onSelectAnime={handleSelectAnime}
+                onFocusAnime={setFocusedAnime}
+                onFocusResultsPanel={handleFocusResultsPanel}
+                onFocusResultCard={handleFocusResultCard}
+                onSelectPage={handleSelectPage}
               />
-            )}
-          </SpatialNavigationScrollView>
+            </SpatialNavigationView>
+          ) : (
+            <SpatialNavigationScrollView offsetFromStart={90} style={styles.resultsScrollView} contentContainerStyle={styles.resultsScrollContent}>
+              <SpatialNavigationView
+                direction="vertical"
+                key={`search-scroll-content-${isSearchActive ? `results-p${page}` : `idle-${localCompletions.length > 0 ? 'auto' : 'noauto'}`}-${voice.voiceAlternatives.length > 0 ? 'alts' : 'noalts'}-${isInitialLoading ? 'loading' : isError && items.length === 0 ? 'error' : 'empty'}`}
+              >
+                <SearchVoiceAlternatives alternatives={voice.voiceAlternatives} onSelectAlternative={handleSelectAlternative} onFocusResultsPanel={handleFocusResultsPanel} />
+
+                {!isSearchActive && (
+                  <>
+                    <SearchSuggestions query={query} completions={localCompletions} onSelectSuggestion={handleRunSuggestion} onFocusResultsPanel={handleFocusResultsPanel} />
+                    <SearchHistoryChips
+                      activeConfirmModal={isSearchActive ? null : historyConfirmModal}
+                      onChangeConfirmModal={setHistoryConfirmModal}
+                      onFocusResultsPanel={handleFocusResultsPanel}
+                      onSelectHistory={handleRunSuggestion}
+                    />
+                  </>
+                )}
+
+                {isInitialLoading && <SearchResultsSkeleton rowsCount={2} />}
+
+                {isSearchActive && !isInitialLoading && isError && items.length === 0 && (
+                  <TVEmptyState
+                    icon={<WarningCircle size={56} color={theme.colors.error} weight="duotone" />}
+                    title="Errore durante la ricerca"
+                    subtitle={`Impossibile completare la ricerca per "${activeSearchQuery}". Verifica la connessione o cambia mirror.`}
+                    actionLabel="RIPROVA"
+                    onAction={() => void refetch()}
+                  />
+                )}
+
+                {isSearchActive && !isInitialLoading && !isError && items.length === 0 && (
+                  <TVEmptyState
+                    icon={<MagnifyingGlass size={56} color={theme.colors.border} weight="duotone" />}
+                    title="Nessun risultato trovato"
+                    subtitle={`Non abbiamo trovato nessun anime corrispondente a "${activeSearchQuery}". Prova a verificare l'ortografia o cerca un altro titolo.`}
+                    actionLabel="CANCELLA RICERCA"
+                    onAction={handleClear}
+                  />
+                )}
+              </SpatialNavigationView>
+            </SpatialNavigationScrollView>
+          )}
         </SpatialNavigationView>
       </SpatialNavigationView>
+
+      <SearchVoiceOverlay
+        visible={voice.isVoiceOverlayVisible}
+        listeningState={voice.voiceListeningState}
+        language={voice.voiceLanguage}
+        partialTranscript={voice.voicePartial}
+        rmsLevel={voice.voiceRms}
+        errorMessage={voice.voiceError}
+        onStopAndSearch={voice.stopAndSearchVoice}
+        onRetry={() => void voice.startVoiceDictation()}
+        onSwitchLanguage={voice.switchOverlayLanguage}
+        onCancel={voice.cancelVoiceOverlay}
+      />
     </TVScreen>
   );
 };

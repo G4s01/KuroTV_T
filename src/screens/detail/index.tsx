@@ -1,75 +1,89 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
-import {
-  View,
-  Text,
-  ActivityIndicator,
-} from "react-native";
+import { View, Text } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, useIsFocused } from "expo-router";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { SpatialNavigationView } from "react-tv-space-navigation";
-import { ArrowLeft } from "phosphor-react-native";
-import { TVScreen, TVFocusable } from "@/components";
+import { TVScreen, TVFocusable, TVConfirmModal } from "@/components";
 import {
   useAnimeDetail,
   useAniListMedia,
+  useTmdbBackdrop,
   useAnimeEpisodeMetadata,
   AppStorage,
 } from "@/services";
-import { Episode, VideoServer, AnimeItem } from "@/types";
+import { Episode, AnimeItem } from "@/types";
 import {
   chunkEpisodes,
   getPreferredServerId,
   getBatchIndexForEpisode,
-  sliceProgressiveEpisodes,
+  resolveDetailPlayTarget,
+  deriveDetailHeroMetadata,
+  BACKDROP_GRADIENT_LOCATIONS,
+  getDetailBackdropColors,
 } from "./helpers";
-import { DetailHeroPanel, DetailEpisodesGrid } from "./components";
+import {
+  DetailHeroPanel,
+  DetailEpisodesGrid,
+  DetailCoverModal,
+  DetailScreenSkeleton,
+} from "./components";
+import { useDetailTrailer } from "./use-detail-trailer";
 import { styles } from "./detail.styles";
 
 export const DetailScreen: React.FC = () => {
   const router = useRouter();
+  const isScreenFocused = useIsFocused();
   const leftScrollRef = useRef<any>(null);
-  const { theme } = useUnistyles();
-  const params = useLocalSearchParams<{
-    id?: string;
-    slug?: string;
-    title?: string;
-  }>();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
+  const params = useLocalSearchParams<{ id?: string; slug?: string; title?: string }>();
 
   const animeId = params.slug || params.id || "";
   const initialTitle = params.title || "Dettagli Anime";
 
   // 1. Fetch AnimeWorld Scraper Detail
-  const {
-    data: detail,
-    isLoading: isDetailLoading,
-    isError,
-    isFetching,
-    refetch,
-  } = useAnimeDetail(animeId);
+  const { data: detail, isLoading: isDetailLoading, isError, isFetching, refetch } = useAnimeDetail(animeId);
 
-  // 2. Enrich with AniList GraphQL metadata
-  const { data: aniListData } = useAniListMedia(
-    detail?.anilistId,
-    detail?.title || initialTitle,
+  // 2. Enrich with AniList GraphQL metadata + TMDB 16:9 backdrop
+  const { data: aniListData, isLoading: isAniListLoading } = useAniListMedia(detail?.anilistId, detail?.title || initialTitle);
+  const { data: tmdbBackdropUrl } = useTmdbBackdrop(
+    { title: detail?.title || initialTitle, englishTitle: aniListData?.title?.english, romajiTitle: aniListData?.title?.romaji, anilistId: detail?.anilistId || aniListData?.id, year: detail?.releaseYear || aniListData?.seasonYear, format: aniListData?.format },
+    { enabled: Boolean((detail?.title || initialTitle) && !isAniListLoading) },
   );
 
+  const { trailerUrl, trailerNotice, handleOpenTrailer, openExternalWithNotice } = useDetailTrailer(
+    detail?.trailerUrl || detail?.trailer,
+    detail?.title || initialTitle,
+  );
+  const backdropColors = useMemo(() => getDetailBackdropColors(theme.colors), [theme.colors]);
+
   // 3. State: Active Server ID selected by user
-  const [userSelectedServerId, setUserSelectedServerId] = useState<
-    string | null
-  >(null);
-  const selectedServerId =
-    userSelectedServerId || getPreferredServerId(detail?.servers);
+  const [userSelectedServerId, setUserSelectedServerId] = useState<string | null>(null);
+  const selectedServerId = userSelectedServerId || getPreferredServerId(detail?.servers);
 
   // 4. State: Active Episode Batch Index & Focused Episode Preview
   const [selectedBatchIndex, setSelectedBatchIndex] = useState<number>(0);
   const [focusedEpisode, setFocusedEpisode] = useState<Episode | null>(null);
+  const [isCoverModalOpen, setIsCoverModalOpen] = useState<boolean>(false);
+  const [isRemoveProgressConfirmOpen, setIsRemoveProgressConfirmOpen] = useState<boolean>(false);
+  const [historyRevision, setHistoryRevision] = useState<number>(0);
+
+  useEffect(() => {
+    const refreshProgress = () => setHistoryRevision((v) => v + 1);
+    const unsubStorage = AppStorage.addStorageListener(refreshProgress);
+    const unsubMutation = AppStorage.addMutationListener(refreshProgress);
+    const timer = isScreenFocused ? setTimeout(refreshProgress, 0) : null;
+    return () => {
+      unsubStorage();
+      unsubMutation();
+      if (timer) clearTimeout(timer);
+    };
+  }, [isScreenFocused]);
 
   // 5. State: Favorite override
-  const [favoriteOverride, setFavoriteOverride] = useState<boolean | null>(
-    null,
-  );
+  const [favoriteOverride, setFavoriteOverride] = useState<boolean | null>(null);
   const isFav =
     favoriteOverride !== null
       ? favoriteOverride
@@ -99,6 +113,7 @@ export const DetailScreen: React.FC = () => {
 
   // Pre-index watch history progress for O(1) rendering without repetitive JSON parsing
   const progressMap = useMemo(() => {
+    void historyRevision;
     if (!animeId) return new Map<number, number>();
     const history = AppStorage.getWatchHistory();
     const map = new Map<number, number>();
@@ -108,7 +123,9 @@ export const DetailScreen: React.FC = () => {
       }
     }
     return map;
-  }, [animeId]);
+  }, [animeId, historyRevision]);
+
+  const hasProgress = progressMap.size > 0 || Boolean(animeId && AppStorage.getLatestAnimeProgress(animeId));
 
   // Resolve episode list based on selected server
   const activeEpisodes: Episode[] = useMemo(() => {
@@ -129,7 +146,6 @@ export const DetailScreen: React.FC = () => {
     return chunkEpisodes(activeEpisodes, 20);
   }, [activeEpisodes]);
 
-  const [loadedBatchesCount, setLoadedBatchesCount] = useState<number>(1);
   const [pendingFocusEpisodeNumber, setPendingFocusEpisodeNumber] = useState<number | null>(null);
 
   // Determine initial batch index from last watched episode
@@ -156,35 +172,12 @@ export const DetailScreen: React.FC = () => {
       ? selectedBatchIndex
       : 0;
 
-  // Episodes to display in the grid: starts at activeBatchIndex * 20, expands by loadedBatchesCount * 20
+  // Episodes to display in the grid: corresponding to the active batch
   const displayedEpisodes = useMemo(() => {
     if (episodeBatches.length === 0) return [];
-    return sliceProgressiveEpisodes(activeEpisodes, activeBatchIndex, loadedBatchesCount, 20);
-  }, [activeEpisodes, episodeBatches.length, activeBatchIndex, loadedBatchesCount]);
-
-  const hasEarlierBatches = activeBatchIndex > 0;
-  const prevBatch = hasEarlierBatches ? episodeBatches[activeBatchIndex - 1] : null;
-
-  const nextBatchIdx = activeBatchIndex + loadedBatchesCount;
-  const hasMoreNextBatches = nextBatchIdx < episodeBatches.length;
-  const nextBatch = hasMoreNextBatches ? episodeBatches[nextBatchIdx] : null;
-
-  const handleLoadMoreEpisodes = useCallback(() => {
-    if (hasMoreNextBatches) {
-      const targetNum = nextBatch?.episodes[0]?.number;
-      setPendingFocusEpisodeNumber(targetNum ?? null);
-      setLoadedBatchesCount((prev) => prev + 1);
-    }
-  }, [hasMoreNextBatches, nextBatch]);
-
-  const handleLoadEarlierEpisodes = useCallback(() => {
-    if (hasEarlierBatches) {
-      const targetNum = prevBatch?.episodes[prevBatch.episodes.length - 1]?.number;
-      setPendingFocusEpisodeNumber(targetNum ?? null);
-      setSelectedBatchIndex((prev) => Math.max(0, prev - 1));
-      setLoadedBatchesCount((prev) => prev + 1);
-    }
-  }, [hasEarlierBatches, prevBatch]);
+    const batch = episodeBatches[activeBatchIndex];
+    return batch ? batch.episodes : [];
+  }, [episodeBatches, activeBatchIndex]);
 
   // Fetch Kitsu rich episode metadata (thumbnails, synopsis, airdate, duration)
   const currentBatchNumbers = useMemo(() => {
@@ -213,18 +206,21 @@ export const DetailScreen: React.FC = () => {
     });
   }, [router, animeId, selectedServerId, detail?.title, initialTitle]);
 
+  const playTarget = useMemo(() => {
+    void historyRevision;
+    const latest = animeId ? AppStorage.getLatestAnimeProgress(animeId) : undefined;
+    return resolveDetailPlayTarget(activeEpisodes, progressMap, latest);
+  }, [activeEpisodes, progressMap, animeId, historyRevision]);
+
   const handlePlayResumeOrFirst = useCallback(() => {
-    if (activeEpisodes.length === 0) return;
-    const latest = AppStorage.getLatestAnimeProgress(animeId);
-    if (latest) {
-      const ep = activeEpisodes.find((e) => e.number === latest.episodeNumber);
-      if (ep) {
-        handlePlayEpisode(ep);
-        return;
-      }
+    if (playTarget.episode) {
+      handlePlayEpisode(playTarget.episode);
+      return;
     }
-    handlePlayEpisode(activeEpisodes[0]);
-  }, [activeEpisodes, animeId, handlePlayEpisode]);
+    if (activeEpisodes.length > 0) {
+      handlePlayEpisode(activeEpisodes[0]);
+    }
+  }, [playTarget.episode, activeEpisodes, handlePlayEpisode]);
 
   const handleRestart = useCallback(() => {
     if (activeEpisodes.length === 0) return;
@@ -232,6 +228,14 @@ export const DetailScreen: React.FC = () => {
     AppStorage.removeContinueWatching(animeId);
     handlePlayEpisode(firstEp, true);
   }, [activeEpisodes, animeId, handlePlayEpisode]);
+
+  const handleConfirmRemoveProgress = useCallback(() => {
+    if (!animeId) return;
+    AppStorage.removeWatchHistoryItem(animeId);
+    AppStorage.removeContinueWatching(animeId);
+    setHistoryRevision((v) => v + 1);
+    setIsRemoveProgressConfirmOpen(false);
+  }, [animeId]);
 
   const handleEpisodeFocus = useCallback((episode: Episode) => {
     if (pendingFocusEpisodeNumber === episode.number) {
@@ -254,98 +258,62 @@ export const DetailScreen: React.FC = () => {
   const handleSelectServer = useCallback((serverId: string) => {
     setUserSelectedServerId(serverId);
     setSelectedBatchIndex(0);
-    setLoadedBatchesCount(1);
     setFocusedEpisode(null);
   }, []);
 
-  const handleSelectBatch = useCallback((idx: number) => {
+  const handleSelectBatch = useCallback((idx: number, focusEpisodeNumber?: number | null) => {
     setSelectedBatchIndex(idx);
-    setLoadedBatchesCount(1);
     setFocusedEpisode(null);
+    if (focusEpisodeNumber !== undefined) {
+      setPendingFocusEpisodeNumber(focusEpisodeNumber);
+    }
   }, []);
 
   const handleBack = useCallback(() => {
-    router.back();
-  }, [router]);
+    if (isRemoveProgressConfirmOpen) {
+      setIsRemoveProgressConfirmOpen(false);
+      return;
+    }
+    if (isCoverModalOpen) {
+      setIsCoverModalOpen(false);
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }, [isRemoveProgressConfirmOpen, isCoverModalOpen, router]);
 
-  if (isDetailLoading || (isFetching && !detail)) {
+  if (!detail && (isDetailLoading || isFetching)) {
     return (
-      <TVScreen key="detail-loading" onBack={handleBack} style={styles.loadingScreenContainer}>
-        <View style={styles.loadingHeader}>
-          <TVFocusable
-            autoFocus
-            onSelect={() => router.back()}
-            style={styles.backButton}
-            focusedStyle={styles.backButtonFocused}
-          >
-            {({ isFocused }) => (
-              <View style={styles.iconButtonInner}>
-                <ArrowLeft
-                  size={22}
-                  color={
-                    isFocused ? theme.colors.focusRing : theme.colors.text
-                  }
-                  weight="bold"
-                />
-              </View>
-            )}
-          </TVFocusable>
-        </View>
-        <View style={styles.centerLoadingContent}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>Caricamento dettagli...</Text>
-        </View>
+      <TVScreen key="detail-screen-root" onBack={handleBack}>
+        {/* key="detail-loading" onBack={handleBack} style={styles.centerContainer} */}
+        <DetailScreenSkeleton initialTitle={initialTitle} />
       </TVScreen>
     );
   }
 
   if (isError || !detail) {
     return (
-      <TVScreen key="detail-error" onBack={handleBack} style={styles.centerContainer}>
+      <TVScreen key="detail-screen-root" onBack={handleBack} style={styles.centerContainer}>
         <Text style={styles.errorTitle}>Errore di caricamento</Text>
         <Text style={styles.errorSubtitle}>
           {animeId
             ? "Impossibile recuperare i dettagli per questo anime."
             : "Nessun identificativo anime specificato."}
         </Text>
-        <SpatialNavigationView
-          direction="horizontal"
-          style={styles.errorActionsRow}
-        >
+        <SpatialNavigationView direction="horizontal" style={styles.errorActionsRow}>
           {Boolean(animeId) && (
-            <TVFocusable
-              autoFocus
-              onSelect={() => {
-                void refetch();
-              }}
-              style={styles.retryButton}
-            >
+            <TVFocusable autoFocus onSelect={() => { void refetch(); }} style={styles.retryButton}>
               {({ isFocused }) => (
-                <Text
-                  style={[
-                    styles.retryText,
-                    isFocused && styles.retryTextFocused,
-                  ]}
-                >
-                  Riprova
-                </Text>
+                <Text style={[styles.retryText, isFocused && styles.retryTextFocused]}>Riprova</Text>
               )}
             </TVFocusable>
           )}
-          <TVFocusable
-            autoFocus={!animeId}
-            onSelect={() => router.back()}
-            style={styles.errorBackButton}
-          >
+          <TVFocusable autoFocus={!animeId} onSelect={() => router.back()} style={styles.errorBackButton}>
             {({ isFocused }) => (
-              <Text
-                style={[
-                  styles.errorBackText,
-                  isFocused && styles.errorBackTextFocused,
-                ]}
-              >
-                Torna Indietro
-              </Text>
+              <Text style={[styles.errorBackText, isFocused && styles.errorBackTextFocused]}>Torna Indietro</Text>
             )}
           </TVFocusable>
         </SpatialNavigationView>
@@ -354,35 +322,9 @@ export const DetailScreen: React.FC = () => {
   }
 
   // Derived metadata
-  const title = detail.title || initialTitle;
-  const romajiTitle = aniListData?.title?.romaji;
-  const backdropUrl =
-    aniListData?.bannerImage || detail.banner || detail.thumbnail;
-  const posterUrl =
-    aniListData?.coverImage?.large ||
-    aniListData?.coverImage?.extraLarge ||
-    detail.thumbnail;
-  const score = aniListData?.averageScore
-    ? `${(aniListData.averageScore / 10).toFixed(1)}`
-    : detail.rating || detail.score
-      ? `${detail.rating || detail.score}`
-      : null;
-  const studio =
-    detail.studio || aniListData?.studios?.[0] || "Studio Indipendente";
-  const year = detail.releaseYear || aniListData?.seasonYear;
-  const status = detail.status || aniListData?.status || "In corso";
-  const duration =
-    detail.duration ||
-    (aniListData?.duration ? `${aniListData.duration} min` : undefined);
-  const synopsis =
-    detail.synopsis ||
-    aniListData?.description?.replace(/<[^>]+>/g, "") ||
-    "Nessuna sinossi disponibile.";
-  const genres =
-    detail.genres && detail.genres.length > 0
-      ? detail.genres
-      : aniListData?.genres || [];
-  const servers: VideoServer[] = detail.servers || [];
+  const meta = deriveDetailHeroMetadata(detail, aniListData, initialTitle);
+  const { title, posterUrl, servers, externalLinks } = meta;
+  const backdropUrl = tmdbBackdropUrl || meta.backdropUrl;
 
   const focusedEpisodeMeta = focusedEpisode
     ? episodeMetadataMap[focusedEpisode.number]
@@ -392,7 +334,7 @@ export const DetailScreen: React.FC = () => {
     : undefined;
 
   return (
-    <TVScreen key={`detail-${detail.id || animeId}`} onBack={handleBack}>
+    <TVScreen key="detail-screen-root" onBack={handleBack}>
       {/* Immersive Dimmed Fullscreen Backdrop */}
       {backdropUrl ? (
         <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
@@ -400,31 +342,15 @@ export const DetailScreen: React.FC = () => {
             source={{ uri: backdropUrl }}
             style={StyleSheet.absoluteFillObject}
             contentFit="cover"
-            cachePolicy="disk"
+            cachePolicy="memory-disk"
           />
           <LinearGradient
-            colors={
-              theme.name === "light"
-                ? [
-                    "rgba(255,255,255,0.4)",
-                    "rgba(255,255,255,0.85)",
-                    theme.colors.background,
-                  ]
-                : [
-                    "rgba(0,0,0,0.4)",
-                    "rgba(0,0,0,0.85)",
-                    theme.colors.background,
-                  ]
-            }
-            locations={[0, 0.4, 0.95]}
+            colors={backdropColors.vertical}
+            locations={BACKDROP_GRADIENT_LOCATIONS}
             style={StyleSheet.absoluteFillObject}
           />
           <LinearGradient
-            colors={
-              theme.name === "light"
-                ? ["rgba(255,255,255,0.95)", "rgba(255,255,255,0.8)", "rgba(255,255,255,0.3)"]
-                : ["rgba(0,0,0,0.95)", "rgba(0,0,0,0.8)", "rgba(0,0,0,0.3)"]
-            }
+            colors={backdropColors.horizontal}
             start={{ x: 0, y: 0 }}
             end={{ x: 0.7, y: 0 }}
             style={StyleSheet.absoluteFillObject}
@@ -437,32 +363,60 @@ export const DetailScreen: React.FC = () => {
         {/* LEFT PANEL: Hero, Locandina & Metadata */}
         <DetailHeroPanel
           scrollRef={leftScrollRef}
+          malId={detail.malId}
           title={title}
-          romajiTitle={romajiTitle}
+          romajiTitle={meta.romajiTitle}
           backdropUrl={backdropUrl}
           posterUrl={posterUrl}
-          score={score}
-          status={status}
-          year={year}
-          studio={studio}
-          duration={duration}
+          audio={detail.audio}
+          rating={detail.rating}
+          score={meta.score}
+          status={meta.status}
+          releaseDate={detail.releaseDate}
+          year={meta.year}
+          studio={meta.studio}
+          studios={meta.studios}
+          duration={meta.duration}
+          episodesCount={activeEpisodes.length}
+          totalEpisodes={detail.totalEpisodes ?? aniListData?.episodes}
           nextEpisode={detail.nextEpisode}
-          genres={genres}
-          synopsis={synopsis}
+          genres={meta.genres}
+          synopsis={meta.synopsis}
           focusedEpisode={focusedEpisode}
           focusedEpisodeMeta={focusedEpisodeMeta}
           focusedEpProgress={focusedEpProgress}
           isFav={isFav}
           hasEpisodes={hasEpisodes}
+          hasProgress={hasProgress}
+          playTargetEpisodeNumber={playTarget.episode?.number ?? null}
+          hasStartedWatching={playTarget.hasStartedWatching}
           onBack={handleBack}
           onClearFocusedEpisode={handleClearFocusedEpisode}
           onToggleFavorite={handleToggleFavorite}
           onPlay={handlePlayResumeOrFirst}
           onRestart={handleRestart}
+          onRemoveProgress={() => setIsRemoveProgressConfirmOpen(true)}
+          onOpenCover={() => setIsCoverModalOpen(true)}
+          trailerUrl={trailerUrl}
+          onOpenTrailer={handleOpenTrailer}
+          onOpenMal={() =>
+            void openExternalWithNotice(
+              externalLinks.malUrl,
+              "Nessun browser disponibile per aprire MyAnimeList.",
+            )
+          }
+          onOpenAnilist={() =>
+            void openExternalWithNotice(
+              externalLinks.anilistUrl,
+              "Nessun browser disponibile per aprire AniList.",
+            )
+          }
+          trailerNotice={trailerNotice}
         />
 
         {/* RIGHT PANEL: Server Selector, Batches & Episodes */}
         <DetailEpisodesGrid
+          isLoading={isDetailLoading || (isFetching && !hasEpisodes)}
           activeEpisodes={activeEpisodes}
           displayedEpisodes={displayedEpisodes}
           servers={servers}
@@ -471,13 +425,6 @@ export const DetailScreen: React.FC = () => {
           episodeBatches={episodeBatches}
           activeBatchIndex={activeBatchIndex}
           onSelectBatch={handleSelectBatch}
-          loadedBatchesCount={loadedBatchesCount}
-          hasEarlierBatches={hasEarlierBatches}
-          prevBatch={prevBatch}
-          onLoadEarlierEpisodes={handleLoadEarlierEpisodes}
-          hasMoreNextBatches={hasMoreNextBatches}
-          nextBatch={nextBatch}
-          onLoadMoreEpisodes={handleLoadMoreEpisodes}
           progressMap={progressMap}
           episodeMetadataMap={episodeMetadataMap}
           backdropUrl={backdropUrl}
@@ -488,6 +435,26 @@ export const DetailScreen: React.FC = () => {
           onClearFocusedEpisode={handleClearFocusedEpisode}
         />
       </SpatialNavigationView>
+
+      {/* Fullscreen Cover Modal */}
+      <DetailCoverModal
+        visible={isCoverModalOpen}
+        coverUrl={posterUrl || backdropUrl}
+        title={title}
+        onClose={() => setIsCoverModalOpen(false)}
+      />
+
+      {isRemoveProgressConfirmOpen && (
+        <TVConfirmModal
+          visible={isRemoveProgressConfirmOpen}
+          title="Rimuovi Cronologia Serie"
+          message={`Vuoi rimuovere "${title}" da Continua a Guardare e azzerare la cronologia di visione per questa serie?`}
+          confirmLabel="Rimuovi"
+          confirmVariant="danger"
+          onConfirm={handleConfirmRemoveProgress}
+          onCancel={() => setIsRemoveProgressConfirmOpen(false)}
+        />
+      )}
     </TVScreen>
   );
 };

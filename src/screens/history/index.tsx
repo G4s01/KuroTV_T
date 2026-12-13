@@ -8,16 +8,31 @@ import {
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
 import { Image } from 'expo-image';
-import { TVScreen, TVFocusable, ScreenHeader } from '@/components';
+import { TVScreen, TVFocusable, ScreenHeader, TVConfirmModal, TVEmptyState } from '@/components';
 import { AppStorage, WatchHistoryItem } from '@/services';
 import { formatWatchDateTime } from './helpers';
 
 export const HistoryScreen: React.FC = () => {
   const router = useRouter();
   const isScreenFocused = useIsFocused();
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => AppStorage.getWatchHistory());
   const [retentionDays, setRetentionDays] = useState<number>(() => AppStorage.getHistoryRetentionDays());
+  const [historyToRemove, setHistoryToRemove] = useState<WatchHistoryItem | null>(null);
+
+  useEffect(() => {
+    const syncHistory = () => {
+      setHistory(AppStorage.getWatchHistory());
+      setRetentionDays(AppStorage.getHistoryRetentionDays());
+    };
+    const unsubscribeStorage = AppStorage.addStorageListener(syncHistory);
+    const unsubscribeMutation = AppStorage.addMutationListener(syncHistory);
+    return () => {
+      unsubscribeStorage();
+      unsubscribeMutation();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isScreenFocused) return;
@@ -36,63 +51,68 @@ export const HistoryScreen: React.FC = () => {
         episodeId: item.episodeId,
         episodeNumber: String(item.episodeNumber),
         title: item.title,
+        ...(item.dataId ? { dataId: item.dataId } : {}),
+        ...(item.serverId ? { serverId: item.serverId } : {}),
       },
     });
   };
 
+  const handleConfirmRemoveHistory = () => {
+    if (!historyToRemove) return;
+    AppStorage.removeWatchHistoryItem(
+      historyToRemove.animeId,
+      historyToRemove.episodeId,
+      historyToRemove.episodeNumber,
+    );
+    setHistory(AppStorage.getWatchHistory());
+    setHistoryToRemove(null);
+  };
+
   return (
-    <TVScreen withSidebar>
+    <TVScreen
+      withSidebar
+      onBack={historyToRemove ? () => setHistoryToRemove(null) : undefined}
+    >
       <SpatialNavigationScrollView
         offsetFromStart={110}
         contentContainerStyle={styles.container}
       >
         <ScreenHeader
           title="Cronologia di Visione"
-          subtitle={`${history.length} episodi guardati di recente${
-            retentionDays > 0 ? ` • Cancellazione automatica dopo ${retentionDays} giorni` : ' • Conservazione illimitata'
-          }`}
+          subtitle={
+            retentionDays === -1
+              ? 'Cronologia disattivata nelle Impostazioni'
+              : `${history.length} episodi guardati di recente${
+                  retentionDays > 0
+                    ? ` • Cancellazione automatica dopo ${retentionDays} giorni`
+                    : ' • Conservazione illimitata'
+                }`
+          }
         />
 
         {history.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <ClockCounterClockwise size={64} color={theme.colors.border} weight="duotone" />
-            <Text style={styles.emptyTitle}>Nessuna cronologia</Text>
-            <Text style={styles.emptySubtitle}>
-              Gli episodi che guardi verranno mostrati qui con il loro indicatore di
-              avanzamento per consentirti di riprendere rapidamente la visione.
-            </Text>
-            <TVFocusable
-              autoFocus
-              onSelect={() => router.push('/')}
-              style={styles.emptyCta}
-            >
-              {({ isFocused }) => (
-                <View
-                  style={[
-                    styles.emptyCtaInner,
-                    isFocused && styles.emptyCtaInnerFocused,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.emptyCtaText,
-                      isFocused && styles.emptyCtaTextFocused,
-                    ]}
-                  >
-                    Esplora Catalogo
-                  </Text>
-                </View>
-              )}
-            </TVFocusable>
-          </View>
+          <TVEmptyState
+            key="history-empty"
+            icon={<ClockCounterClockwise size={52} color={theme.colors.border} weight="duotone" />}
+            title="Nessuna cronologia"
+            subtitle="Gli episodi che guardi verranno mostrati qui con il loro indicatore di avanzamento per consentirti di riprendere rapidamente la visione."
+            actionLabel="Esplora Catalogo"
+            onAction={() => router.push('/')}
+          />
         ) : (
-          <SpatialNavigationView direction="vertical" style={styles.list}>
+          <SpatialNavigationView
+            direction="vertical"
+            style={styles.list}
+            key="history-list"
+          >
             {history.map((item, index) => (
               <TVFocusable
                 key={`${item.animeId}-${item.episodeNumber}`}
                 autoFocus={index === 0}
                 onSelect={() => handleResume(item)}
+                onLongSelect={() => setHistoryToRemove(item)}
                 style={styles.card}
+                focusedStyle={styles.noOuterBorderFocused}
               >
                 {({ isFocused }) => (
                   <View
@@ -159,6 +179,18 @@ export const HistoryScreen: React.FC = () => {
           </SpatialNavigationView>
         )}
       </SpatialNavigationScrollView>
+
+      {historyToRemove && (
+        <TVConfirmModal
+          visible={Boolean(historyToRemove)}
+          title="Rimuovi dalla Cronologia"
+          message={`Vuoi rimuovere "${historyToRemove.title} (Ep. ${historyToRemove.episodeNumber})" dalla cronologia di visione?`}
+          confirmLabel="Rimuovi"
+          confirmVariant="danger"
+          onConfirm={handleConfirmRemoveHistory}
+          onCancel={() => setHistoryToRemove(null)}
+        />
+      )}
     </TVScreen>
   );
 };
@@ -169,58 +201,17 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.spacing.xl,
     paddingBottom: 60,
   },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 80,
-    gap: 12,
-  },
-  emptyTitle: {
-    color: theme.colors.text,
-    fontSize: theme.typography.subtitle.fontSize,
-    fontWeight: 'bold',
-    textTransform: 'uppercase',
-  },
-  emptySubtitle: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.body.fontSize,
-    textAlign: 'center',
-    maxWidth: 500,
-    lineHeight: 24,
-    textTransform: 'uppercase',
-  },
-  emptyCta: {
-    marginTop: theme.spacing.lg,
-  },
-  emptyCtaInner: {
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: 14,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 2,
-    borderColor: theme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyCtaInnerFocused: {
-    backgroundColor: theme.colors.focusCard,
-    borderColor: theme.colors.focusRing,
-    borderWidth: 2,
-  },
-  emptyCtaText: {
-    color: theme.colors.primary,
-    fontSize: 16,
-    fontWeight: 'bold',
-    textTransform: 'uppercase',
-  },
-  emptyCtaTextFocused: {
-    color: theme.colors.text,
-  },
   list: {
     gap: 12,
   },
   card: {
-    height: 86,
+    height: 66,
+    borderWidth: 0,
+    borderColor: 'transparent',
+  },
+  noOuterBorderFocused: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
   },
   cardInner: {
     flex: 1,
@@ -228,21 +219,23 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: 'center',
     backgroundColor: theme.colors.card,
     borderRadius: theme.radius.md,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderWidth: 2,
     borderColor: 'transparent',
-    gap: 16,
+    gap: 14,
   },
   cardInnerFocused: {
     backgroundColor: theme.colors.focusCard,
     borderColor: theme.colors.focusRing,
   },
   thumbnailContainer: {
-    width: 90,
-    height: 58,
+    width: 74,
+    height: 46,
     borderRadius: theme.radius.sm,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
   },
   thumbnail: {
     width: '100%',
@@ -251,11 +244,12 @@ const styles = StyleSheet.create((theme) => ({
   info: {
     flex: 1,
     justifyContent: 'center',
-    gap: 4,
+    gap: 2,
   },
   animeTitle: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.text,
-    fontSize: 16,
+    fontSize: 13,
     fontWeight: 'bold',
     textTransform: 'uppercase',
   },
@@ -273,13 +267,15 @@ const styles = StyleSheet.create((theme) => ({
     gap: 4,
   },
   dateText: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.textSecondary,
-    fontSize: 12,
+    fontSize: 10,
     textTransform: 'uppercase',
   },
   episodeText: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
     textTransform: 'uppercase',
   },
   progressBarContainer: {
@@ -287,8 +283,8 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: 2,
     overflow: 'hidden',
-    marginTop: 4,
-    width: 200,
+    marginTop: 2,
+    width: 150,
   },
   progressBarFill: {
     height: '100%',

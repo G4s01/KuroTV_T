@@ -42,4 +42,4 @@
 - **Tier 2 (Boundary & Corner Cases)**: ≥5 test cases per feature (25+ tests total).
 - **Tier 3 (Cross-Feature Interactions)**: Pairwise interaction tests across Navigation, Theming, Data, and Layout (5+ tests).
 - **Tier 4 (Real-World Scenarios)**: 5 realistic end-to-end user workflow simulations.
-- **Total Minimum Target**: ~60+ requirement-driven test cases augmenting existing 133 unit tests.
+- **Total Target**: 558 tests total across modular screen contracts, unit, parser, service, theme, player drawer optimization, AniSkip, Cloudflare Worker, and requirement-driven test suites (100% passing across 147 suites).

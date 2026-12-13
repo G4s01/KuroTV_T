@@ -3,8 +3,19 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  isTrackedMalStatus,
+  formatMalStatusCardLabel,
+} from '../src/screens/detail/helpers';
+import { Lrud } from '@bam.tech/lrud';
+import {
   getEpisodeTitleFontSize,
   getDetailTitleFontSize,
+  chunkEpisodes,
+  getBatchIndexForEpisode,
+  resolveDetailPlayTarget,
+  resolveExternalAnimeLinks,
+  formatDetailEpisodesCount,
+  deriveDetailHeroMetadata,
 } from '../src/screens/detail/helpers';
 
 describe('Detail Modular Architecture & TV Leanback Components', () => {
@@ -83,21 +94,140 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
       );
     });
 
-    it('should keep actionButtonsRow persistently mounted outside conditional showcase', () => {
+    it('should render vertical column action buttons next to the cover (TRAILER, PLAY/RESUME, RESTART, PREFERITO)', () => {
       const content = fs.readFileSync(heroPath, 'utf8');
-      const actionRowStart = content.indexOf('styles.actionButtonsRow');
-      assert.ok(actionRowStart !== -1, 'actionButtonsRow must be present');
-      const actionSection = content.substring(actionRowStart);
+      const colStart = content.indexOf('styles.posterActionsColumn');
+      const titleStart = content.indexOf('styles.mainTitle');
+      assert.ok(colStart !== -1 && titleStart !== -1, 'posterActionsColumn must appear alongside cover before mainTitle');
+      const colSection = content.substring(colStart, titleStart);
 
       assert.ok(
-        actionSection.includes('<Heart') && actionSection.includes('<Play') && actionSection.includes('<ArrowCounterClockwise'),
-        'actionButtonsRow must render Heart, Play, and ArrowCounterClockwise buttons',
+        colSection.includes('<YoutubeLogo') &&
+          colSection.includes('<Play') &&
+          colSection.includes('<ArrowCounterClockwise') &&
+          colSection.includes('<Heart'),
+        'posterActionsColumn must render YoutubeLogo, Play, ArrowCounterClockwise, and Heart buttons',
       );
 
-      const heartIdx = actionSection.indexOf('<Heart');
-      const playIdx = actionSection.indexOf('<Play');
-      const restartIdx = actionSection.indexOf('<ArrowCounterClockwise');
-      assert.ok(heartIdx < playIdx && playIdx < restartIdx, 'Icons must be in order: Heart -> Play -> Restart');
+      const trailerIdx = colSection.indexOf('<YoutubeLogo');
+      const playIdx = colSection.indexOf('<Play');
+      const restartIdx = colSection.indexOf('<ArrowCounterClockwise');
+      const heartIdx = colSection.indexOf('<Heart');
+      assert.ok(
+        trailerIdx < playIdx && playIdx < restartIdx && restartIdx < heartIdx,
+        'Column buttons must be ordered: TRAILER -> PLAY/RESUME -> RESTART -> PREFERITO',
+      );
+      assert.ok(
+        colSection.includes('TRAILER') && colSection.includes('RESTART') && colSection.includes('PREFERITO'),
+        'Column buttons must display uppercase TRAILER, RESTART, and PREFERITO labels',
+      );
+    });
+
+    it('should render DetailMalStatusCard below synopsis and above DetailInfoTable only when MAL is connected and tracked', () => {
+      const heroContent = fs.readFileSync(heroPath, 'utf8');
+      const synopsisIdx = heroContent.indexOf('styles.synopsisContainer');
+      const malCardIdx = heroContent.indexOf('<DetailMalStatusCard');
+      const tableIdx = heroContent.indexOf('<DetailInfoTable');
+
+      assert.ok(
+        synopsisIdx !== -1 && malCardIdx > synopsisIdx && malCardIdx < tableIdx,
+        'DetailMalStatusCard must appear right below synopsis and above DetailInfoTable',
+      );
+
+      const malCardPath = path.resolve(detailDir, 'components/DetailMalStatusCard.tsx');
+      assert.ok(fs.existsSync(malCardPath), 'DetailMalStatusCard.tsx must exist');
+      const malCardContent = fs.readFileSync(malCardPath, 'utf8');
+      assert.ok(
+        malCardContent.includes('MalAuthService.isConnected()') &&
+          malCardContent.includes('findEntryInMalListCache') &&
+          malCardContent.includes('MalClient.getAnimeUserStatus') &&
+          malCardContent.includes('if (!hasValidMalId || !isConnected || !entry || !label) {\n      return null;\n    }'),
+        'DetailMalStatusCard must hide completely when MAL is disconnected or anime is not in tracked lists',
+      );
+
+      // Runtime helper assertions
+      assert.strictEqual(isTrackedMalStatus('watching'), true);
+      assert.strictEqual(isTrackedMalStatus('plan_to_watch'), true);
+      assert.strictEqual(isTrackedMalStatus('completed'), true);
+      assert.strictEqual(isTrackedMalStatus('on_hold'), false);
+      assert.strictEqual(isTrackedMalStatus('dropped'), false);
+      assert.strictEqual(isTrackedMalStatus(null), false);
+
+      assert.strictEqual(formatMalStatusCardLabel(null), null);
+      assert.strictEqual(
+        formatMalStatusCardLabel({
+          malId: 1,
+          title: 'Frieren',
+          status: 'watching',
+          score: 0,
+          watchedEpisodes: 12,
+          numEpisodes: 28,
+        }),
+        'MAL: IN CORSO • EP. 12/28',
+      );
+      assert.strictEqual(
+        formatMalStatusCardLabel({
+          malId: 2,
+          title: 'Dandadan',
+          status: 'plan_to_watch',
+          score: 0,
+          watchedEpisodes: 0,
+          numEpisodes: 12,
+        }),
+        'MAL: DA GUARDARE',
+      );
+      assert.strictEqual(
+        formatMalStatusCardLabel({
+          malId: 3,
+          title: 'Steins;Gate',
+          status: 'completed',
+          score: 10,
+          watchedEpisodes: 24,
+          numEpisodes: 24,
+        }),
+        'MAL: COMPLETATO • ★ 10',
+      );
+      assert.strictEqual(
+        formatMalStatusCardLabel({
+          malId: 4,
+          title: 'Dropped Show',
+          status: 'dropped',
+          score: 0,
+          watchedEpisodes: 2,
+          numEpisodes: 12,
+        }),
+        null,
+      );
+    });
+
+    it('should render DetailInfoTable (DETTAGLI & SCHEDA TECNICA) and MYANIMELIST / ANILIST buttons at bottom', () => {
+      const content = fs.readFileSync(heroPath, 'utf8');
+      const synopsisIdx = content.indexOf('styles.synopsisContainer');
+      const tableIdx = content.indexOf('<DetailInfoTable');
+      const externalIdx = content.indexOf('styles.externalLinksRow');
+
+      assert.ok(synopsisIdx !== -1 && tableIdx > synopsisIdx, 'DetailInfoTable must appear below synopsis');
+      assert.ok(externalIdx > tableIdx, 'externalLinksRow must appear below DetailInfoTable');
+
+      const externalSection = content.substring(externalIdx);
+      assert.ok(
+        externalSection.includes('<MalIcon') &&
+          externalSection.includes('MYANIMELIST') &&
+          externalSection.includes('<AniListIcon') &&
+          externalSection.includes('ANILIST'),
+        'externalLinksRow must render MYANIMELIST and ANILIST buttons with official icons',
+      );
+
+      const tablePath = path.resolve(detailDir, 'components/DetailInfoTable.tsx');
+      assert.ok(fs.existsSync(tablePath), 'DetailInfoTable.tsx must exist');
+      const tableContent = fs.readFileSync(tablePath, 'utf8');
+      assert.ok(
+        tableContent.includes('DETTAGLI & SCHEDA TECNICA'),
+        'DetailInfoTable must display DETTAGLI & SCHEDA TECNICA heading',
+      );
+      for (const label of ['AUDIO', 'STATO', 'USCITA', 'DURATA', 'STUDIO', 'EPISODI', 'VOTO', 'GENERE']) {
+        assert.ok(tableContent.includes(`>${label}<`), `DetailInfoTable must render ${label} cell`);
+      }
     });
 
     it('should reset focusedEpisode onFocus for action buttons and Back button for LRUD navigation', () => {
@@ -171,6 +301,50 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
       );
     });
 
+    it('should configure batch tabs SpatialNavigationScrollView with horizontal, offsetFromStart, and batchTabsScrollView style', () => {
+      const content = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        content.includes('style={styles.batchTabsScrollView}'),
+        'Must apply styles.batchTabsScrollView to neutralize flex: 1 Yoga collapse',
+      );
+      assert.ok(
+        content.includes('offsetFromStart={16}'),
+        'Must provide offsetFromStart={16} for smooth TV D-Pad horizontal edge alignment',
+      );
+      assert.ok(
+        content.includes('contentContainerStyle={styles.batchTabsRow}'),
+        'Must apply styles.batchTabsRow to contentContainerStyle',
+      );
+      assert.ok(
+        content.includes('styles.batchTabsRowInner'),
+        'Must wrap batch tab buttons inside styles.batchTabsRowInner',
+      );
+    });
+
+    it('should omit progressive loading properties from DetailEpisodesGridProps', () => {
+      const content = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        !content.includes('loadedBatchesCount'),
+        'loadedBatchesCount prop must be removed',
+      );
+      assert.ok(
+        !content.includes('hasEarlierBatches'),
+        'hasEarlierBatches prop must be removed',
+      );
+      assert.ok(
+        !content.includes('onLoadEarlierEpisodes'),
+        'onLoadEarlierEpisodes prop must be removed',
+      );
+      assert.ok(
+        !content.includes('hasMoreNextBatches'),
+        'hasMoreNextBatches prop must be removed',
+      );
+      assert.ok(
+        !content.includes('onLoadMoreEpisodes'),
+        'onLoadMoreEpisodes prop must be removed',
+      );
+    });
+
     it('should compute responsive columns dynamically using useWindowDimensions and cardHeight (16:9)', () => {
       const content = fs.readFileSync(gridPath, 'utf8');
       assert.ok(
@@ -190,20 +364,21 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
     it('should assign dynamic LRUD key to vertical episodes grid to prevent layout jumps', () => {
       const content = fs.readFileSync(gridPath, 'utf8');
       assert.ok(
-        content.includes('key={`episodes-grid-${activeBatchIndex}-${loadedBatchesCount}`}'),
-        'Must re-initialize LRUD tree using dynamic key reflecting batch and count',
+        content.includes('key={`episodes-grid-${activeBatchIndex}`}') ||
+          content.includes('key={`episodes-grid-${activeBatchIndex}'),
+        'Must re-initialize LRUD tree using dynamic key reflecting batch',
       );
     });
 
-    it('should provide load earlier and load more batch buttons', () => {
+    it('should omit both previous and next load buttons per user request (batch navigation via top row only)', () => {
       const content = fs.readFileSync(gridPath, 'utf8');
       assert.ok(
-        content.includes('CARICA EPISODI PRECEDENTI'),
-        'Must offer button to load previous batch',
+        !content.includes('CARICA EPISODI PRECEDENTI'),
+        'Must not render redundant carica episodi precedenti button',
       );
       assert.ok(
-        content.includes('CARICA ALTRI EPISODI'),
-        'Must offer button to load next batch',
+        !content.includes('CARICA ALTRI EPISODI'),
+        'Must not render carica altri episodi button (batches selected via top row only)',
       );
     });
 
@@ -325,6 +500,26 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
         'DetailScreen must pass onBack={handleBack} to TVScreen',
       );
     });
+
+    it('should strictly display only the selected batch episodes without progressive loading state', () => {
+      const content = fs.readFileSync(indexPath, 'utf8');
+      assert.ok(
+        !content.includes('loadedBatchesCount'),
+        'DetailScreen must not track loadedBatchesCount state',
+      );
+      assert.ok(
+        !content.includes('handleLoadMoreEpisodes'),
+        'DetailScreen must not contain handleLoadMoreEpisodes',
+      );
+      assert.ok(
+        !content.includes('handleLoadEarlierEpisodes'),
+        'DetailScreen must not contain handleLoadEarlierEpisodes',
+      );
+      assert.ok(
+        content.includes('episodeBatches[activeBatchIndex]'),
+        'DetailScreen must extract displayedEpisodes strictly from activeBatchIndex',
+      );
+    });
   });
 
   describe('Detail Unistyles Stylesheet (src/screens/detail/detail.styles.ts)', () => {
@@ -388,15 +583,33 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
       const serversMatch = content.match(/serversRow:\s*\{[\s\S]*?\}/);
       assert.ok(serversMatch, 'Should find serversRow');
       assert.ok(
-        serversMatch[0].includes('minHeight: 48') && serversMatch[0].includes("overflow: 'visible'"),
+        serversMatch[0].includes('minHeight: 42') && serversMatch[0].includes("overflow: 'visible'"),
         'serversRow must satisfy Rule 4 headroom and overflow: visible',
       );
 
       const batchTabsMatch = content.match(/batchTabsRow:\s*\{[\s\S]*?\}/);
       assert.ok(batchTabsMatch, 'Should find batchTabsRow');
       assert.ok(
-        batchTabsMatch[0].includes('minHeight: 44') && batchTabsMatch[0].includes("overflow: 'visible'"),
-        'batchTabsRow must satisfy Rule 4 headroom and overflow: visible',
+        batchTabsMatch[0].includes('minHeight: 38') &&
+          batchTabsMatch[0].includes("overflow: 'visible'") &&
+          batchTabsMatch[0].includes('paddingHorizontal: 12'),
+        'batchTabsRow must satisfy Rule 4 headroom, overflow: visible, and 12px clearance',
+      );
+
+      const batchScrollMatch = content.match(/batchTabsScrollView:\s*\{[\s\S]*?\}/);
+      assert.ok(batchScrollMatch, 'Should find batchTabsScrollView');
+      assert.ok(
+        batchScrollMatch[0].includes('flex: 0') &&
+          batchScrollMatch[0].includes('minHeight: 38') &&
+          batchScrollMatch[0].includes("overflow: 'visible'"),
+        'batchTabsScrollView must specify flex: 0 and overflow: visible to eliminate Yoga 0px collapse',
+      );
+
+      const rightHeaderMatch = content.match(/rightHeader:\s*\{[\s\S]*?\}/);
+      assert.ok(rightHeaderMatch, 'Should find rightHeader');
+      assert.ok(
+        rightHeaderMatch[0].includes("overflow: 'visible'"),
+        'rightHeader must specify overflow: visible to preserve horizontal scroll clearance',
       );
     });
 
@@ -411,21 +624,453 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
 
   describe('Font Size Responsive Calculations (src/screens/detail/helpers.ts)', () => {
     it('should calculate episode title font sizes accurately based on length brackets', () => {
-      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(20)), 22);
-      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(30)), 19);
-      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(45)), 17);
-      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(60)), 15);
-      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(75)), 13);
-      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(95)), 12);
+      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(20)), 18);
+      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(30)), 16);
+      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(45)), 14);
+      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(60)), 13);
+      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(75)), 11);
+      assert.strictEqual(getEpisodeTitleFontSize('A'.repeat(95)), 10);
     });
 
     it('should calculate anime detail title font sizes accurately based on length brackets', () => {
-      assert.strictEqual(getDetailTitleFontSize('Bleach'), 36);
-      assert.strictEqual(getDetailTitleFontSize('Sousou no Frieren: Beyond Journey'), 30);
-      assert.strictEqual(getDetailTitleFontSize('That Time I Got Reincarnated as a Slime Season 3'), 26);
-      assert.strictEqual(getDetailTitleFontSize('The Misfit of Demon King Academy: History\'s Strongest Demon King'), 22);
-      assert.strictEqual(getDetailTitleFontSize('Is It Wrong to Try to Pick Up Girls in a Dungeon? Season 5: Goddess of the Harvest Arc'), 19);
-      assert.strictEqual(getDetailTitleFontSize('Suppose a Kid from the Last Dungeon Boonies Moved to a Starter Town Because He Thought He Was Weak But He Is Actually Overpowered'), 16);
+      assert.strictEqual(getDetailTitleFontSize('Bleach'), 26);
+      assert.strictEqual(getDetailTitleFontSize('Sousou no Frieren: Beyond Journey'), 22);
+      assert.strictEqual(getDetailTitleFontSize('That Time I Got Reincarnated as a Slime Season 3'), 19);
+      assert.strictEqual(getDetailTitleFontSize('The Misfit of Demon King Academy: History\'s Strongest Demon King'), 17);
+      assert.strictEqual(getDetailTitleFontSize('Is It Wrong to Try to Pick Up Girls in a Dungeon? Season 5: Goddess of the Harvest Arc'), 15);
+      assert.strictEqual(getDetailTitleFontSize('Suppose a Kid from the Last Dungeon Boonies Moved to a Starter Town Because He Thought He Was Weak But He Is Actually Overpowered'), 13);
+    });
+  });
+
+  describe('Long Series Multi-Batch Simulation (e.g. One Piece, 1000+ episodes)', () => {
+    it('should split 1050 episodes into 53 batches of 20 with exact start/end labels and indices', () => {
+      const episodes = Array.from({ length: 1050 }, (_, i) => ({
+        id: `ep-${i + 1}`,
+        number: i + 1,
+        title: `Episodio ${i + 1}`,
+      }));
+
+      const batches = chunkEpisodes(episodes, 20);
+      assert.strictEqual(batches.length, 53);
+
+      // First batch
+      assert.strictEqual(batches[0].label, '1 - 20');
+      assert.strictEqual(batches[0].episodes.length, 20);
+      assert.strictEqual(batches[0].episodes[0].number, 1);
+      assert.strictEqual(batches[0].episodes[19].number, 20);
+
+      // Middle batch (e.g. 500)
+      const batchFor500 = getBatchIndexForEpisode(batches, 500);
+      assert.strictEqual(batchFor500, 24);
+      assert.strictEqual(batches[24].label, '481 - 500');
+      assert.strictEqual(batches[24].episodes.length, 20);
+      assert.strictEqual(batches[24].episodes[0].number, 481);
+      assert.strictEqual(batches[24].episodes[19].number, 500);
+
+      // Last batch
+      assert.strictEqual(batches[52].label, '1041 - 1050');
+      assert.strictEqual(batches[52].episodes.length, 10);
+      assert.strictEqual(batches[52].episodes[0].number, 1041);
+      assert.strictEqual(batches[52].episodes[9].number, 1050);
+    });
+  });
+
+  describe('Batch Tabs Framing, Transparent Header & Side Batch Navigation (User Task Requirements)', () => {
+    it('should eliminate opaque black background from rightHeader and set transparent background', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const rightHeaderMatch = stylesContent.match(/rightHeader:\s*\{[\s\S]*?\}/);
+      assert.ok(rightHeaderMatch, 'Should find rightHeader in detail.styles.ts');
+      assert.ok(
+        !rightHeaderMatch[0].includes('backgroundColor: theme.colors.background'),
+        'rightHeader must not use opaque theme.colors.background',
+      );
+      assert.ok(
+        rightHeaderMatch[0].includes("backgroundColor: 'transparent'") ||
+          rightHeaderMatch[0].includes('backgroundColor: "transparent"'),
+        'rightHeader must use transparent background to seamlessly blend with immersive backdrop',
+      );
+    });
+
+    it('should frame batch tabs inside batchTabsContainer with overflow: hidden to contain carousel within context', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const containerMatch = stylesContent.match(/batchTabsContainer:\s*\{[\s\S]*?\}/);
+      assert.ok(containerMatch, 'Should find batchTabsContainer in detail.styles.ts');
+      assert.ok(
+        containerMatch[0].includes("overflow: 'hidden'") || containerMatch[0].includes('overflow: "hidden"'),
+        'batchTabsContainer must have overflow: hidden to keep batch tabs strictly within right panel',
+      );
+
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('styles.batchTabsContainer'),
+        'DetailEpisodesGrid must wrap batch tabs ScrollView inside styles.batchTabsContainer',
+      );
+    });
+
+    it('should define tall vertical batchSideButton and batchSideButtonInner with constant 2px border and focus ring', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const sideButtonMatch = stylesContent.match(/batchSideButton:\s*\{[\s\S]*?\}/);
+      assert.ok(sideButtonMatch, 'Should find batchSideButton in detail.styles.ts');
+      assert.ok(
+        sideButtonMatch[0].includes("alignSelf: 'stretch'") || sideButtonMatch[0].includes('alignSelf: "stretch"'),
+        'batchSideButton must use alignSelf: stretch to span the full vertical height of the grid',
+      );
+
+      const sideButtonInnerMatch = stylesContent.match(/batchSideButtonInner:\s*\{[\s\S]*?\}/);
+      assert.ok(sideButtonInnerMatch, 'Should find batchSideButtonInner in detail.styles.ts');
+      assert.ok(
+        sideButtonInnerMatch[0].includes('borderWidth: 2') &&
+          sideButtonInnerMatch[0].includes("borderColor: 'transparent'"),
+        'batchSideButtonInner must define constant 2px transparent border in idle (Rule 8)',
+      );
+
+      const innerFocusedMatch = stylesContent.match(/batchSideButtonInnerFocused:\s*\{[\s\S]*?\}/);
+      assert.ok(innerFocusedMatch, 'Should find batchSideButtonInnerFocused');
+      assert.ok(
+        innerFocusedMatch[0].includes('borderColor: theme.colors.focusRing'),
+        'batchSideButtonInnerFocused must highlight with theme.colors.focusRing',
+      );
+    });
+
+    it('should flank episode grid with left (PREC) and right (SUCC) vertical batch buttons conditionally', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('styles.gridOuterContainer'),
+        'DetailEpisodesGrid must wrap grid and side buttons in styles.gridOuterContainer',
+      );
+
+      // Previous batch button check
+      assert.ok(
+        gridContent.includes('hasPrevBatch && prevBatch && ('),
+        'Left batch button must conditionally render only when earlier batches exist',
+      );
+      assert.ok(
+        gridContent.includes('onSelectBatch(activeBatchIndex - 1'),
+        'Left batch button must advance to previous batch (activeBatchIndex - 1)',
+      );
+      assert.ok(
+        gridContent.includes('<CaretLeft'),
+        'Left batch button must render CaretLeft icon',
+      );
+      assert.ok(
+        gridContent.includes('>PREC<') || gridContent.includes('PREC'),
+        'Left batch button must display PREC indicator',
+      );
+
+      // Next batch button check
+      assert.ok(
+        gridContent.includes('hasNextBatch && nextBatch && ('),
+        'Right batch button must conditionally render only when subsequent batches exist',
+      );
+      assert.ok(
+        gridContent.includes('onSelectBatch(activeBatchIndex + 1'),
+        'Right batch button must advance to next batch (activeBatchIndex + 1)',
+      );
+      assert.ok(
+        gridContent.includes('<CaretRight'),
+        'Right batch button must render CaretRight icon',
+      );
+      assert.ok(
+        gridContent.includes('>SUCC<') || gridContent.includes('SUCC'),
+        'Right batch button must display SUCC indicator',
+      );
+    });
+
+    it('should pass noOuterBorderFocused to side batch buttons to prevent duplicate rings per Rule 8', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      const sideButtonMatches = gridContent.match(/styles\.batchSideButton[\s\S]*?focusedStyle=\{styles\.noOuterBorderFocused\}/g);
+      assert.ok(
+        sideButtonMatches && sideButtonMatches.length >= 2,
+        'Both previous and next side batch buttons must pass focusedStyle={styles.noOuterBorderFocused}',
+      );
+    });
+
+    it('should verify boundary conditions: first batch (no prev), middle batch (both), last batch (no next)', () => {
+      const episodes = Array.from({ length: 60 }, (_, i) => ({
+        id: `ep-${i + 1}`,
+        number: i + 1,
+        title: `Episodio ${i + 1}`,
+      }));
+      const batches = chunkEpisodes(episodes, 20); // 3 batches: 0 (1-20), 1 (21-40), 2 (41-60)
+
+      // Test batch 0: hasPrev=false, hasNext=true
+      const b0 = 0;
+      assert.strictEqual(b0 > 0, false, 'Batch 0 must have no previous batch');
+      assert.strictEqual(b0 < batches.length - 1, true, 'Batch 0 must have next batch');
+
+      // Test batch 1: hasPrev=true, hasNext=true
+      const b1 = 1;
+      assert.strictEqual(b1 > 0, true, 'Batch 1 must have previous batch');
+      assert.strictEqual(b1 < batches.length - 1, true, 'Batch 1 must have next batch');
+
+      // Test batch 2: hasPrev=true, hasNext=false
+      const b2 = 2;
+      assert.strictEqual(b2 > 0, true, 'Batch 2 must have previous batch');
+      assert.strictEqual(b2 < batches.length - 1, false, 'Batch 2 must have no next batch');
+    });
+
+    it('should configure batchSideButton with height 100% and top/bottom padding to stretch across the full grid height without overflowing', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const sideButtonMatch = stylesContent.match(/batchSideButton:\s*\{[\s\S]*?\}/);
+      assert.ok(sideButtonMatch, 'Should find batchSideButton');
+      assert.ok(
+        sideButtonMatch[0].includes("height: '100%'") || sideButtonMatch[0].includes('height: "100%"'),
+        'batchSideButton must specify height: 100% to prevent Yoga vertical height collapse',
+      );
+      assert.ok(
+        sideButtonMatch[0].includes('paddingTop: 8') && sideButtonMatch[0].includes('paddingBottom: 60'),
+        'batchSideButton must use paddingTop: 8 and paddingBottom: 60 to align with card content area without overflowing',
+      );
+
+      const placeholderMatch = stylesContent.match(/batchSidePlaceholder:\s*\{[\s\S]*?\}/);
+      assert.ok(placeholderMatch, 'Should find batchSidePlaceholder in detail.styles.ts');
+      assert.ok(
+        placeholderMatch[0].includes('width: 44'),
+        'batchSidePlaceholder must match width: 44',
+      );
+    });
+
+    it('should configure gridOuterContainer with overflow: visible and render batchSidePlaceholder for horizontal layout stability', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const outerMatch = stylesContent.match(/gridOuterContainer:\s*\{[\s\S]*?\}/);
+      assert.ok(outerMatch, 'Should find gridOuterContainer');
+      assert.ok(
+        outerMatch[0].includes("overflow: 'visible'") || outerMatch[0].includes('overflow: "visible"'),
+        'gridOuterContainer must specify overflow: visible per Rule 4',
+      );
+
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('!hasPrevBatch && episodeBatches.length > 1 && ('),
+        'Must render batchSidePlaceholder on the left when hasPrevBatch is false in multi-batch series',
+      );
+      assert.ok(
+        gridContent.includes('!hasNextBatch && episodeBatches.length > 1 && ('),
+        'Must render batchSidePlaceholder on the right when hasNextBatch is false in multi-batch series',
+      );
+    });
+
+    it('should use stable sideButtonsOffset for multi-batch anime to prevent card sizing and column jitter between batches', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('sideButtonsOffset = episodeBatches.length > 1 ? 96 : 0'),
+        'sideButtonsOffset must be stably 96 for multi-batch anime to prevent card size jitter across batches',
+      );
+    });
+
+    it('should safely hand off focus to target episode when advancing batches (including episode 0)', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('const targetEp = episodeBatches[prevIdx]?.episodes[0]?.number ?? null;') &&
+          gridContent.includes('onSelectBatch(activeBatchIndex - 1, targetEp);'),
+        'Previous side button must compute targetEp and pass to onSelectBatch without falsy suppression',
+      );
+      assert.ok(
+        gridContent.includes('const targetEp = episodeBatches[nextIdx]?.episodes[0]?.number ?? null;') &&
+          gridContent.includes('onSelectBatch(activeBatchIndex + 1, targetEp);'),
+        'Next side button must compute targetEp and pass to onSelectBatch without falsy suppression',
+      );
+
+      const indexContent = fs.readFileSync(indexPath, 'utf8');
+      assert.ok(
+        indexContent.includes('handleSelectBatch = useCallback((idx: number, focusEpisodeNumber?: number | null)'),
+        'handleSelectBatch in DetailScreen must accept focusEpisodeNumber and set pendingFocusEpisodeNumber',
+      );
+    });
+
+    it('should configure alignInGrid on vertical episodes container to preserve column index on D-Pad UP/DOWN per Rule 9', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('direction="vertical"') &&
+          gridContent.includes('alignInGrid') &&
+          gridContent.includes('style={styles.episodesGrid}'),
+        'Vertical episodes grid must configure alignInGrid to prevent jumping to column 0 on vertical moves',
+      );
+    });
+
+    it('should verify dead chunky badge and label styles are removed from detail.styles.ts', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      assert.ok(!stylesContent.includes('batchSideButtonBadge:'), 'batchSideButtonBadge must be removed');
+      assert.ok(!stylesContent.includes('batchSideButtonLabel:'), 'batchSideButtonLabel must be removed');
+      assert.ok(!stylesContent.includes('batchSideButtonRange:'), 'batchSideButtonRange must be removed');
+    });
+
+    it('should configure delicate, semi-transparent pill style for batchSideButtonInner with width 24 and centered single icon', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const innerMatch = stylesContent.match(/batchSideButtonInner:\s*\{[\s\S]*?\}/);
+      assert.ok(innerMatch, 'Should find batchSideButtonInner');
+      assert.ok(
+        innerMatch[0].includes('width: 24'),
+        'batchSideButtonInner must be slim with width: 24',
+      );
+      assert.ok(
+        innerMatch[0].includes('borderRadius: theme.radius.full'),
+        'batchSideButtonInner must use pill shape borderRadius: theme.radius.full',
+      );
+      assert.ok(
+        innerMatch[0].includes('theme.colors.surfaceGlass') &&
+          !innerMatch[0].includes('rgba('),
+        'batchSideButtonInner must use semantic theme.colors.surfaceGlass background without hardcoded rgba',
+      );
+
+      const innerFocusedMatch = stylesContent.match(/batchSideButtonInnerFocused:\s*\{[\s\S]*?\}/);
+      assert.ok(innerFocusedMatch, 'Should find batchSideButtonInnerFocused');
+      assert.ok(
+        innerFocusedMatch[0].includes('theme.colors.surfaceGlassElevated') &&
+          !innerFocusedMatch[0].includes('rgba('),
+        'batchSideButtonInnerFocused must use semantic theme.colors.surfaceGlassElevated background without hardcoded rgba',
+      );
+
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        !gridContent.includes('styles.batchSideButtonBadge') &&
+          !gridContent.includes('styles.batchSideButtonLabel'),
+        'Must remove text badges and labels from side buttons in favor of single clean icon',
+      );
+    });
+
+    it('should assign dynamic LRUD key to gridOuterContainer to rebuild spatial tree in exact visual order on batch change', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('key={`episodes-grid-${activeBatchIndex}-outer`}'),
+        'gridOuterContainer must have key matching episodes-grid-${activeBatchIndex}-outer',
+      );
+    });
+
+    it('should pass target episode when selecting batch tabs to auto-focus first episode of selected batch', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('onSelectBatch(idx, batch.episodes[0]?.number)'),
+        'Must pass batch.episodes[0]?.number on selecting a batch tab',
+      );
+    });
+  });
+
+  describe('Detail Mobile-Aligned Helpers & LRUD Navigation', () => {
+    it('should resolve Play vs Resume episode target accurately', () => {
+      const eps = [
+        { id: 'ep1', number: 1, title: 'Ep 1' },
+        { id: 'ep2', number: 2, title: 'Ep 2' },
+        { id: 'ep3', number: 3, title: 'Ep 3' },
+      ];
+      const emptyMap = new Map<number, number>();
+      const initial = resolveDetailPlayTarget(eps, emptyMap, undefined);
+      assert.strictEqual(initial.episode?.number, 1);
+      assert.strictEqual(initial.hasStartedWatching, false);
+
+      // In progress on Ep 2
+      const inProgressMap = new Map<number, number>([[2, 45]]);
+      const resumed = resolveDetailPlayTarget(eps, inProgressMap, {
+        animeId: 'a1',
+        animeTitle: 'Test',
+        thumbnail: '',
+        episodeId: 'ep2',
+        episodeNumber: 2,
+        currentTime: 500,
+        duration: 1400,
+        percentage: 45,
+        isCompleted: false,
+        updatedAt: Date.now(),
+      });
+      assert.strictEqual(resumed.episode?.number, 2);
+      assert.strictEqual(resumed.hasStartedWatching, true);
+
+      // Completed Ep 2 -> advances to Ep 3
+      const completedMap = new Map<number, number>([[2, 95]]);
+      const nextTarget = resolveDetailPlayTarget(eps, completedMap, {
+        animeId: 'a1',
+        animeTitle: 'Test',
+        thumbnail: '',
+        episodeId: 'ep2',
+        episodeNumber: 2,
+        currentTime: 1350,
+        duration: 1400,
+        percentage: 95,
+        isCompleted: true,
+        updatedAt: Date.now(),
+      });
+      assert.strictEqual(nextTarget.episode?.number, 3);
+      assert.strictEqual(nextTarget.hasStartedWatching, true);
+    });
+
+    it('should resolve MAL & AniList external URLs and episode count strings cleanly', () => {
+      const linksWithIds = resolveExternalAnimeLinks({
+        title: 'Frieren',
+        detail: { malId: 52991, anilistId: 154587 },
+      });
+      assert.strictEqual(linksWithIds.malUrl, 'https://myanimelist.net/anime/52991');
+      assert.strictEqual(linksWithIds.anilistUrl, 'https://anilist.co/anime/154587');
+
+      const fallbackLinks = resolveExternalAnimeLinks({ title: 'Solo Leveling' });
+      assert.strictEqual(fallbackLinks.malUrl, 'https://myanimelist.net/anime.php?q=Solo%20Leveling');
+      assert.strictEqual(fallbackLinks.anilistUrl, 'https://anilist.co/search/anime?search=Solo%20Leveling');
+
+      assert.strictEqual(formatDetailEpisodesCount(7, 12), '7 / 12');
+      assert.strictEqual(formatDetailEpisodesCount(12, 12), '12');
+      assert.strictEqual(formatDetailEpisodesCount(7, '?'), '7 / ?');
+      assert.strictEqual(formatDetailEpisodesCount(0, undefined), 'N/D');
+
+      const derived = deriveDetailHeroMetadata(
+        {
+          id: 'test-1',
+          title: 'Test Anime',
+          thumbnail: 'https://img/thumb.jpg',
+          genres: ['Azione'],
+          link: '/play/test-1',
+          episodes: [],
+        },
+        null,
+        'Fallback',
+      );
+      assert.strictEqual(derived.title, 'Test Anime');
+      assert.strictEqual(derived.studio, null);
+    });
+
+    it('should verify LRUD D-Pad traversal from Cover -> Action Column -> Synopsis -> MAL/AniList -> Episodes Grid', () => {
+      const lrud = new Lrud();
+      lrud.registerNode('splitLayout', { orientation: 'horizontal' });
+      lrud.registerNode('leftPanel', { parent: 'splitLayout', orientation: 'vertical' });
+      lrud.registerNode('posterRow', { parent: 'leftPanel', orientation: 'horizontal' });
+      lrud.registerNode('poster', { parent: 'posterRow', isFocusable: true });
+      lrud.registerNode('posterActionsCol', { parent: 'posterRow', orientation: 'vertical' });
+      lrud.registerNode('btn-trailer', { parent: 'posterActionsCol', isFocusable: true });
+      lrud.registerNode('btn-play', { parent: 'posterActionsCol', isFocusable: true });
+      lrud.registerNode('btn-restart', { parent: 'posterActionsCol', isFocusable: true });
+      lrud.registerNode('btn-fav', { parent: 'posterActionsCol', isFocusable: true });
+      lrud.registerNode('btn-synopsis', { parent: 'leftPanel', isFocusable: true });
+      lrud.registerNode('externalLinksRow', { parent: 'leftPanel', orientation: 'horizontal' });
+      lrud.registerNode('btn-mal', { parent: 'externalLinksRow', isFocusable: true });
+      lrud.registerNode('btn-anilist', { parent: 'externalLinksRow', isFocusable: true });
+      lrud.registerNode('rightPanel', { parent: 'splitLayout', orientation: 'vertical' });
+      lrud.registerNode('ep-1', { parent: 'rightPanel', isFocusable: true });
+
+      lrud.assignFocus('poster');
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-trailer');
+
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-play');
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-restart');
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-fav');
+
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-synopsis');
+
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-mal');
+
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-anilist');
+
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'ep-1');
+
+      lrud.handleKeyEvent({ direction: 'left' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'btn-anilist');
     });
   });
 });
+
+

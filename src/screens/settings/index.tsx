@@ -1,562 +1,582 @@
-import React, { useState, useRef } from "react";
-import { View, Text } from "react-native";
-import { useRouter } from "expo-router";
-import { useUnistyles, UnistylesRuntime } from "react-native-unistyles";
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, ActivityIndicator } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useUnistyles } from 'react-native-unistyles';
 import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
-} from "react-tv-space-navigation";
-import { CheckCircle } from "phosphor-react-native";
-import { TVScreen, UpdateModal, ScreenHeader } from "@/components";
+} from 'react-tv-space-navigation';
 import {
-  AppearanceSection,
-  QualitySection,
-  MirrorSection,
-  SearchSection,
-  RetentionSection,
-  StorageSection,
-  UpdaterSection,
-} from "./components";
-import { styles } from "./settings.styles";
+  Palette,
+  FastForward,
+  CloudCheck,
+  BookmarkSimple,
+  Globe,
+  ClockCounterClockwise,
+  Info,
+  SignIn,
+  Users,
+  QrCode,
+  ArrowCircleUp,
+  CaretRight,
+} from 'phosphor-react-native';
+import { TVScreen, TVFocusable, ScreenHeader } from '@/components';
+import {
+  SettingsCategoryRow,
+  TvPairingModal,
+  SyncMasterLoginModal,
+  SyncProfileSwitcherModal,
+  useSettingsFeedback,
+} from './components';
+import { styles } from './settings.styles';
 import {
   AppStorage,
-  StorageKeys,
+  MalAuthService,
+  SyncManager,
   UpdaterService,
-  type UpdateManifest,
-  type PreferredQuality,
+  addMalDataListener,
+  addMalSettingsListener,
+  usePendingUpdate,
+  type AniSkipSettings,
   type HistoryRetentionDays,
-  type SearchMode,
-} from "@/services";
-import {
-  applyThemeColors,
-  applyCustomColors,
-  resetThemeToDefaults,
-  DEFAULT_OLED_COLORS,
-  DEFAULT_LIGHT_COLORS,
-  PIKACHU_DARK_COLORS,
-  PIKACHU_LIGHT_COLORS,
-  type ColorKey,
-  type ThemeColors,
-  oledTheme,
-  lightTheme,
-} from "@/theme";
+  type MalAuthStatus,
+  type SyncStatus,
+} from '@/services';
+
+export * from './pages';
+
+type HubQuickModal = 'pairing' | 'login' | 'profiles' | null;
+
+function formatRetentionPreview(days: HistoryRetentionDays): string {
+  if (days === -1) return 'OFF';
+  if (days === 0) return 'ILLIMITATA';
+  return `${days}GG`;
+}
+
+function resolveSourceDomainLabel(
+  tld: string,
+  customDomain?: string,
+): string {
+  if (customDomain) {
+    try {
+      const normalized = customDomain.startsWith('http')
+        ? customDomain
+        : `https://${customDomain}`;
+      return new URL(normalized).hostname;
+    } catch {
+      return customDomain;
+    }
+  }
+  return `animeworld.${tld || 'so'}`;
+}
 
 export const SettingsScreen: React.FC = () => {
   const router = useRouter();
   const { rt, theme } = useUnistyles();
   const currentTheme = rt.themeName;
-  const currentMode: "oled" | "light" =
-    currentTheme === "light" ? "light" : "oled";
 
   const [settings, setSettings] = useState(() => AppStorage.getSettings());
-  const [updateStatus, setUpdateStatus] = useState<string>("");
-  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
-  const [availableUpdate, setAvailableUpdate] = useState<UpdateManifest | null>(
-    null,
+  const [aniSkipSettings, setAniSkipSettings] = useState<AniSkipSettings>(() =>
+    AppStorage.getAniSkipSettings(),
   );
-  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
-  const [isCustomizing, setIsCustomizing] = useState<boolean>(false);
-  const [selectedRoleKey, setSelectedRoleKey] = useState<ColorKey>("primary");
-  const [editingColor, setEditingColor] = useState<{
-    key: ColorKey;
-    label: string;
-    currentColor: string;
-  } | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
-  const [customHexInput, setCustomHexInput] = useState<string | null>(null);
-  const [manifestUrl, setManifestUrl] = useState<string | undefined>(() =>
-    AppStorage.getUpdateManifestUrl(),
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    SyncManager.getStatus(),
   );
-  const [themeRevision, setThemeRevision] = useState<number>(0);
-  const hexInputRef = useRef<any>(null);
+  const [malStatus, setMalStatus] = useState<MalAuthStatus>(() =>
+    MalAuthService.getStatus(),
+  );
+  const [quickModal, setQuickModal] = useState<HubQuickModal>(null);
+  const { update: pendingUpdate } = usePendingUpdate();
+  const { feedbackMessage, showFeedback } = useSettingsFeedback(2500);
 
-  const getRoleColor = (key: ColorKey): string => {
-    const activeColors =
-      currentMode === "light" ? lightTheme.colors : oledTheme.colors;
-    return String(
-      activeColors[key] || theme.colors[key] || theme.colors.background,
-    ).toUpperCase();
-  };
+  const refreshHubSnapshot = useCallback(() => {
+    setSettings(AppStorage.getSettings());
+    setAniSkipSettings(AppStorage.getAniSkipSettings());
+    setSyncStatus(SyncManager.getStatus());
+    setMalStatus(MalAuthService.getStatus());
+  }, []);
 
-  const hexInputValue =
-    customHexInput !== null ? customHexInput : getRoleColor(selectedRoleKey);
+  useFocusEffect(
+    useCallback(() => {
+      refreshHubSnapshot();
+    }, [refreshHubSnapshot]),
+  );
+
+  useEffect(() => {
+    const unsubStorage = AppStorage.addStorageListener((updated) => {
+      setSettings(updated);
+      setAniSkipSettings(AppStorage.getAniSkipSettings());
+      setMalStatus(MalAuthService.getStatus());
+    });
+    const unsubSync = SyncManager.addSyncListener(setSyncStatus);
+    const unsubMalData = addMalDataListener(() => {
+      setMalStatus(MalAuthService.getStatus());
+    });
+    const unsubMalSettings = addMalSettingsListener(() => {
+      setMalStatus(MalAuthService.getStatus());
+    });
+
+    return () => {
+      unsubStorage();
+      unsubSync();
+      unsubMalData();
+      unsubMalSettings();
+    };
+  }, []);
 
   const handleBack = () => {
-    if (editingColor) {
-      setEditingColor(null);
+    if (quickModal) {
+      setQuickModal(null);
       return;
     }
-    if (isCustomizing) {
-      setCustomHexInput(null);
-      setIsCustomizing(false);
-      return;
+    router.replace('/');
+  };
+
+  // Dynamic live preview strings for Hub category rows
+  const themeFamily =
+    settings.themeFamily || (currentTheme === 'custom' ? 'custom' : 'default');
+  const appearanceSubtitle = (() => {
+    if (themeFamily === 'custom' || currentTheme === 'custom') {
+      return 'PERSONALIZZATO • 6 RUOLI COLORE';
     }
-    if (showUpdateModal) {
-      setShowUpdateModal(false);
-      return;
+    if (themeFamily === 'pikachu') {
+      const mode = (settings.pikachuMode || 'dark') === 'light' ? 'CHIARO' : 'SCURO';
+      return `PIKACHU • ${mode}`;
     }
-    router.replace("/");
-  };
-
-  const isPikachuColors =
-    currentMode === "light"
-      ? getRoleColor("primary") === PIKACHU_LIGHT_COLORS.primary &&
-        getRoleColor("focusCard") === PIKACHU_LIGHT_COLORS.focusCard
-      : getRoleColor("primary") === PIKACHU_DARK_COLORS.primary &&
-        getRoleColor("focusRing") === PIKACHU_DARK_COLORS.focusRing;
-
-  const isPikachuActive =
-    settings.themeFamily === "pikachu" ||
-    (!settings.themeFamily && isPikachuColors);
-  const pikachuMode: "dark" | "light" = settings.pikachuMode || "dark";
-
-  const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showFeedback = (msg: string) => {
-    if (feedbackTimeoutRef.current) {
-      clearTimeout(feedbackTimeoutRef.current);
+    if (themeFamily === 'orchid') {
+      const mode = (settings.orchidMode || 'dark') === 'light' ? 'ICY' : 'SCURO';
+      return `ORCHIDEA • ${mode}`;
     }
-    setFeedbackMessage(msg);
-    feedbackTimeoutRef.current = setTimeout(() => {
-      setFeedbackMessage(null);
-      feedbackTimeoutRef.current = null;
-    }, 2500);
-  };
-
-  const activateDefaultTheme = (themeName: "oled" | "light") => {
-    UnistylesRuntime.setTheme(themeName);
-    AppStorage.saveSettings({ themeFamily: 'default', themeMode: themeName });
-    setSettings((prev) => ({
-      ...prev,
-      themeFamily: 'default',
-      themeMode: themeName,
-    }));
-    const savedColors = AppStorage.getCustomColors(themeName);
-    if (savedColors && Object.keys(savedColors).length > 0) {
-      applyThemeColors(themeName, savedColors);
-      if (themeName === "oled") {
-        applyCustomColors(savedColors);
-      }
-    } else {
-      resetThemeToDefaults(themeName);
+    if (themeFamily === 'rainbow') {
+      const mode = (settings.rainbowMode || 'dark') === 'light' ? 'CHIARO' : 'SCURO';
+      return `RAINBOW • ${mode}`;
     }
-    setCustomHexInput(null);
-    setThemeRevision((r) => r + 1);
-    showFeedback(
-      isPikachuActive
-        ? `TEMA DEFAULT ATTIVATO: ${themeName === "oled" ? "OLED BLACK" : "PURE WHITE"}`
-        : `TEMA DEFAULT: ${themeName === "oled" ? "OLED BLACK" : "PURE WHITE"}`,
-    );
-  };
+    const baseMode =
+      currentTheme === 'light' || settings.themeMode === 'light'
+        ? 'PURE WHITE • CHIARO'
+        : 'OLED BLACK • SCURO';
+    return baseMode;
+  })();
 
-  const toggleTheme = (themeName: "oled" | "light") => {
-    activateDefaultTheme(themeName);
-  };
+  const aniSkipDur = aniSkipSettings.buttonDuration ?? 10;
+  const aniSkipLabel =
+    aniSkipSettings.mode === 'auto'
+      ? 'ANISKIP AUTOMATICO'
+      : aniSkipSettings.mode === 'manual'
+        ? `ANISKIP MANUALE (${aniSkipDur === 0 ? 'INTERA' : `${aniSkipDur}S`})`
+        : 'ANISKIP DISATTIVATO';
+  const playbackSubtitle = `${aniSkipLabel} • AUTOPLAY ${settings.autoplayNext ? 'ON' : 'OFF'}`;
 
-  const handleToggleDefaultTheme = () => {
-    if (isPikachuActive) {
-      const targetDefaultMode =
-        settings.themeMode === "light" ? "light" : "oled";
-      activateDefaultTheme(targetDefaultMode);
-    } else {
-      toggleTheme(currentMode === 'light' ? 'oled' : 'light');
-    }
-  };
+  const syncSubtitle = syncStatus.isConnected
+    ? `CONNESSO • ${(syncStatus.profileName || 'PRINCIPALE').toUpperCase()}`
+    : 'NON CONNESSO';
 
-  const activatePikachuTheme = (pMode: "dark" | "light") => {
-    const targetTheme = pMode === "light" ? "light" : "oled";
-    const colors =
-      pMode === "light" ? PIKACHU_LIGHT_COLORS : PIKACHU_DARK_COLORS;
-    UnistylesRuntime.setTheme(targetTheme);
-    applyThemeColors(targetTheme, colors);
-    if (targetTheme === "oled") {
-      applyCustomColors(colors);
-    }
-    AppStorage.saveSettings({
-      themeFamily: 'pikachu',
-      themeMode: targetTheme,
-      pikachuMode: pMode,
-    });
-    setSettings((prev) => ({
-      ...prev,
-      themeFamily: 'pikachu',
-      themeMode: targetTheme,
-      pikachuMode: pMode,
-    }));
-    setCustomHexInput(null);
-    setThemeRevision((r) => r + 1);
-    showFeedback(
-      !isPikachuActive
-        ? `TEMA PIKACHU ATTIVATO (${pMode === "light" ? "MODALITÀ CHIARA" : "MODALITÀ SCURA"})`
-        : `TEMA PIKACHU: ${pMode === "light" ? "MODALITÀ CHIARA" : "MODALITÀ SCURA"}`,
-    );
-  };
+  const malSubtitle = malStatus.isConnected
+    ? `CONNESSO • @${(malStatus.username || 'UTENTE').toUpperCase()}${
+        malStatus.isKuroSyncLinked
+          ? ` • ${(malStatus.kuroSyncProfileName || 'KUROSYNC').toUpperCase()}`
+          : ''
+      }`
+    : malStatus.isKuroSyncLinked
+      ? `NON CONNESSO • ${(malStatus.kuroSyncProfileName || 'PRINCIPALE').toUpperCase()}`
+      : 'NON CONNESSO • VIA KUROSYNC';
 
-  const handleTogglePikachuTheme = () => {
-    if (!isPikachuActive) {
-      const targetPikachuMode = settings.pikachuMode || "dark";
-      activatePikachuTheme(targetPikachuMode);
-    } else {
-      const currentPikachuMode = settings.pikachuMode || "dark";
-      const nextPikachuMode = currentPikachuMode === "light" ? "dark" : "light";
-      activatePikachuTheme(nextPikachuMode);
-    }
-  };
+  const sourceDomain = resolveSourceDomainLabel(
+    settings.tld,
+    settings.customDomain,
+  );
+  const sourceSubtitle = `${sourceDomain.toUpperCase()} • CONNESSO`;
 
-  const handleOpenColorModal = (
-    key: ColorKey,
-    label: string,
-    currentColor: string,
-  ) => {
-    setSelectedRoleKey(key);
-    setCustomHexInput(null);
-    setEditingColor({
-      key,
-      label,
-      currentColor,
-    });
-  };
+  const watchRetention = settings.historyRetentionDays ?? 90;
+  const searchRetention = settings.searchHistoryRetentionDays ?? 90;
+  const historySubtitle = `VISIONE: ${formatRetentionPreview(watchRetention)} • RICERCHE: ${formatRetentionPreview(searchRetention)}`;
 
-  const handleSaveCustomColor = (key: ColorKey, hex: string) => {
-    const clean = hex.trim().toUpperCase();
-    const updated: Partial<ThemeColors> = {
-      [key]: clean,
-      ...(key === "primary" ? { accent: clean, primaryHover: clean } : {}),
-      ...(key === "card" ? { surface: clean } : {}),
-    };
-    AppStorage.setCustomColors(currentMode, updated as Record<string, string>);
-    applyThemeColors(currentMode, updated);
-    if (currentMode === "oled") {
-      applyCustomColors(updated);
-    }
-    setCustomHexInput(null);
-    setThemeRevision((r) => r + 1);
-    showFeedback(`COLORE ${key.toUpperCase()} AGGIORNATO A ${clean}`);
-  };
+  const currentVersion = UpdaterService.getCurrentVersion();
+  const currentVersionCode = UpdaterService.getCurrentVersionCode();
+  const hasUpdateFound = Boolean(
+    pendingUpdate?.isUpdateAvailable && pendingUpdate?.manifest,
+  );
+  const aboutSubtitle = `V${currentVersion} (BUILD ${currentVersionCode}) • ${
+    hasUpdateFound ? 'AGGIORNAMENTO DISPONIBILE' : 'AGGIORNATA'
+  }`;
 
-  const handleResetRoleColor = (key: ColorKey) => {
-    const defaults =
-      currentMode === "light" ? DEFAULT_LIGHT_COLORS : DEFAULT_OLED_COLORS;
-    const defaultVal = defaults[key];
-    const updated: Partial<ThemeColors> = {
-      [key]: defaultVal,
-      ...(key === "primary"
-        ? { accent: defaultVal, primaryHover: defaultVal }
-        : {}),
-      ...(key === "card" ? { surface: defaultVal } : {}),
-    };
-    const current = { ...AppStorage.getCustomColors(currentMode) };
-    delete current[key];
-    if (key === "primary") {
-      delete current["accent"];
-      delete current["primaryHover"];
-    }
-    if (key === "card") {
-      delete current["surface"];
-    }
-    const storageKey =
-      currentMode === "light"
-        ? StorageKeys.CUSTOM_COLORS_LIGHT
-        : StorageKeys.CUSTOM_COLORS_OLED;
-    AppStorage.setObject(storageKey, current);
-    if (currentMode === "oled") {
-      AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, current);
-    }
-    applyThemeColors(currentMode, updated);
-    if (currentMode === "oled") {
-      applyCustomColors(updated);
-    }
-    setCustomHexInput(null);
-    setThemeRevision((r) => r + 1);
-    showFeedback(`RUOLO ${key.toUpperCase()} RIPRISTINA (${defaultVal})`);
-  };
+  const profileInitial =
+    (syncStatus.profileName || 'K').trim().charAt(0).toUpperCase() || 'K';
 
-  const handleResetCurrentThemeDefaults = () => {
-    if (isPikachuActive) {
-      const pMode = settings.pikachuMode || "dark";
-      activatePikachuTheme(pMode);
-      showFeedback(
-        `TEMA PIKACHU (${pMode === "light" ? "CHIARO" : "SCURO"}) RIPRISTINATO`,
-      );
-      return;
-    }
-    resetThemeToDefaults(currentMode);
-    AppStorage.resetCustomColors(currentMode);
-    setCustomHexInput(null);
-    setThemeRevision((r) => r + 1);
-    showFeedback(
-      `VALORI PREDEFINITI TEMA ${currentMode === "light" ? "CHIARO" : "SCURO"} RIPRISTINATI`,
-    );
-  };
-
-  const handleHexTextChange = (text: string) => {
-    let clean = text.toUpperCase().replace(/[^0-9A-F#]/g, "");
-    if (!clean.startsWith("#")) {
-      clean = `#${clean.replace(/#/g, "")}`;
-    }
-    if (clean.length > 7) {
-      clean = clean.slice(0, 7);
-    }
-    setCustomHexInput(clean);
-    if (/^#[0-9A-F]{6}$/i.test(clean)) {
-      handleSaveCustomColor(selectedRoleKey, clean);
-    }
-  };
-
-  const handleHexSubmit = () => {
-    let clean = hexInputValue.trim().toUpperCase();
-    if (!clean.startsWith("#")) {
-      clean = `#${clean}`;
-    }
-    if (/^#[0-9A-F]{3}$/i.test(clean)) {
-      clean = `#${clean[1]}${clean[1]}${clean[2]}${clean[2]}${clean[3]}${clean[3]}`;
-    }
-    if (/^#[0-9A-F]{6}$/i.test(clean)) {
-      handleSaveCustomColor(selectedRoleKey, clean);
-    } else {
-      setCustomHexInput(null);
-      showFeedback("CODICE HEX NON VALIDO");
-    }
-  };
-
-  const handleSelectQuality = (quality: PreferredQuality) => {
-    AppStorage.setPreferredQuality(quality);
-    setSettings((prev) => ({ ...prev, preferredQuality: quality }));
-    showFeedback(`Qualità preferita: ${quality.toUpperCase()}`);
-  };
-
-  const handleSelectTld = (tld: string) => {
-    AppStorage.setTld(tld);
-    setSettings((prev) => ({ ...prev, tld }));
-    showFeedback(`Dominio AnimeWorld aggiornato: .${tld}`);
-  };
-
-  const handleSelectCustomDomain = () => {
-    if (settings.customDomain) {
-      AppStorage.setCustomDomain(settings.customDomain);
-      setSettings((prev) => ({ ...prev, tld: settings.customDomain! }));
-      showFeedback(`Dominio personalizzato attivo: ${settings.customDomain}`);
-    }
-  };
-
-  const handleSaveCustomDomain = (cleanDomain: string) => {
-    AppStorage.setCustomDomain(cleanDomain);
-    setSettings((prev) => ({
-      ...prev,
-      customDomain: cleanDomain,
-      tld: cleanDomain,
-    }));
-    showFeedback(`ATTIVATO SU: ${cleanDomain}`);
-  };
-
-  const handleRemoveCustomDomain = () => {
-    AppStorage.removeCustomDomain();
-    setSettings((prev) => {
-      const next = { ...prev };
-      delete next.customDomain;
-      next.tld = "so";
-      return next;
-    });
-    showFeedback("Dominio personalizzato rimosso.");
-  };
-
-  const handleSelectRetention = (days: HistoryRetentionDays) => {
-    AppStorage.setHistoryRetentionDays(days);
-    setSettings((prev) => ({ ...prev, historyRetentionDays: days }));
-    showFeedback(
-      days === 0
-        ? "Conservazione cronologia: illimitata (nessuna scadenza)"
-        : `Cronologia: cancellazione automatica dopo ${days} giorni`,
-    );
-  };
-
-  const handleSelectSearchMode = (mode: SearchMode) => {
-    const updated = AppStorage.saveSettings({ searchMode: mode });
-    setSettings(updated);
-    showFeedback(
-      mode === "auto"
-        ? "Ricerca: Automatica con ritardo"
-        : "Ricerca: Manuale (avvio con tasto CERCA)",
-    );
-  };
-
-  const handleSelectSearchDebounce = (ms: number) => {
-    const updated = AppStorage.saveSettings({ searchDebounceMs: ms });
-    setSettings(updated);
-    showFeedback(`Ritardo pre-ricerca impostato a ${ms} ms`);
-  };
-
-  const handleSelectSearchMinChars = (chars: number) => {
-    const updated = AppStorage.saveSettings({ searchMinChars: chars });
-    setSettings(updated);
-    showFeedback(`Minimo lettere per ricerca: ${chars}`);
-  };
-
-  const handleClearHistory = () => {
-    AppStorage.clearWatchHistory();
-    showFeedback("Cronologia di visione cancellata con successo.");
-  };
-
-  const handleClearCache = () => {
-    AppStorage.clearCache();
-    showFeedback("Cache dell’applicazione svuotata con successo.");
-  };
-
-  const handleResetAppData = () => {
-    AppStorage.clearAll();
-    const defaultSettings = AppStorage.getSettings();
-    setSettings(defaultSettings);
-    resetThemeToDefaults("oled");
-    UnistylesRuntime.setTheme("oled");
-    setCustomHexInput(null);
-    setManifestUrl(undefined);
-    setThemeRevision((r) => r + 1);
-    showFeedback("Dati e impostazioni dell'app ripristinati.");
-  };
-
-  const handleSaveManifestUrl = (url: string) => {
-    const clean = url.trim();
-    if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-      showFeedback("URL MANIFEST NON VALIDO (DEVE INIZIARE CON HTTP:// O HTTPS://)");
-      return;
-    }
-    AppStorage.setUpdateManifestUrl(clean);
-    setManifestUrl(clean);
-    showFeedback("URL Manifest aggiornato con successo.");
-  };
-
-  const handleResetManifestUrl = () => {
-    AppStorage.remove(StorageKeys.UPDATE_MANIFEST_URL);
-    setManifestUrl(undefined);
-    showFeedback("URL Manifest ripristinato al default.");
-  };
-
-  const handleCheckUpdate = async () => {
-    setCheckingUpdate(true);
-    setUpdateStatus("Ricerca aggiornamenti in corso...");
-    const result = await UpdaterService.checkForUpdates();
-    setCheckingUpdate(false);
-    if (result.isUpdateAvailable && result.manifest) {
-      setUpdateStatus(
-        `Nuova versione disponibile: v${result.manifest.version} (Build ${result.manifest.versionCode})`,
-      );
-      setAvailableUpdate(result.manifest);
-    } else if (result.error) {
-      setUpdateStatus(`Errore verifica: ${result.error}`);
-    } else {
-      setUpdateStatus(
-        `KuroTV è aggiornato all’ultima versione (v${result.currentVersion})`,
-      );
-    }
+  const openQuickAccountModal = () => {
+    setQuickModal(syncStatus.isConnected ? 'profiles' : 'pairing');
   };
 
   return (
     <TVScreen withSidebar onBack={handleBack}>
-      {/* Floating HUD feedback toast - absolutely positioned to prevent layout shift */}
-      {feedbackMessage && (
+      {feedbackMessage ? (
         <View pointerEvents="none" style={styles.feedbackBanner}>
-          <CheckCircle size={20} color={theme.colors.success} weight="fill" />
           <Text style={styles.feedbackText}>{feedbackMessage}</Text>
         </View>
-      )}
+      ) : null}
 
       <SpatialNavigationScrollView
         offsetFromStart={120}
         contentContainerStyle={styles.content}
       >
-        <ScreenHeader
-          size="hero"
-          title="Impostazioni"
-          subtitle="Configura display, streaming, domini mirror e preferenze di archiviazione"
-        />
+        <ScreenHeader size="hero" title="Impostazioni" />
 
         <SpatialNavigationView
           direction="vertical"
           style={styles.sectionsContainer}
         >
-          {/* 1. Appearance / Theme Customization */}
-          <AppearanceSection
-            isPikachuActive={isPikachuActive}
-            pikachuMode={pikachuMode}
-            currentMode={currentMode}
-            isCustomizing={isCustomizing}
-            handleToggleDefaultTheme={handleToggleDefaultTheme}
-            handleTogglePikachuTheme={handleTogglePikachuTheme}
-            setIsCustomizing={setIsCustomizing}
-            selectedRoleKey={selectedRoleKey}
-            setSelectedRoleKey={setSelectedRoleKey}
-            getRoleColor={getRoleColor}
-            onOpenColorModal={handleOpenColorModal}
-            hexInputValue={hexInputValue}
-            hexInputRef={hexInputRef}
-            handleHexTextChange={handleHexTextChange}
-            handleHexSubmit={handleHexSubmit}
-            handleResetCurrentThemeDefaults={handleResetCurrentThemeDefaults}
-            setCustomHexInput={setCustomHexInput}
-            editingColor={editingColor}
-            handleSaveCustomColor={handleSaveCustomColor}
-            handleResetRoleColor={handleResetRoleColor}
-            handleCloseColorModal={() => setEditingColor(null)}
-          />
+          {/* ================================================================= */}
+          {/* 1. HERO CARD: KUROSYNC & PROFILO ATTIVO                            */}
+          {/* ================================================================= */}
+          <View
+            style={[
+              styles.hubHeroWrapper,
+              syncStatus.isConnected && styles.hubHeroWrapperConnected,
+            ]}
+          >
+            <SpatialNavigationView
+              key="hub-hero-card"
+              direction="vertical"
+              style={styles.groupSubSection}
+            >
+            <SpatialNavigationView
+              direction="horizontal"
+              style={styles.hubHeroTopRow}
+            >
+              {/* Avatar Profilo / Accesso rapido */}
+              <TVFocusable
+                onSelect={openQuickAccountModal}
+                style={styles.hubHeroAvatarFocusable}
+                focusedStyle={styles.noOuterBorderFocused}
+                accessibilityLabel="CAMBIA PROFILO O ACCEDI"
+              >
+                {({ isFocused: avatarFocused }) => (
+                  <View
+                    style={[
+                      styles.hubHeroAvatarInner,
+                      syncStatus.isConnected &&
+                        styles.hubHeroAvatarInnerConnected,
+                      avatarFocused && styles.buttonInnerFocused,
+                    ]}
+                  >
+                    {syncStatus.isConnected ? (
+                      <Text style={styles.hubHeroAvatarText}>
+                        {profileInitial}
+                      </Text>
+                    ) : (
+                      <SignIn
+                        size={22}
+                        weight="bold"
+                        color={
+                          avatarFocused
+                            ? theme.colors.focusRing
+                            : theme.colors.textMuted
+                        }
+                      />
+                    )}
+                  </View>
+                )}
+              </TVFocusable>
 
-          {/* 2. Video Quality Preference */}
-          <QualitySection
-            key={`quality-${currentTheme}-${themeRevision}`}
-            preferredQuality={settings.preferredQuality}
-            onSelectQuality={handleSelectQuality}
-          />
+              {/* Info Profilo & Stato -> Apre sotto-pagina SINCRONIA */}
+              <TVFocusable
+                autoFocus
+                focusScale={1.02}
+                onSelect={() => router.push('/settings/sync' as any)}
+                style={styles.hubHeroMainFocusable}
+                focusedStyle={styles.noOuterBorderFocused}
+                accessibilityLabel={`KUROSYNC: ${
+                  syncStatus.isConnected
+                    ? `CONNESSO COME ${syncStatus.profileName}`
+                    : 'NON CONNESSO'
+                }`}
+              >
+                {({ isFocused: mainFocused }) => (
+                  <View
+                    style={[
+                      styles.hubHeroMainInner,
+                      mainFocused && styles.buttonInnerFocused,
+                    ]}
+                  >
+                    <View style={styles.hubHeroInfo}>
+                      <View style={styles.hubHeroTitleRow}>
+                        <Text
+                          style={styles.hubHeroProfileName}
+                          numberOfLines={1}
+                        >
+                          {syncStatus.isConnected
+                            ? (syncStatus.profileName || 'PRINCIPALE').toUpperCase()
+                            : 'KUROSYNC'}
+                        </Text>
+                      </View>
 
-          {/* 3. AnimeWorld Mirror Domains */}
-          <MirrorSection
-            tld={settings.tld}
-            customDomain={settings.customDomain}
-            onSelectTld={handleSelectTld}
-            onSelectCustomDomain={handleSelectCustomDomain}
-            onSaveCustomDomain={handleSaveCustomDomain}
-            onRemoveCustomDomain={handleRemoveCustomDomain}
-            showFeedback={showFeedback}
-          />
+                      <View style={styles.hubHeroStatusRow}>
+                        {syncStatus.isSyncing ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={theme.colors.primary}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.hubHeroStatusDot,
+                              {
+                                backgroundColor: syncStatus.isConnected
+                                  ? theme.colors.success
+                                  : theme.colors.textMuted,
+                              },
+                            ]}
+                          />
+                        )}
+                        <Text
+                          style={[
+                            styles.hubHeroStatusText,
+                            {
+                              color: syncStatus.isConnected
+                                ? theme.colors.success
+                                : theme.colors.textMuted,
+                            },
+                          ]}
+                        >
+                          {syncStatus.isSyncing
+                            ? 'SINCRONIZZAZIONE...'
+                            : syncStatus.isConnected
+                              ? 'SINCRONIZZATO'
+                              : 'OFFLINE'}
+                        </Text>
+                      </View>
+                    </View>
 
-          {/* 4. Ricerca Settings */}
-          <SearchSection
-            searchMode={settings.searchMode}
-            searchMinChars={settings.searchMinChars}
-            searchDebounceMs={settings.searchDebounceMs}
-            onSelectSearchMode={handleSelectSearchMode}
-            onSelectSearchMinChars={handleSelectSearchMinChars}
-            onSelectSearchDebounce={handleSelectSearchDebounce}
-          />
+                    <CaretRight
+                      size={18}
+                      weight="bold"
+                      color={
+                        mainFocused
+                          ? theme.colors.focusRing
+                          : theme.colors.textMuted
+                      }
+                    />
+                  </View>
+                )}
+              </TVFocusable>
 
-          {/* 5. History Auto-Retention & Clear History */}
-          <RetentionSection
-            key={`retention-${currentTheme}-${themeRevision}`}
-            historyRetentionDays={settings.historyRetentionDays}
-            onSelectRetention={handleSelectRetention}
-            onClearHistory={handleClearHistory}
-          />
+              {/* Pulsante Azione Rapida (CAMBIA / ACCEDI) */}
+              <TVFocusable
+                onSelect={openQuickAccountModal}
+                style={styles.hubHeroActionFocusable}
+                focusedStyle={styles.noOuterBorderFocused}
+                accessibilityLabel={
+                  syncStatus.isConnected ? 'CAMBIA PROFILO' : 'ACCEDI A KUROSYNC'
+                }
+              >
+                {({ isFocused: actionFocused }) => (
+                  <View
+                    style={[
+                      styles.hubHeroActionInner,
+                      !syncStatus.isConnected &&
+                        styles.hubHeroActionInnerPrimary,
+                      actionFocused && styles.buttonInnerFocused,
+                    ]}
+                  >
+                    {syncStatus.isConnected ? (
+                      <Users
+                        size={15}
+                        weight="bold"
+                        color={
+                          actionFocused
+                            ? theme.colors.focusRing
+                            : theme.colors.text
+                        }
+                      />
+                    ) : (
+                      <QrCode
+                        size={15}
+                        weight="bold"
+                        color={
+                          actionFocused
+                            ? theme.colors.focusRing
+                            : theme.colors.textOnPrimary
+                        }
+                      />
+                    )}
+                    <Text
+                      style={[
+                        styles.hubHeroActionText,
+                        !syncStatus.isConnected &&
+                          styles.hubHeroActionTextPrimary,
+                        actionFocused && styles.textFocused,
+                      ]}
+                    >
+                      {syncStatus.isConnected ? 'CAMBIA' : 'ACCEDI'}
+                    </Text>
+                  </View>
+                )}
+              </TVFocusable>
+            </SpatialNavigationView>
 
-          {/* 6. Storage Maintenance Actions */}
-          <StorageSection
-            key={`storage-${currentTheme}-${themeRevision}`}
-            onClearCache={handleClearCache}
-            onResetAppData={handleResetAppData}
-          />
+            {/* Banner Alert Aggiornamento (Condizionale) */}
+            {hasUpdateFound && pendingUpdate?.manifest ? (
+              <TVFocusable
+                focusScale={1.02}
+                onSelect={() => router.push('/settings/about' as any)}
+                style={styles.hubHeroUpdateAlertFocusable}
+                focusedStyle={styles.noOuterBorderFocused}
+                accessibilityLabel={`NUOVO AGGIORNAMENTO DISPONIBILE V${pendingUpdate.manifest.version}`}
+              >
+                {({ isFocused: updateFocused }) => (
+                  <View
+                    style={[
+                      styles.hubHeroUpdateAlertInner,
+                      updateFocused && styles.buttonInnerFocused,
+                    ]}
+                  >
+                    <ArrowCircleUp
+                      size={18}
+                      weight="fill"
+                      color={
+                        updateFocused
+                          ? theme.colors.focusRing
+                          : theme.colors.primary
+                      }
+                    />
+                    <Text style={styles.hubHeroUpdateText} numberOfLines={1}>
+                      NUOVO AGGIORNAMENTO DISPONIBILE: V
+                      {pendingUpdate.manifest?.version}
+                    </Text>
+                    <CaretRight
+                      size={15}
+                      weight="bold"
+                      color={
+                        updateFocused
+                          ? theme.colors.focusRing
+                          : theme.colors.primary
+                      }
+                    />
+                  </View>
+                )}
+              </TVFocusable>
+            ) : null}
+            </SpatialNavigationView>
+          </View>
 
-          {/* 7. OTA App Updates */}
-          <UpdaterSection
-            updateStatus={updateStatus}
-            checkingUpdate={checkingUpdate}
-            onCheckUpdate={handleCheckUpdate}
-            availableUpdate={availableUpdate}
-            onApplyUpdate={() => setShowUpdateModal(true)}
-          />
+          {/* ================================================================= */}
+          {/* 2. INTESTAZIONE & RIGHE CATEGORIA (HUB & SPOKE)                   */}
+          {/* ================================================================= */}
+          <View style={styles.hubSectionHeader}>
+            <Text style={styles.hubSectionHeaderText}>
+              CONFIGURAZIONI &amp; PREFERENZE
+            </Text>
+          </View>
+
+          <SpatialNavigationView
+            key="hub-categories-list"
+            direction="vertical"
+            style={styles.categoriesList}
+          >
+            {/* 1. Apparenza */}
+            <SettingsCategoryRow
+              key="cat-appearance"
+              icon={Palette}
+              title="APPARENZA"
+              subtitle={appearanceSubtitle}
+              onSelect={() => router.push('/settings/appearance' as any)}
+            />
+
+            {/* 2. Player */}
+            <SettingsCategoryRow
+              key="cat-playback"
+              icon={FastForward}
+              title="PLAYER"
+              subtitle={playbackSubtitle}
+              onSelect={() => router.push('/settings/playback' as any)}
+            />
+
+            {/* 3. Sincronia */}
+            <SettingsCategoryRow
+              key="cat-sync"
+              icon={CloudCheck}
+              title="SINCRONIA"
+              subtitle={syncSubtitle}
+              onSelect={() => router.push('/settings/sync' as any)}
+            />
+
+            {/* 4. MyAnimeList */}
+            <SettingsCategoryRow
+              key="cat-mal"
+              icon={BookmarkSimple}
+              title="MYANIMELIST"
+              subtitle={malSubtitle}
+              onSelect={() => router.push('/settings/mal' as any)}
+            />
+
+            {/* 5. Sorgente */}
+            <SettingsCategoryRow
+              key="cat-source"
+              icon={Globe}
+              title="SORGENTE"
+              subtitle={sourceSubtitle}
+              onSelect={() => router.push('/settings/source' as any)}
+            />
+
+            {/* 6. Cronologia */}
+            <SettingsCategoryRow
+              key="cat-history"
+              icon={ClockCounterClockwise}
+              title="CRONOLOGIA"
+              subtitle={historySubtitle}
+              onSelect={() => router.push('/settings/history' as any)}
+            />
+
+            {/* 8. Applicazione */}
+            <SettingsCategoryRow
+              key="cat-about"
+              icon={Info}
+              title="APPLICAZIONE"
+              subtitle={aboutSubtitle}
+              badge={
+                hasUpdateFound && pendingUpdate?.manifest
+                  ? {
+                      text: `V${pendingUpdate.manifest.version}`,
+                      variant: 'primary',
+                    }
+                  : undefined
+              }
+              onSelect={() => router.push('/settings/about' as any)}
+            />
+          </SpatialNavigationView>
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
 
-      <UpdateModal
-        visible={showUpdateModal}
-        manifest={availableUpdate}
-        onClose={() => setShowUpdateModal(false)}
+      {/* Modali Rapidi KuroSync da Hero Card */}
+      <TvPairingModal
+        visible={quickModal === 'pairing'}
+        onClose={() => setQuickModal(null)}
+        onSuccess={({ profileName }) => {
+          showFeedback(`TV COLLEGATA AL PROFILO ${profileName.toUpperCase()}`);
+          refreshHubSnapshot();
+        }}
+      />
+
+      <SyncMasterLoginModal
+        visible={quickModal === 'login'}
+        onClose={() => setQuickModal(null)}
+        onSuccess={(profile) => {
+          showFeedback(`ACCESSO COMPLETATO: ${profile.name.toUpperCase()}`);
+          refreshHubSnapshot();
+        }}
+      />
+
+      <SyncProfileSwitcherModal
+        visible={quickModal === 'profiles'}
+        activeProfileId={syncStatus.profileId}
+        onClose={() => setQuickModal(null)}
+        onProfileSelected={(profile) => {
+          showFeedback(`PROFILO ATTIVO: ${profile.name.toUpperCase()}`);
+          refreshHubSnapshot();
+        }}
+        onProposeLogin={() => {
+          setQuickModal('login');
+        }}
       />
     </TVScreen>
   );

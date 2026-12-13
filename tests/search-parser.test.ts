@@ -99,4 +99,46 @@ describe("Search Parser & Filter Query Builder", () => {
     const query = buildFilterQuery({ query: "Bleach" });
     assert.strictEqual(query, "keyword=Bleach");
   });
+
+  it("should parse AnimeWorld .paging-wrapper (#page-input, .total, paginationMaxPage) accurately", () => {
+    const awFilterPage2Html = `
+      <!DOCTYPE html>
+      <html>
+      <body>
+        <div class="film-list">
+          <div class="item">
+            <a class="name" href="/play/dragon-ball-z.xyz">Dragon Ball Z</a>
+            <img data-src="https://img.animeworld.so/poster/dbz.jpg" />
+          </div>
+        </div>
+        <div class="paging-wrapper">
+          <a href="https://www.animeworld.ac/filter?keyword=dragon&page=1" id="go-previous-page">Precedente</a>
+          <a href="https://www.animeworld.ac/filter?keyword=dragon&page=3" id="go-next-page">Successiva</a>
+          <form id="paging-form">
+            <input id="page-input" type="number" name="page" placeholder="2" value="" />
+            <span class="total">4</span>
+          </form>
+        </div>
+        <script>
+          window.paginationMaxPage = parseInt("4");
+        </script>
+      </body>
+      </html>
+    `;
+    const result = parseSearchPage(awFilterPage2Html, "https://www.animeworld.so");
+    assert.strictEqual(result.items.length, 1);
+    assert.strictEqual(result.currentPage, 2);
+    assert.strictEqual(result.totalPages, 4);
+
+    // Fallback to paginationMaxPage when .total is absent
+    const scriptOnlyPagingHtml = `
+      <div class="film-list">
+        <div class="item"><a class="name" href="/play/test.1">Test</a></div>
+      </div>
+      <script>window.paginationMaxPage = parseInt("7");</script>
+    `;
+    const scriptResult = parseSearchPage(scriptOnlyPagingHtml, "https://www.animeworld.so");
+    assert.strictEqual(scriptResult.totalPages, 7);
+    assert.strictEqual(scriptResult.currentPage, 1);
+  });
 });

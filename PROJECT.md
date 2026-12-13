@@ -37,6 +37,26 @@
 | 20 | R8.1 Episode Previews & Rich Metadata | Kitsu Edge API integration, 16:9 thumbnail grid with cover fallback, 20-batching, MMKV cache | M9 | USER_REQUEST |
 | 21 | R8.2 Dynamic Detail Showcase & LRUD Return | Single-line untruncated title, full synopsis, persistent actionButtonsRow with D-Pad left reset | M9 | USER_REQUEST |
 | 22 | R8.3 Player Episode Inspector & Error Recovery | Drawer preview section, horizontal error actions in vertical wrapper, resilient handleRetry | M9 | USER_REQUEST |
+| 23 | R9.1 Screen Modular Decomposition | 3-tier modular screen structure (orchestrator, components/, <screen>.styles.ts) across all 5 main screens | M10 | USER_REQUEST |
+| 24 | R9.2 Settings Stepper GUI & Simplification | Timeline sliders for Quality, Search (3-row auto/threshold/debounce), History Retention with dedicated trash clear; extended Mirror domain selector & unified Versione card | M10 | USER_REQUEST |
+| 25 | R9.3 Player Quick Speed Bar & Centered Search | Single-row playback speed selector on D-Pad UP with DOWN dismiss hint; centered virtual keyboard & bounded suggestions | M10 | USER_REQUEST |
+| 26 | R9.4 TVFocusable Dynamic Re-theming & OLED Pure Brand | Focus ring real-time re-theming (`rt.themeName`), dynamic keys on settings sections, `#000000` sidebar brand background | M10 | USER_REQUEST |
+| 27 | R11.1 Continuous Player Episode Drawer & Dynamic Window | Seamless horizontal carousel without batch pagination, 17-episode dynamic sliding window (`[anchor - 8, anchor + 8]`), prefetch by 3, in-memory cache isolated by `animeSlug`, episode 0 support | M11 | USER_REQUEST |
+| 28 | R11.2 Square SVG Theme Buttons & Dedicated Custom Theme | 52x52px square 1:1 buttons, single OLED/Light toggle via `theme-oled`, dedicated Custom theme button joined with wrench button (`customThemeCellWrapper`), immutable presets | M11 | USER_REQUEST |
+| 29 | R11.3 Pikachu 5-Color Official Pokémon Palette | Strict palette mapping (`#FAD61D`, `#E19720`, `#F62D14`, `#811E09`, `#000000`), error/danger without red, primary Lemon, accents Dixie, Dark/Light variants | M11 | USER_REQUEST |
+| 30 | R11.4 2D Spatial Column Alignment (`alignInGrid`) & Headroom | `alignInGrid` on vertical containers for virtual keyboard, color palette, favorites; container headroom formula enforced | M11 | USER_REQUEST |
+| 31 | R11.5 In-Place Theme Reactivity | Elimination of dynamic keys on screen containers; seamless runtime styling via Unistyles without focus drop or sidebar flash | M11 | USER_REQUEST |
+| 32 | R11.6 Integrated Manual Search Button | High-contrast "CERCA" button joined inside search bar, bypassing debounce and character thresholds | M11 | USER_REQUEST |
+| 33 | R11.7 Startup Loading Scale Suppression & TVSidebar 70ms Debounce | Scaling neutralized on loading container; 70ms focus debounce on sidebar to stop startup/unmount open/close flash; single-source active route isolation (`cleanPath` & `index === activeIndex`) | M11 | USER_REQUEST |
+| 34 | R12.1 Episode Carousel Performance & Visual Restoration | Lazy Persistent Mount (`null` on launch, persistent after open), SpatialNavigationRoot isolation (eliminating O(N^2) LRUD teardown loop), restored TelevisionSimple fallback & LinearGradient, ±4 cover window, UI-thread 160ms/140ms slide, instant 0ms mount, static container key, bounded 50-item RAM cache | M12 | USER_REQUEST |
+| 35 | R13.1 Detail Batch Carousel Contained & Transparent Header | Contained `batchTabsContainer` with `overflow: 'hidden'`, header background transparent (`backgroundColor: 'transparent'`), eliminated black header box and hero panel overflow | M13 | USER_REQUEST |
+| 36 | R13.2 Delicate Vertical Side Buttons & 2D Alignment | Slim 24px semi-transparent pill buttons (`CaretLeft`/`CaretRight` size 18, 0 text), height 100%, `alignInGrid` on vertical episodes grid, deterministic dynamic outer key, safe episode 0 focus handoff, layout placeholder | M13 | USER_REQUEST |
+| 37 | R13.3 Cloudflare Wrangler Release Pipeline Hardening | `npm exec -- wrangler` with `--` flag forwarder, unified multi-bucket upload (`kuro-tv` & `kurotv-releases`) with Cloudflare API token | M13 | USER_REQUEST |
+| 38 | R14.1 AniSkip v2 Integration & TV Skip Prompt | Precise opening/ending/recap skip intervals via AniSkip v2 API, non-intrusive 'SALTA' visual prompt, manual/auto/disabled settings, post-credits protection | M14 | USER_REQUEST |
+| 39 | R14.2 Leanback Exit Confirmation Modal (`ExitModal`) | Back button interception on home screen, isolated SpatialNavigationRoot, 2-action D-Pad dialog (Annulla / Esci) preventing accidental exit | M14 | USER_REQUEST |
+| 40 | R14.3 Fullscreen Detail Cover Viewer (`DetailCoverModal`) | High-definition poster viewer modal with autofocus close button and instant escape return | M14 | USER_REQUEST |
+| 41 | R14.4 Responsive 2D Grid for Favorites & History | Dynamic column computation based on screen dimensions, 2D column alignment with `alignInGrid`, and reactive screen focus reload | M14 | USER_REQUEST |
+| 42 | R14.5 Secure Private R2 Delivery Worker (`kuro-tv`) | Cloudflare Worker reverse proxy with timing-safe Bearer / X-OTA-Token / ?token= authentication and RFC 7233 HTTP Range 206 Partial Content streaming | M14 | USER_REQUEST |
 
 ---
 
@@ -52,6 +72,11 @@
 | M7 | Theme Engine & Focus Polish | 6-role theme customization, TV keyboard HEX editing, high-contrast Pikachu themes | M6 | COMPLETED |
 | M8 | UI Component Unification & Design System Polish | Reusable TV building blocks (TVBadge, TVButton, TVEmptyState, ScreenHeader), zero RGBA, 282/282 tests | M7 | COMPLETED |
 | M9 | Episode Metadata, TV Showcase & Resilient Playback | Kitsu integration, 16:9 grid previews, dynamic showcase, player drawer inspector, retry recovery, 308/308 tests | M8 | COMPLETED |
+| M10 | Modular Decomposition, Steppers & TV UX Polish | 7-section Settings overhaul, timeline steppers, player speed bar, centered search, 411/411 tests | M9 | COMPLETED |
+| M11 | Continuous Player, Pokémon Palette & Spatial Grid Polish | Continuous episode drawer, square SVG themes, Pikachu 5-color palette, alignInGrid, in-place theming, manual search button, startup/sidebar fix, 439/439 tests | M10 | COMPLETED |
+| M12 | Player Episode Drawer High-Scale Performance & Animation | Lazy Persistent Mount (`null` on start, persistent after open), SpatialNavigationRoot isolation (eliminating O(N^2) LRUD teardown loop), restored TelevisionSimple fallback & LinearGradient, ±4 cover loading window, memoized PlayerEpisodeCard, 9-episode Kitsu window (step 2), bounded 50-item cache, Reanimated UI-thread slide animation (160ms/140ms), instant 0ms mount, static container key, 447/447 tests | M11 | COMPLETED |
+| M13 | Detail Batch Redesign, 2D Alignment & Wrangler Release | Contained batch carousel, transparent header, 24px slim semi-transparent lateral buttons, alignInGrid 2D navigation, safe episode 0 handoff, npm exec `--` Wrangler pipeline, 499/499 tests | M12 | COMPLETED |
+| M14 | AniSkip v2, Exit Modal, 2D Responsive Grids & Private Cloudflare Worker | Full AniSkip v2 integration, ExitModal on Home back, DetailCoverModal, responsive favorites 2D grid, Cloudflare Worker kuro-tv with timing-safe OTA token & HTTP Range, 558/558 tests | M13 | COMPLETED |
 
 ---
 
@@ -77,24 +102,27 @@
   - On error, UI displays clear error state with working retry button.
 
 ### Settings ↔ Theme Runtime
-- `toggleTheme()`:
-  - Toggles `themeMode` between `'oled'` and `'light'`.
+- Theme selection & mode toggling (`AppearanceSection` in `src/screens/settings/pages/AppearancePage.tsx`):
+  - Supports preset themes (`oled`, `light`, `pikachu`, `orchid`, `rainbow`) with double-state dark/light toggling on active theme selection, plus `custom` 6-role HEX palette.
   - Calls `UnistylesRuntime.setTheme(themeMode)`.
   - Calls `AppStorage.saveSettings({ themeMode })`.
-  - Stack root and screen backgrounds must adapt via Unistyles theme tokens.
+  - Stack root and screen backgrounds adapt live in-place via Unistyles theme tokens.
 
 ---
 
 ## Code Layout
 - `android/app/src/main/res/drawable-*/`: Native Android splash screen drawables.
 - `assets/images/`: Official brand icons (`icon.png`, etc.).
-- `src/components/`: Shared TV UI components (`tv-sidebar.tsx`, `header.tsx`, `tv-focusable.tsx`, `anime-card.tsx`, `tv-badge.tsx`, `tv-button.tsx`, `tv-empty-state.tsx`).
+- `src/app/settings/`: Expo Router Stack for Hub & Spoke settings (`_layout.tsx`, `index.tsx`, `appearance.tsx`, `playback.tsx`, `sync.tsx`, `mal.tsx`, `source.tsx`, `search.tsx`, `history.tsx`, `about.tsx`).
+- `src/components/`: Shared TV UI components (`tv-sidebar.tsx`, `header.tsx`, `tv-focusable.tsx`, `anime-card.tsx`, `tv-badge.tsx`, `tv-button.tsx`, `tv-empty-state.tsx`, `tv-confirm-modal.tsx`, `exit-modal.tsx`).
+- `src/constants/`: Shared constants including `changelog.ts` (`CURRENT_CHANGELOG`, `formatChangelog`).
 - `src/screens/home/`: Home screen with horizontal category carousels.
 - `src/screens/detail/`: Anime detail screen with metadata and episode grid.
-- `src/screens/settings/`: Settings screen with theme toggle and preferences.
+- `src/screens/settings/`: Hub & Spoke settings (`index.tsx` Hub with KuroSync Hero Card & live previews, `pages/` for 8 Spoke views, `components/` for section cards and `SettingsHeader`/`SettingsCategoryRow`/`SettingsSubPageShell`/`MalSyncSummaryCard`).
 - `src/screens/search/`: Search screen with 2D chunked results.
 - `src/screens/player/`: Video player screen with remote control handler.
 - `src/services/scraper/`: AnimeWorld scraper and parsers.
 - `src/services/kitsu/`: Kitsu Edge API client, episode metadata resolver, and MMKV cache.
+- `src/services/updater/`: OTA client (`updater.ts`) and shared reactive `UpdateStore` (`update-store.ts`).
 - `src/services/queries/`: TanStack Query hooks and options.
-- `tests/`: Unit and E2E test suites executed via `npm test`.
+- `tests/`: Unit and E2E test suites executed via `npm test` (769 tests across 206 suites).

@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Lrud } from '@bam.tech/lrud';
+import { parseHomePage } from '../src/services/scraper/parsers/home.parser';
 
 describe('Home Modular Architecture & TV Leanback Components', () => {
   const homeDir = path.resolve(process.cwd(), 'src/screens/home');
@@ -141,15 +143,15 @@ describe('Home Modular Architecture & TV Leanback Components', () => {
       );
     });
 
-    it('should slice items to max 25 cards with 190x280 AnimeCards and cardWrapper', () => {
+    it('should slice items to max 25 cards with 150x220 AnimeCards and cardWrapper', () => {
       const content = fs.readFileSync(carouselPath, 'utf8');
       assert.ok(
         content.includes('items.slice(0, 25).map'),
         'Carousel items must be sliced to max 25 items',
       );
       assert.ok(
-        content.includes('width={190}') && content.includes('height={280}'),
-        'AnimeCards in carousel must specify width={190} and height={280}',
+        content.includes('width={150}') && content.includes('height={220}'),
+        'AnimeCards in carousel must specify width={150} and height={220}',
       );
       assert.ok(
         content.includes('style={styles.cardWrapper}'),
@@ -243,11 +245,15 @@ describe('Home Modular Architecture & TV Leanback Components', () => {
       );
     });
 
-    it('should propagate onFocus to CarouselRow to update dynamic backdrop when navigating carousels', () => {
+    it('should restrict dynamic backdrop updates to featured titles only (HomeHero onFocusSlider) and not carousel rows', () => {
       const content = fs.readFileSync(indexPath, 'utf8');
       assert.ok(
-        content.includes('onFocus={handleFocusAnime}'),
-        'HomeScreen must pass onFocus={handleFocusAnime} to CarouselRows',
+        content.includes('onFocusSlider={handleFocusAnime}'),
+        'HomeScreen must pass onFocusSlider={handleFocusAnime} to HomeHero',
+      );
+      assert.ok(
+        !content.includes('onFocus={handleFocusAnime}'),
+        'HomeScreen must not pass onFocus={handleFocusAnime} to CarouselRows per user requirement',
       );
     });
 
@@ -258,19 +264,63 @@ describe('Home Modular Architecture & TV Leanback Components', () => {
         'HomeScreen must pass onRemove={handleRemoveContinueWatching} to ContinueWatchingRow',
       );
     });
+
+    it('should mirror Mobile Home carousel sections and order (Ultimi Episodi Usciti -> Tendenze -> Anime in Corso -> Prossime Uscite -> Nuove Aggiunte)', () => {
+      const content = fs.readFileSync(indexPath, 'utf8');
+      const allIdx = content.indexOf('title="Ultimi Episodi Usciti"');
+      const trendingIdx = content.indexOf('title="Tendenze"');
+      const ongoingIdx = content.indexOf('title="Anime in Corso"');
+      const upcomingIdx = content.indexOf('title={homeData.upcomingTitle || "Prossime Uscite"}');
+      const newAddedIdx = content.indexOf('title="Nuove Aggiunte"');
+
+      assert.ok(allIdx > 0, 'Must render Ultimi Episodi Usciti carousel');
+      assert.ok(trendingIdx > allIdx, 'Tendenze must follow Ultimi Episodi Usciti');
+      assert.ok(ongoingIdx > trendingIdx, 'Anime in Corso must follow Tendenze');
+      assert.ok(upcomingIdx > ongoingIdx, 'Prossime Uscite must follow Anime in Corso');
+      assert.ok(newAddedIdx > upcomingIdx, 'Nuove Aggiunte must follow Prossime Uscite');
+
+      assert.ok(!content.includes('title="Sub ITA"'), 'Must not render Sub ITA carousel in Home');
+      assert.ok(!content.includes('title="Doppiati in Italiano"'), 'Must not render Doppiati in Italiano carousel in Home');
+      assert.ok(!content.includes('title="Classifica Top Anime"'), 'Must not render Classifica Top Anime carousel in Home');
+    });
   });
 
   describe('Home Styles & Rule 8 Compliance (home.styles.ts)', () => {
-    it('should enforce Rule 8 minWidth >= 190 on all Hero action buttons', () => {
+    it('should enforce Rule 8 minWidth >= 148 on all Hero action buttons', () => {
       assert.ok(fs.existsSync(stylesPath), 'home.styles.ts must exist');
       const content = fs.readFileSync(stylesPath, 'utf8');
       assert.ok(
-        content.includes('heroDetailButton: {\n    backgroundColor: theme.colors.surfaceSubtle,\n    paddingHorizontal: theme.spacing.lg,\n    paddingVertical: 11,\n    borderRadius: theme.radius.md,\n    minWidth: 190,'),
-        'heroDetailButton must specify minWidth: 190 per Rule 8',
+        content.includes('heroDetailButton: {\n    backgroundColor: theme.colors.surfaceGlassElevated,\n    borderColor: theme.colors.borderSubtle,\n    paddingHorizontal: theme.spacing.md,\n    height: 38,\n    borderRadius: theme.radius.md,\n    minWidth: 148,'),
+        'heroDetailButton must specify minWidth: 148 and height: 38 per Rule 8',
       );
       assert.ok(
-        content.includes('heroFavoriteButton: {\n    backgroundColor: theme.colors.surfaceSubtle,\n    paddingHorizontal: theme.spacing.md,\n    paddingVertical: 11,\n    borderRadius: theme.radius.md,\n    minWidth: 190,'),
-        'heroFavoriteButton must specify minWidth: 190 per Rule 8',
+        content.includes('heroFavoriteButton: {\n    backgroundColor: theme.colors.surfaceGlassElevated,\n    borderColor: theme.colors.borderSubtle,\n    paddingHorizontal: theme.spacing.md,\n    height: 38,\n    borderRadius: theme.radius.md,\n    minWidth: 148,'),
+        'heroFavoriteButton must specify minWidth: 148 and height: 38 per Rule 8',
+      );
+    });
+
+    it('should eliminate hardcoded rgba literals and propagate monospace typography in HomeHero and home.styles.ts', () => {
+      const heroContent = fs.readFileSync(heroPath, 'utf8');
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const skeletonContent = fs.readFileSync(path.resolve(homeDir, 'components/HomeSkeleton.tsx'), 'utf8');
+      assert.ok(!heroContent.includes('rgba('), 'HomeHero.tsx must not contain hardcoded rgba literals');
+      assert.ok(!stylesContent.includes('rgba('), 'home.styles.ts must not contain hardcoded rgba literals');
+      assert.ok(
+        heroContent.includes('focusScale={1.03}'),
+        'HomeHero action buttons must use focusScale={1.03}',
+      );
+      assert.ok(
+        stylesContent.includes('fontFamily: theme.typography.fontFamily'),
+        'home.styles.ts must propagate theme.typography.fontFamily monospace',
+      );
+      assert.ok(
+        skeletonContent.includes('width={148}') &&
+          skeletonContent.includes('height={38}') &&
+          skeletonContent.includes('width={118}') &&
+          skeletonContent.includes('height={66}') &&
+          skeletonContent.includes('width={150}') &&
+          skeletonContent.includes('height={220}'),
+        'HomeSkeleton must align 1:1 with compact Home dimensions (148x38, 118x66, 150x220)',
       );
     });
 
@@ -280,6 +330,106 @@ describe('Home Modular Architecture & TV Leanback Components', () => {
         content.includes('noOuterBorderFocused: {\n    borderWidth: 0,\n    backgroundColor: "transparent",\n  }'),
         'home.styles.ts must define noOuterBorderFocused',
       );
+    });
+  });
+
+  describe('Carousel LRUD Synchronization & Deduplication Fixes', () => {
+    it('should synchronize LRUD order and reset horizontal scroll when HomeCarouselRow items change', () => {
+      const content = fs.readFileSync(carouselPath, 'utf8');
+      assert.ok(
+        content.includes('<SpatialNavigationNode') &&
+          content.includes('key={listKey}'),
+        'HomeCarouselRow must wrap horizontal SpatialNavigationScrollView with key={listKey} inside a stable SpatialNavigationNode',
+      );
+      assert.ok(
+        content.includes('firstItemRef.current?.focus()'),
+        'HomeCarouselRow must restore focus to the first card when listKey changes while active',
+      );
+    });
+
+    it('should synchronize LRUD order and reset horizontal scroll when HomeContinueWatchingRow items reorder or update', () => {
+      const content = fs.readFileSync(cwPath, 'utf8');
+      assert.ok(
+        content.includes('<SpatialNavigationNode orientation="horizontal">') &&
+          content.includes('key={listKey}'),
+        'HomeContinueWatchingRow must wrap horizontal SpatialNavigationScrollView with key={listKey} inside a stable SpatialNavigationNode',
+      );
+      assert.ok(
+        content.includes('firstItemRef.current?.focus()'),
+        'HomeContinueWatchingRow must restore focus to index 0 when listKey changes while focused',
+      );
+    });
+
+    it('should wrap HomeHero sliders in SpatialNavigationNode with slidersKey', () => {
+      const content = fs.readFileSync(heroPath, 'utf8');
+      assert.ok(
+        content.includes('key={slidersKey}') &&
+          content.includes('<SpatialNavigationNode orientation="horizontal">'),
+        'HomeHero must wrap sliders SpatialNavigationScrollView with key={slidersKey} inside SpatialNavigationNode',
+      );
+    });
+
+    it('should deduplicate cards by both title and slug id in parseHomePage', () => {
+      const duplicateIdHtml = `
+        <div class="widget">
+          <div class="widget-title"><div class="title">Anime In corso</div></div>
+          <div class="widget-body"><div class="film-list"><div class="owl-carousel">
+            <div class="item">
+              <a class="name" href="/play/solo-leveling.sl01">Solo Leveling</a>
+              <img src="https://img.animeworld.so/sl1.jpg" />
+            </div>
+            <div class="item">
+              <a class="name" href="/play/solo-leveling.sl01">Solo Leveling (Duplicate Link)</a>
+              <img src="https://img.animeworld.so/sl2.jpg" />
+            </div>
+          </div></div></div>
+        </div>
+      `;
+      const parsed = parseHomePage(duplicateIdHtml, 'https://www.animeworld.so');
+      assert.strictEqual(parsed.ongoing.length, 1);
+      assert.strictEqual(parsed.ongoing[0].id, 'solo-leveling.sl01');
+    });
+
+    it('should preserve vertical row order and exact left-to-right horizontal D-Pad reachability in Lrud when a carousel subtree remounts', () => {
+      const lrud = new Lrud();
+      lrud.registerNode('root', { orientation: 'vertical' });
+      lrud.registerNode('row-trending-wrapper', { parent: 'root', orientation: 'horizontal' });
+      lrud.registerNode('row-trending', { parent: 'row-trending-wrapper', orientation: 'horizontal' });
+      lrud.registerNode('trending-0', { parent: 'row-trending', isFocusable: true });
+
+      lrud.registerNode('row-ongoing-wrapper', { parent: 'root', orientation: 'horizontal' });
+      lrud.registerNode('row-ongoing-v1', { parent: 'row-ongoing-wrapper', orientation: 'horizontal' });
+      lrud.registerNode('ongoing-a', { parent: 'row-ongoing-v1', isFocusable: true });
+      lrud.registerNode('ongoing-b', { parent: 'row-ongoing-v1', isFocusable: true });
+
+      lrud.registerNode('row-upcoming-wrapper', { parent: 'root', orientation: 'horizontal' });
+      lrud.registerNode('row-upcoming-v1', { parent: 'row-upcoming-wrapper', orientation: 'horizontal' });
+      lrud.registerNode('upcoming-x', { parent: 'row-upcoming-v1', isFocusable: true });
+      lrud.registerNode('upcoming-vedi-tutte', { parent: 'row-upcoming-v1', isFocusable: true });
+
+      // Remount ongoing row inner horizontal node with prepended item 'ongoing-new' at index 0
+      lrud.unregisterNode('row-ongoing-v1');
+      lrud.registerNode('row-ongoing-v2', { parent: 'row-ongoing-wrapper', orientation: 'horizontal' });
+      lrud.registerNode('ongoing-new', { parent: 'row-ongoing-v2', isFocusable: true });
+      lrud.registerNode('ongoing-b-2', { parent: 'row-ongoing-v2', isFocusable: true });
+      lrud.registerNode('ongoing-a-2', { parent: 'row-ongoing-v2', isFocusable: true });
+
+      // Start at trending-0 and navigate DOWN -> must enter ongoing-new (index 0, not ongoing-a)
+      lrud.assignFocus('trending-0');
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.getCurrentFocusNode()?.id, 'ongoing-new');
+
+      // Navigate RIGHT through all items in exact visual order
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.getCurrentFocusNode()?.id, 'ongoing-b-2');
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.getCurrentFocusNode()?.id, 'ongoing-a-2');
+
+      // Navigate DOWN -> must land on row-upcoming-wrapper (vertical order preserved)
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.getCurrentFocusNode()?.id, 'upcoming-x');
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.getCurrentFocusNode()?.id, 'upcoming-vedi-tutte');
     });
   });
 });

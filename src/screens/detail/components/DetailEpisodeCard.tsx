@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { Image } from 'expo-image';
@@ -31,9 +31,15 @@ export const DetailEpisodeCard: React.FC<DetailEpisodeCardProps> = React.memo(({
   onFocus,
   onSelect,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
   const hasProgress = progressPercent !== undefined;
   const isCompleted = hasProgress && progressPercent >= 90;
+
+  const cardGradientColors = useMemo<[string, string, string]>(
+    () => [theme.colors.scrimStart, 'transparent', theme.colors.scrimStrong],
+    [theme.colors.scrimStart, theme.colors.scrimStrong],
+  );
 
   return (
     <TVFocusable
@@ -59,7 +65,7 @@ export const DetailEpisodeCard: React.FC<DetailEpisodeCardProps> = React.memo(({
               source={{ uri: epThumbnail }}
               style={styles.episodeCardImage}
               contentFit="cover"
-              cachePolicy="disk"
+              cachePolicy="memory-disk"
             />
           ) : (
             <View style={styles.episodeCardFallback}>
@@ -72,11 +78,7 @@ export const DetailEpisodeCard: React.FC<DetailEpisodeCardProps> = React.memo(({
           )}
 
           <LinearGradient
-            colors={
-              theme.name === 'light'
-                ? ['rgba(255,255,255,0.65)', 'transparent', 'rgba(255,255,255,0.92)']
-                : ['rgba(0,0,0,0.65)', 'transparent', 'rgba(0,0,0,0.92)']
-            }
+            colors={cardGradientColors}
             locations={[0, 0.45, 1]}
             style={styles.episodeCardGradient}
           />

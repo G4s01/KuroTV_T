@@ -122,31 +122,17 @@ describe('AppStorage MMKV Service', () => {
       assert.strictEqual(AppStorage.getPikachuMode(), 'light');
     });
 
-    it('should manage search optimization settings (searchMode, searchDebounceMs, searchMinChars)', () => {
-      // Default values
-      assert.strictEqual(AppStorage.getSearchMode(), 'auto');
-      assert.strictEqual(AppStorage.getSearchDebounceMs(), 800);
-      assert.strictEqual(AppStorage.getSearchMinChars(), 3);
-
-      // Mutate via setters
-      AppStorage.setSearchMode('manual');
-      assert.strictEqual(AppStorage.getSearchMode(), 'manual');
-
-      AppStorage.setSearchDebounceMs(1200);
-      assert.strictEqual(AppStorage.getSearchDebounceMs(), 1200);
-
-      AppStorage.setSearchMinChars(2);
-      assert.strictEqual(AppStorage.getSearchMinChars(), 2);
-
-      // Verify persistence in AppSettings object
-      const settings = AppStorage.getSettings();
-      assert.strictEqual(settings.searchMode, 'manual');
-      assert.strictEqual(settings.searchDebounceMs, 1200);
-      assert.strictEqual(settings.searchMinChars, 2);
-
-      // Test auto mode reset
-      AppStorage.setSearchMode('auto');
-      assert.strictEqual(AppStorage.getSearchMode(), 'auto');
+    it('should not expose removed search mode, debounce, or minChars settings on AppStorage', () => {
+      const settings = AppStorage.getSettings() as unknown as Record<string, unknown>;
+      assert.strictEqual('searchMode' in settings, false);
+      assert.strictEqual('searchDebounceMs' in settings, false);
+      assert.strictEqual('searchMinChars' in settings, false);
+      assert.strictEqual('getSearchMode' in AppStorage, false);
+      assert.strictEqual('setSearchMode' in AppStorage, false);
+      assert.strictEqual('getSearchDebounceMs' in AppStorage, false);
+      assert.strictEqual('setSearchDebounceMs' in AppStorage, false);
+      assert.strictEqual('getSearchMinChars' in AppStorage, false);
+      assert.strictEqual('setSearchMinChars' in AppStorage, false);
     });
   });
 

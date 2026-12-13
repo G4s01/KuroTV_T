@@ -3,46 +3,139 @@ import {
   View,
   Text,
   ActivityIndicator,
-  useTVEventHandler,
+  DeviceEventEmitter,
   Platform,
+  AppState,
 } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import Video, {
   type VideoRef,
   type OnLoadData,
   type OnProgressData,
+  type OnSeekData,
   type OnVideoErrorData,
+  type OnBufferData,
+  type OnPlaybackStateChangedData,
   SelectedTrackType,
 } from 'react-native-video';
-import { useSharedValue, withTiming, withSequence } from 'react-native-reanimated';
+import {
+  useSharedValue,
+  useFrameCallback,
+  withTiming,
+  withSequence,
+} from 'react-native-reanimated';
 import { useQueryClient } from '@tanstack/react-query';
-import { TVScreen } from '@/components';
+import { TVScreen, TVButton } from '@/components';
 import {
   useAnimeDetail,
   useEpisodeVideo,
   useAnimeEpisodeMetadata,
+  useAniListMedia,
+  useAniSkipTimes,
+  computeAniSkipOverlayState,
+  isEndingSkipType,
   animeQueryKeys,
   AppStorage,
+  SyncManager,
+  MalSyncService,
+  getMappedMalIdForAnime,
+  recordAnimeMalMapping,
+  type AniSkipSettings,
 } from '@/services';
-import type { Episode, VideoServer, DirectVideoQuality } from '@/types';
+import type { Episode, VideoServer, EpisodeMetadata, AniSkipResult } from '@/types';
+import { formatTime, resolveBestStreamUrl } from './helpers';
 import {
-  getEpisodeBatchIndex,
-  getSafeBatchIndex,
-} from '@/screens/detail/helpers';
-import { formatTime } from './helpers';
+  SCRUB_ADVANCE_STOP_MS,
+  SCRUB_FINE_STEP_SECONDS,
+  SCRUB_HOLD_TRIGGER_MS,
+  SCRUB_LIVE_SEEK_THROTTLE_MS,
+  SCRUB_REHOLD_TRIGGER_MS,
+  SCRUB_TAP_DISAMBIGUATION_MS,
+  type TapStreakState,
+  applyFineScrubStep,
+  clampScrubTime,
+  computeScrubSpeedPerSecond,
+  evaluateBurstTapStreak,
+  isSyntheticRepeatPress,
+  resolveInitialScrubTime,
+  shouldCommitSeekAfterPreview,
+  shouldIssueLivePreviewSeek,
+  shouldPromoteBurstOnPressDown,
+} from './scrub-state';
 import { styles } from './player.styles';
+import {
+  resolvePlayingChangeState,
+  resolveStatusChangeState,
+  syncPlayerSnapshot,
+  evaluatePlaybackStall,
+  resolvePauseTransitionState,
+  shouldSwallowSelectForManualReload,
+  type PlayerStatusLike,
+} from './playback-state';
 import {
   PlayerOSDControls,
   PlayerEpisodesDrawer,
   PlayerQuickControls,
   PlayerEndingModal,
   PlayerErrorOverlay,
+  PlayerSkipPrompt,
+  PlayerTimelineScrubber,
+  getAutoSkipToast,
 } from './components';
+
+type ProgressSavePayload = Parameters<typeof AppStorage.saveWatchProgress>[0] & {
+  currentTime: number;
+  duration: number;
+};
+
+function saveWatchProgressAndSync(
+  payload: ProgressSavePayload,
+  immediate = false,
+  pureMalId?: number | null,
+) {
+  const saved = AppStorage.saveWatchProgress(payload);
+  if (saved && SyncManager.isConnected()) {
+    void SyncManager.recordPlaybackProgress(
+      {
+        ...payload,
+        currentTime: saved.currentTime,
+        duration: saved.duration,
+        isCompleted: saved.isCompleted,
+      },
+      immediate,
+    );
+  }
+  const endingThreshold = AppStorage.getEndingThreshold() ?? 90;
+  const crossedCompletionThreshold =
+    payload.duration > 0 &&
+    (payload.currentTime / payload.duration >= 0.9 ||
+      (endingThreshold > 0 &&
+        payload.duration - payload.currentTime <= endingThreshold &&
+        payload.currentTime > 30));
+  if (saved?.isCompleted === true && crossedCompletionThreshold) {
+    const resolvedMalId =
+      typeof pureMalId === 'number' && Number.isFinite(pureMalId) && pureMalId > 0
+        ? Math.floor(pureMalId)
+        : getMappedMalIdForAnime(payload.animeId);
+    if (resolvedMalId && resolvedMalId > 0) {
+      void MalSyncService.enqueueOrAutoSyncEpisode({
+        animeId: payload.animeId,
+        malId: resolvedMalId,
+        episodeNumber: saved.episodeNumber,
+        title: payload.animeTitle,
+        totalEpisodes: payload.totalEpisodes,
+        isOngoingSeries: payload.isOngoing,
+      }).catch(() => {});
+    }
+  }
+  return saved;
+}
 
 export const PlayerScreen: React.FC = () => {
   const router = useRouter();
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
   const params = useLocalSearchParams<{
     slug?: string;
     episodeNumber?: string;
@@ -58,9 +151,9 @@ export const PlayerScreen: React.FC = () => {
 
   // Player Core State
   const [currentEpisodeNumber, setCurrentEpisodeNumber] = useState<number>(initialEpisodeNumber);
-  const [activeServerId, setActiveServerId] = useState<string>(params.serverId || '9');
-  const [selectedQualityUrl, setSelectedQualityUrl] = useState<string | null>(null);
-  const [audioTracks, setAudioTracks] = useState<{ index: number; title?: string; language?: string }[]>([]);
+  const [activeServerId, setActiveServerId] = useState<string>(
+    () => params.serverId || (animeSlug ? AppStorage.getWatchProgress(animeSlug, initialEpisodeNumber)?.serverId : undefined) || '9'
+  );
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState<number | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
 
@@ -68,13 +161,22 @@ export const PlayerScreen: React.FC = () => {
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
   const [isBuffering, setIsBuffering] = useState<boolean>(true);
+  const [showManualReload, setShowManualReload] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
   // OSD & Overlays State
   const [osdVisible, setOsdVisible] = useState<boolean>(false);
   const [activeOverlay, setActiveOverlay] = useState<'none' | 'episodesDrawer' | 'quickControls'>('none');
+  const [isDrawerPrewarmed, setIsDrawerPrewarmed] = useState<boolean>(false);
   const [drawerFocusedEpisode, setDrawerFocusedEpisode] = useState<Episode | null>(null);
   const [seekAccumulator, setSeekAccumulator] = useState<number>(0);
+  const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
+  const [isPreviewSeeking, setIsPreviewSeeking] = useState<boolean>(false);
+  const [scrubInitialState, setScrubInitialState] = useState<{
+    targetTime: number;
+    deltaSeconds: number;
+    direction: -1 | 1;
+  }>({ targetTime: 0, deltaSeconds: 0, direction: 1 });
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
 
   // Ending Management State
@@ -85,19 +187,120 @@ export const PlayerScreen: React.FC = () => {
   const playPauseScale = useSharedValue(0);
   const playPauseOpacity = useSharedValue(0);
 
+  // Reanimated 60fps UI-thread Scrubbing SharedValues
+  const scrubActive = useSharedValue(false);
+  const scrubAdvancing = useSharedValue(false);
+  const scrubCurrentTime = useSharedValue(0);
+  const scrubStartTime = useSharedValue(0);
+  const scrubElapsedMs = useSharedValue(0);
+  const scrubDuration = useSharedValue(0);
+  const scrubDirection = useSharedValue<-1 | 1>(1);
+  const scrubTimeEpochSV = useSharedValue(0);
+  const scrubUiAdvancedSV = useSharedValue(false);
+
   // Refs
   const videoRef = useRef<VideoRef>(null);
   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const prewarmTimerRef = useRef<NodeJS.Timeout | null>(null);
   const seekAccumulatorRef = useRef<number>(0);
   const seekCommitTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const holdDetectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reholdDetectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tapDisambiguationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const advancingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrubLiveSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrubSeekSettledTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heldDirectionRef = useRef<-1 | 1 | null>(null);
+  const isScrubbingRef = useRef<boolean>(false);
+  const isScrubAdvancingRef = useRef<boolean>(false);
+  const scrubDirectionRef = useRef<-1 | 1>(1);
+  const scrubOriginTimeRef = useRef<number>(0);
+  const lastPreviewSeekAtRef = useRef<number>(0);
+  const lastPreviewSeekTargetRef = useRef<number | null>(null);
+  const didLivePreviewSeekRef = useRef<boolean>(false);
+  const scrubMirrorTimeRef = useRef<number>(0);
+  const scrubTimeEpochRef = useRef<number>(0);
+  const scrubConfirmedEpochRef = useRef<number>(0);
+  const scrubDidAdvanceInEpochRef = useRef<boolean>(false);
+  const isSyntheticBurstScrubRef = useRef<boolean>(false);
+  const lastTapUpRef = useRef<{ dir: -1 | 1; timestamp: number } | null>(null);
+  const tapStreakRef = useRef<TapStreakState>({ dir: null, count: 0, lastTimestamp: 0 });
   const lastSavedTimeRef = useRef<number>(0);
   const hasResumedRef = useRef<boolean>(false);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const playPauseTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const noticeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const activeDownKeysRef = useRef<Set<string>>(new Set());
 
+  // Playback State Watchdog Refs
+  const playerPlayingRef = useRef<boolean>(false);
+  const playerStatusRef = useRef<PlayerStatusLike>('loading');
+  const userWantsPlaybackRef = useRef<boolean>(true);
+  const hasEndedRef = useRef<boolean>(false);
+  const pausedRef = useRef<boolean>(false);
+  const isBufferingRef = useRef<boolean>(true);
+  const showManualReloadRef = useRef<boolean>(false);
+  const lastAdvanceTimeRef = useRef<number>(0);
+  const lastAdvanceTimestampRef = useRef<number>(0);
+  const softKickAttemptedRef = useRef<boolean>(false);
+  const stallReloadAttemptsRef = useRef<number>(0);
+  const pendingResumePositionRef = useRef<number | null>(null);
+  const resumeSeekGuardRef = useRef<{ target: number; expiresAt: number } | null>(null);
+  const pendingPauseConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressNextSelectPauseRef = useRef<boolean>(false);
+
+  const clearPendingPauseConfirm = useCallback(() => {
+    if (pendingPauseConfirmTimerRef.current) {
+      clearTimeout(pendingPauseConfirmTimerRef.current);
+      pendingPauseConfirmTimerRef.current = null;
+    }
+  }, []);
+
+  const setBufferingState = useCallback((next: boolean) => {
+    isBufferingRef.current = next;
+    setIsBuffering(next);
+  }, []);
+
+  const setManualReloadVisible = useCallback((next: boolean) => {
+    showManualReloadRef.current = next;
+    setShowManualReload(next);
+  }, []);
+
+  const animeSlugRef = useRef(animeSlug);
   const currentTimeRef = useRef(currentTime);
   const durationRef = useRef(duration);
   const currentEpisodeNumberRef = useRef(currentEpisodeNumber);
+  const activeOverlayRef = useRef(activeOverlay);
+  const currentEpisodeRef = useRef<Episode | undefined>(undefined);
+  const activeServerIdRef = useRef(activeServerId);
+  const detailEpisodesRef = useRef<Episode[]>([]);
+  const nextEpisodeRef = useRef<Episode | null>(null);
+
+  useEffect(() => {
+    animeSlugRef.current = animeSlug;
+  }, [animeSlug]);
+
+  useEffect(() => {
+    isBufferingRef.current = isBuffering;
+  }, [isBuffering]);
+
+  useEffect(() => {
+    showManualReloadRef.current = showManualReload;
+  }, [showManualReload]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    userWantsPlaybackRef.current = !paused && !hasEndedRef.current;
+    if (paused) {
+      clearPendingPauseConfirm();
+    } else if (!hasEndedRef.current) {
+      lastAdvanceTimestampRef.current = Date.now();
+    }
+  }, [paused, clearPendingPauseConfirm]);
+
+  useEffect(() => {
+    activeServerIdRef.current = activeServerId;
+  }, [activeServerId]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -105,11 +308,52 @@ export const PlayerScreen: React.FC = () => {
 
   useEffect(() => {
     durationRef.current = duration;
-  }, [duration]);
+    scrubDuration.set(duration);
+  }, [duration, scrubDuration]);
+
+  const handleScrubFrame = useCallback(
+    (frameInfo: { timeSincePreviousFrame: number | null }) => {
+      'worklet';
+      if (!scrubActive.get() || !scrubAdvancing.get()) return;
+      const dur = scrubDuration.get();
+      if (dur <= 0) return;
+      const dtMs =
+        frameInfo.timeSincePreviousFrame === null
+          ? 16.67
+          : Math.min(Math.max(frameInfo.timeSincePreviousFrame, 0), 50);
+      const nextElapsed = scrubElapsedMs.get() + dtMs;
+      scrubElapsedMs.set(nextElapsed);
+      const speed = computeScrubSpeedPerSecond(nextElapsed, dur);
+      const dir = scrubDirection.get();
+      const delta = dir * speed * (dtMs / 1000);
+      const nextTime = clampScrubTime(scrubCurrentTime.get() + delta, dur);
+      scrubCurrentTime.set(nextTime);
+      scrubUiAdvancedSV.set(true);
+    },
+    [
+      scrubActive,
+      scrubAdvancing,
+      scrubDuration,
+      scrubElapsedMs,
+      scrubDirection,
+      scrubCurrentTime,
+      scrubUiAdvancedSV,
+    ],
+  );
+
+  const scrubFrameCallback = useFrameCallback(handleScrubFrame, false);
+
+  useEffect(() => {
+    scrubFrameCallback.setActive(isScrubbing);
+  }, [isScrubbing, scrubFrameCallback]);
 
   useEffect(() => {
     currentEpisodeNumberRef.current = currentEpisodeNumber;
   }, [currentEpisodeNumber]);
+
+  useEffect(() => {
+    activeOverlayRef.current = activeOverlay;
+  }, [activeOverlay]);
 
   // 1. Fetch Anime Detail (episodes list, title, servers)
   const {
@@ -119,6 +363,28 @@ export const PlayerScreen: React.FC = () => {
     refetch: refetchDetail,
   } = useAnimeDetail(animeSlug);
 
+  const animeDetailRef = useRef(animeDetail);
+  // Strict pure MyAnimeList ID (ONLY animeDetail.malId, never aniListMedia.idMal fallback)
+  const pureMalIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    pureMalIdRef.current = null;
+  }, [animeSlug]);
+  useEffect(() => {
+    animeDetailRef.current = animeDetail;
+    if (
+      animeDetail &&
+      animeDetail.id === animeSlug &&
+      typeof animeDetail.malId === 'number' &&
+      Number.isFinite(animeDetail.malId) &&
+      animeDetail.malId > 0
+    ) {
+      pureMalIdRef.current = Math.floor(animeDetail.malId);
+      recordAnimeMalMapping(animeDetail);
+    } else {
+      pureMalIdRef.current = null;
+    }
+  }, [animeDetail, animeSlug]);
+
   const storedProgress = useMemo(() => {
     return animeSlug ? AppStorage.getWatchProgress(animeSlug, currentEpisodeNumber) : undefined;
   }, [animeSlug, currentEpisodeNumber]);
@@ -127,14 +393,167 @@ export const PlayerScreen: React.FC = () => {
     return params.title || animeDetail?.title || storedProgress?.animeTitle || 'KuroTV Player';
   }, [params.title, animeDetail?.title, storedProgress?.animeTitle]);
 
+  const displayAnimeTitleRef = useRef(displayAnimeTitle);
+  useEffect(() => {
+    displayAnimeTitleRef.current = displayAnimeTitle;
+  }, [displayAnimeTitle]);
+
+  const flushRefProgressToStorageAndSync = useCallback((markCurrentCompleted = false) => {
+    const slug = animeSlugRef.current;
+    if (!slug || durationRef.current <= 0) return;
+    if (!markCurrentCompleted && currentTimeRef.current <= 0) return;
+    const eps = detailEpisodesRef.current;
+    const epNum = currentEpisodeNumberRef.current;
+    const nextEpForSaved =
+      eps.find((e) => e.number === epNum + 1) ||
+      eps.find((e) => e.number > epNum) ||
+      null;
+    const statusLower = animeDetailRef.current?.status?.toLowerCase() || '';
+    const isOngoing =
+      String(animeDetailRef.current?.totalEpisodes ?? '').includes('?') ||
+      statusLower.includes('ongoing') ||
+      statusLower.includes('in corso');
+    const effectiveCurrentTime = markCurrentCompleted
+      ? durationRef.current
+      : currentTimeRef.current;
+    saveWatchProgressAndSync(
+      {
+        animeId: slug,
+        animeTitle: animeDetailRef.current?.title || displayAnimeTitleRef.current || 'Anime',
+        thumbnail: currentEpisodeRef.current?.thumbnail || animeDetailRef.current?.thumbnail || '',
+        episodeId: currentEpisodeRef.current?.id || '',
+        episodeNumber: epNum,
+        totalEpisodes: animeDetailRef.current?.totalEpisodes ?? (eps.length > 0 ? eps.length : undefined),
+        isOngoing,
+        nextEpisode: nextEpForSaved
+          ? {
+              id: nextEpForSaved.id,
+              number: nextEpForSaved.number,
+              dataId: nextEpForSaved.dataId,
+            }
+          : undefined,
+        currentTime: effectiveCurrentTime,
+        duration: durationRef.current,
+        dataId: currentEpisodeRef.current?.dataId,
+        serverId: activeServerIdRef.current,
+      },
+      true,
+      pureMalIdRef.current,
+    );
+  }, []);
+
+  const applyPausedState = useCallback(
+    (nextPaused: boolean) => {
+      const wasPaused = pausedRef.current;
+      const transition = resolvePauseTransitionState({
+        paused: nextPaused,
+        hasEnded: hasEndedRef.current,
+      });
+      pausedRef.current = transition.paused;
+      userWantsPlaybackRef.current = transition.userWantsPlayback;
+      if (transition.shouldResetSoftKick) {
+        softKickAttemptedRef.current = false;
+      }
+      setBufferingState(transition.isBuffering);
+      setManualReloadVisible(transition.showManualReload);
+      if (transition.paused) {
+        clearPendingPauseConfirm();
+        if (!wasPaused) {
+          flushRefProgressToStorageAndSync();
+        }
+      } else if (transition.shouldResetAdvanceTimestamp) {
+        lastAdvanceTimestampRef.current = Date.now();
+      }
+      setPaused(transition.paused);
+    },
+    [
+      clearPendingPauseConfirm,
+      flushRefProgressToStorageAndSync,
+      setBufferingState,
+      setManualReloadVisible,
+    ],
+  );
+
+  const togglePaused = useCallback(() => {
+    applyPausedState(!pausedRef.current);
+  }, [applyPausedState]);
+
+  // AniList Media (to get idMal fallback if animeDetail.malId is missing)
+  const { data: aniListMedia } = useAniListMedia(
+    animeDetail?.anilistId,
+    displayAnimeTitle,
+  );
+
+  const effectiveMalId = useMemo(() => {
+    if (animeDetail?.malId && animeDetail.malId > 0) return animeDetail.malId;
+    if (aniListMedia?.idMal && aniListMedia.idMal > 0) return aniListMedia.idMal;
+    return null;
+  }, [animeDetail?.malId, aniListMedia?.idMal]);
+
+  // AniSkip Configuration & Queries (reactive on focus & storage updates)
+  const [aniSkipSettings, setAniSkipSettings] = useState<AniSkipSettings>(() =>
+    AppStorage.getAniSkipSettings(),
+  );
+  const aniSkipSettingsRef = useRef<AniSkipSettings>(aniSkipSettings);
+
+  useFocusEffect(
+    useCallback(() => {
+      setAniSkipSettings(AppStorage.getAniSkipSettings());
+    }, []),
+  );
+
+  useEffect(() => {
+    return AppStorage.addStorageListener(() => {
+      setAniSkipSettings(AppStorage.getAniSkipSettings());
+    });
+  }, []);
+
+  useEffect(() => {
+    aniSkipSettingsRef.current = aniSkipSettings;
+  }, [aniSkipSettings]);
+
+  const isEpisodeNumberValid =
+    currentEpisodeNumber !== undefined &&
+    currentEpisodeNumber !== null &&
+    Number.isFinite(currentEpisodeNumber) &&
+    currentEpisodeNumber >= 0;
+
+  const { data: aniSkipResults = [] } = useAniSkipTimes({
+    malId: effectiveMalId,
+    episodeNumber: currentEpisodeNumber,
+    enabled:
+      aniSkipSettings.mode !== 'disabled' &&
+      Boolean(effectiveMalId && effectiveMalId > 0 && isEpisodeNumberValid),
+  });
+
+  const aniSkipResultsRef = useRef<AniSkipResult[]>(aniSkipResults);
+  useEffect(() => {
+    aniSkipResultsRef.current = aniSkipResults;
+  }, [aniSkipResults]);
+
+  const eligibleSkipTimes = useMemo(() => {
+    if (aniSkipSettings.mode === 'disabled') return [];
+    return aniSkipResults.filter((item) => {
+      const t = item.skipType;
+      if ((t === 'op' || t === 'mixed-op') && !aniSkipSettings.enableOpening) return false;
+      if ((t === 'ed' || t === 'mixed-ed') && !aniSkipSettings.enableEnding) return false;
+      if (t === 'recap' && !aniSkipSettings.enableRecap) return false;
+      return true;
+    });
+  }, [aniSkipResults, aniSkipSettings]);
+
+  const [skippedIntervalIds, setSkippedIntervalIds] = useState<Set<string>>(new Set());
+  const skippedIntervalIdsRef = useRef<Set<string>>(new Set());
+  const autoSkippedIntervalIdsRef = useRef<Set<string>>(new Set());
+
   const titleFontSize = useMemo(() => {
     const len = displayAnimeTitle.length;
-    if (len > 70) return 18;
-    if (len > 55) return 20;
-    if (len > 40) return 24;
-    if (len > 30) return 28;
-    return theme.typography.title.fontSize;
-  }, [displayAnimeTitle, theme.typography.title.fontSize]);
+    if (len > 70) return 14;
+    if (len > 55) return 15;
+    if (len > 40) return 17;
+    if (len > 30) return 18;
+    return 20;
+  }, [displayAnimeTitle]);
 
   const detailEpisodes = useMemo(() => {
     if (!animeDetail) return [];
@@ -154,13 +573,25 @@ export const PlayerScreen: React.FC = () => {
   // Current Episode Object
   const currentEpisode = useMemo(() => {
     const found = detailEpisodes.find((e) => e.number === currentEpisodeNumber);
-    if (found) return found;
+    if (found) {
+      if (!found.dataId && (params.dataId || storedProgress?.dataId)) {
+        return {
+          ...found,
+          dataId: params.dataId || storedProgress?.dataId,
+        };
+      }
+      return found;
+    }
     return {
       id: params.episodeId || '',
       number: currentEpisodeNumber,
-      dataId: params.dataId,
+      dataId: params.dataId || storedProgress?.dataId,
     } as Episode;
-  }, [detailEpisodes, currentEpisodeNumber, params.episodeId, params.dataId]);
+  }, [detailEpisodes, currentEpisodeNumber, params.episodeId, params.dataId, storedProgress?.dataId]);
+ 
+  useEffect(() => {
+    currentEpisodeRef.current = currentEpisode;
+  }, [currentEpisode]);
 
   // Next and Previous Episodes
   const nextEpisode = useMemo(() => {
@@ -171,49 +602,110 @@ export const PlayerScreen: React.FC = () => {
     return detailEpisodes.find((e) => e.number === currentEpisodeNumber - 1) || null;
   }, [detailEpisodes, currentEpisodeNumber]);
 
+  useEffect(() => {
+    detailEpisodesRef.current = detailEpisodes;
+  }, [detailEpisodes]);
+
+  useEffect(() => {
+    nextEpisodeRef.current = nextEpisode;
+  }, [nextEpisode]);
+
+  const aniSkipOverlayState = useMemo(() => {
+    return computeAniSkipOverlayState({
+      currentTime,
+      episodeDuration: duration,
+      skips: aniSkipResults,
+      settings: aniSkipSettings,
+      hasNextEpisode: Boolean(nextEpisode),
+    });
+  }, [currentTime, duration, aniSkipResults, aniSkipSettings, nextEpisode]);
+
+  const activeSkipInterval = useMemo(() => {
+    if (aniSkipSettings.mode !== 'manual') return null;
+    const match = aniSkipOverlayState.primarySkip?.skip ?? null;
+    if (!match) return null;
+    if (skippedIntervalIds.has(match.skipId)) return null;
+    return match;
+  }, [aniSkipSettings.mode, aniSkipOverlayState.primarySkip, skippedIntervalIds]);
+
+  const activeSkipPrompt = useMemo(() => {
+    if (aniSkipSettings.mode === 'disabled') return null;
+    if (aniSkipOverlayState.primarySkip && activeSkipInterval) {
+      return {
+        action: aniSkipOverlayState.primarySkip.action,
+        skip: aniSkipOverlayState.primarySkip.skip,
+        promptId: aniSkipOverlayState.primarySkip.skip.skipId,
+      };
+    }
+    if (
+      aniSkipOverlayState.separateNext &&
+      nextEpisode &&
+      !skippedIntervalIds.has(aniSkipOverlayState.separateNext.promptId)
+    ) {
+      return {
+        action: 'next' as const,
+        skip: null,
+        promptId: aniSkipOverlayState.separateNext.promptId,
+      };
+    }
+    return null;
+  }, [aniSkipSettings.mode, aniSkipOverlayState, activeSkipInterval, nextEpisode, skippedIntervalIds]);
+
+  const isSkipPromptVisible = Boolean(activeSkipPrompt);
+
+  const isSeriesOngoing = useMemo(() => {
+    const totalStr = String(animeDetail?.totalEpisodes ?? '').trim();
+    const statusStr = animeDetail?.status?.toLowerCase() || '';
+    return totalStr.includes('?') || statusStr.includes('ongoing') || statusStr.includes('in corso');
+  }, [animeDetail?.totalEpisodes, animeDetail?.status]);
+
   const activeDrawerEpisode = drawerFocusedEpisode || currentEpisode;
 
-  // Drawer batch pagination for high-performance rendering on long anime (>20 episodes)
-  const [drawerBatchIndex, setDrawerBatchIndex] = useState<number>(0);
+  const [metadataAnchor, setMetadataAnchor] = useState<number>(() => currentEpisodeNumber);
+  const metadataAnchorRef = useRef<number>(currentEpisodeNumber);
+  const [accumulatedMetadataMap, setAccumulatedMetadataMap] = useState<Record<number, EpisodeMetadata>>({});
 
-  const totalDrawerBatches = useMemo(() => {
-    return Math.max(1, Math.ceil(detailEpisodes.length / 20));
-  }, [detailEpisodes.length]);
-
-  const currentEpBatchIndex = useMemo(() => {
-    if (detailEpisodes.length === 0) return 0;
-    return getEpisodeBatchIndex(detailEpisodes, currentEpisodeNumber, 20);
-  }, [detailEpisodes, currentEpisodeNumber]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAccumulatedMetadataMap({});
+  }, [animeSlug]);
 
   useEffect(() => {
     if (activeOverlay === 'episodesDrawer') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDrawerBatchIndex(currentEpBatchIndex);
+      setMetadataAnchor(currentEpisodeNumber);
+      metadataAnchorRef.current = currentEpisodeNumber;
+    } else {
+      setDrawerFocusedEpisode(null);
     }
-  }, [activeOverlay, currentEpBatchIndex]);
+  }, [activeOverlay, currentEpisodeNumber]);
 
-  // Safely clamped drawer batch index to prevent out-of-bounds rendering on server switch or rapid pagination
-  const safeDrawerBatchIndex = useMemo(() => {
-    return getSafeBatchIndex(drawerBatchIndex, detailEpisodes.length, 20);
-  }, [drawerBatchIndex, detailEpisodes.length]);
-
-  useEffect(() => {
-    if (drawerBatchIndex >= totalDrawerBatches && totalDrawerBatches > 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDrawerBatchIndex(Math.max(0, totalDrawerBatches - 1));
+  const handleFocusEpisode = useCallback((ep: Episode) => {
+    setDrawerFocusedEpisode(ep);
+    // Smooth dynamic window shift:
+    // If the user moves by 2 or more episodes in the scrolling direction,
+    // advance or retract the metadata anchor in steps of 2 so the next 2 episodes are fetched.
+    const currentAnchor = metadataAnchorRef.current;
+    const diff = ep.number - currentAnchor;
+    if (diff >= 2) {
+      const step = Math.floor(diff / 2) * 2;
+      const nextAnchor = currentAnchor + step;
+      metadataAnchorRef.current = nextAnchor;
+      setMetadataAnchor(nextAnchor);
+    } else if (diff <= -2) {
+      const step = Math.floor(Math.abs(diff) / 2) * 2;
+      const nextAnchor = currentAnchor - step;
+      metadataAnchorRef.current = nextAnchor;
+      setMetadataAnchor(nextAnchor);
     }
-  }, [drawerBatchIndex, totalDrawerBatches]);
-
-  const visibleDrawerEpisodes = useMemo(() => {
-    if (detailEpisodes.length <= 25) {
-      return detailEpisodes;
-    }
-    const start = safeDrawerBatchIndex * 20;
-    return detailEpisodes.slice(start, start + 20);
-  }, [detailEpisodes, safeDrawerBatchIndex]);
+  }, []);
 
   // Pre-index watch history for O(1) drawer rendering without synchronous MMKV deserialization
+  // Refresh when current episode switches or drawer opens (without churning on 5s progress ticks)
+  const isEpisodesDrawerOpen = activeOverlay === 'episodesDrawer';
   const watchProgressMap = useMemo(() => {
+    void currentEpisodeNumber;
+    void isEpisodesDrawerOpen;
     if (!animeSlug) return new Map<number, boolean>();
     const history = AppStorage.getWatchHistory();
     const map = new Map<number, boolean>();
@@ -226,29 +718,66 @@ export const PlayerScreen: React.FC = () => {
       }
     }
     return map;
-  }, [animeSlug]);
+  }, [animeSlug, currentEpisodeNumber, isEpisodesDrawerOpen]);
+
+  useEffect(() => {
+    metadataAnchorRef.current = metadataAnchor;
+  }, [metadataAnchor]);
 
   // Fetch rich episode metadata for episodes drawer
-  // Strictly bounded to 20 visible episodes to respect Kitsu limits and prevent playback stutter
+  // Dynamic sliding window: loads 4 episodes before metadataAnchor and 4 after (9 episodes),
+  // shifting by 2 in the direction of scroll to prefetch thumbnails and synopses without stutter.
   const drawerEpisodeNumbers = useMemo(() => {
     if (activeOverlay !== 'episodesDrawer') return [];
-    if (visibleDrawerEpisodes.length === 0) return [];
-    const targetEpNumber = activeDrawerEpisode?.number ?? currentEpisodeNumber;
-    const _batchIndex = Math.max(0, Math.floor((targetEpNumber - 1) / 20));
-    void _batchIndex;
-    return visibleDrawerEpisodes.map((e) => e.number);
-  }, [activeOverlay, visibleDrawerEpisodes, activeDrawerEpisode?.number, currentEpisodeNumber]);
+    if (detailEpisodes.length === 0) return [];
+
+    const anchor = Number.isFinite(metadataAnchor) ? metadataAnchor : currentEpisodeNumber;
+    const minEp = detailEpisodes[0].number;
+    const maxEp = detailEpisodes[detailEpisodes.length - 1].number;
+    const startNum = Math.max(minEp, anchor - 4);
+    const endNum = Math.min(maxEp, anchor + 4);
+
+    const requestedNumbers: number[] = [];
+    for (let num = startNum; num <= endNum; num++) {
+      requestedNumbers.push(num);
+    }
+    return requestedNumbers;
+  }, [activeOverlay, detailEpisodes, metadataAnchor, currentEpisodeNumber]);
 
   const { metadataMap: drawerMetadataMap } = useAnimeEpisodeMetadata({
-    malId: animeDetail?.malId,
+    malId: effectiveMalId,
     anilistId: animeDetail?.anilistId,
     title: displayAnimeTitle,
     episodeNumbers: drawerEpisodeNumbers,
     enabled: activeOverlay === 'episodesDrawer',
   });
 
+  useEffect(() => {
+    if (drawerMetadataMap && Object.keys(drawerMetadataMap).length > 0) {
+      setAccumulatedMetadataMap((prev) => {
+        const merged = { ...prev, ...drawerMetadataMap };
+        const keys = Object.keys(merged);
+        if (keys.length <= 50) return merged;
+        const anchor = metadataAnchorRef.current;
+        const sorted = keys
+          .map(Number)
+          .sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor))
+          .slice(0, 50);
+        const bounded: Record<number, EpisodeMetadata> = {};
+        for (const k of sorted) {
+          bounded[k] = merged[k];
+        }
+        return bounded;
+      });
+    }
+  }, [drawerMetadataMap]);
+
+  const mergedDrawerMetadata = useMemo(() => {
+    return { ...accumulatedMetadataMap, ...drawerMetadataMap };
+  }, [accumulatedMetadataMap, drawerMetadataMap]);
+
   const activeDrawerEpMeta = activeDrawerEpisode
-    ? drawerMetadataMap[activeDrawerEpisode.number]
+    ? (mergedDrawerMetadata[activeDrawerEpisode.number] || drawerMetadataMap[activeDrawerEpisode.number])
     : null;
   const activeDrawerThumbnail =
     activeDrawerEpMeta?.thumbnail ||
@@ -262,6 +791,7 @@ export const PlayerScreen: React.FC = () => {
     (activeDrawerEpisode ? `Episodio ${activeDrawerEpisode.number}` : '');
   const activeDrawerSynopsis =
     activeDrawerEpMeta?.synopsis ||
+    animeDetail?.synopsis ||
     'Nessuna descrizione disponibile per questo episodio.';
   const activeDrawerDuration = activeDrawerEpMeta?.length
     ? `${activeDrawerEpMeta.length} min`
@@ -282,10 +812,20 @@ export const PlayerScreen: React.FC = () => {
   const [playerRetryKey, setPlayerRetryKey] = useState<number>(0);
 
   const handleRetry = useCallback(async () => {
+    clearPendingPauseConfirm();
+    resumeSeekGuardRef.current = null;
     setVideoError(null);
     setIsRetrying(true);
-    setIsBuffering(true);
-    setSelectedQualityUrl(null);
+    setBufferingState(true);
+    setManualReloadVisible(false);
+    setDuration(0);
+    durationRef.current = 0;
+    playerPlayingRef.current = false;
+    playerStatusRef.current = 'loading';
+    hasEndedRef.current = false;
+    userWantsPlaybackRef.current = !pausedRef.current;
+    softKickAttemptedRef.current = false;
+    lastAdvanceTimestampRef.current = Date.now();
 
     try {
       let ep = currentEpisode;
@@ -311,10 +851,14 @@ export const PlayerScreen: React.FC = () => {
     } catch (e) {
       console.warn('[PlayerScreen] Retry failed:', e);
     } finally {
+      lastAdvanceTimestampRef.current = Date.now();
       setPlayerRetryKey((k) => k + 1);
       setIsRetrying(false);
     }
   }, [
+    clearPendingPauseConfirm,
+    setBufferingState,
+    setManualReloadVisible,
     currentEpisode,
     animeSlug,
     activeServerId,
@@ -324,35 +868,71 @@ export const PlayerScreen: React.FC = () => {
     queryClient,
   ]);
 
-  // Active Video URL (matches preferred quality or default source)
-  const activeStreamUrl = useMemo(() => {
-    if (selectedQualityUrl) return selectedQualityUrl;
-    if (!videoSource) return null;
-    const preferredQuality = AppStorage.getPreferredQuality();
-    if (preferredQuality !== 'auto' && videoSource.qualities && videoSource.qualities.length > 0) {
-      const match = videoSource.qualities.find((q) => q.quality.toLowerCase().includes(preferredQuality));
-      if (match) return match.url;
+  const handleManualReload = useCallback(() => {
+    suppressNextSelectPauseRef.current = true;
+    Promise.resolve().then(() => {
+      suppressNextSelectPauseRef.current = false;
+    });
+    if (currentTimeRef.current > 1) {
+      pendingResumePositionRef.current = currentTimeRef.current;
     }
-    return videoSource.url;
-  }, [selectedQualityUrl, videoSource]);
+    hasResumedRef.current = false;
+    stallReloadAttemptsRef.current = 0;
+    softKickAttemptedRef.current = false;
+    setManualReloadVisible(false);
+    void handleRetry();
+  }, [handleRetry, setManualReloadVisible]);
+
+  const handleErrorRetry = useCallback(() => {
+    stallReloadAttemptsRef.current = 0;
+    softKickAttemptedRef.current = false;
+    if (pausedRef.current) {
+      applyPausedState(false);
+    }
+    void handleRetry();
+  }, [applyPausedState, handleRetry]);
+
+  // Active Video URL (always selects best offered variant, preserving master for demuxed HLS audio)
+  const activeStreamUrl = useMemo(
+    () => resolveBestStreamUrl(videoSource),
+    [videoSource],
+  );
 
   // Notice helper
   const showNotice = useCallback((text: string) => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     setResumeNotice(text);
-    setTimeout(() => {
+    noticeTimerRef.current = setTimeout(() => {
       setResumeNotice((prev) => (prev === text ? null : prev));
+      noticeTimerRef.current = null;
     }, 3500);
   }, []);
+
+  // AniSkip Execution Helper
+  const handleExecuteSkip = useCallback(
+    (skipItem: AniSkipResult) => {
+      if (skippedIntervalIdsRef.current.has(skipItem.skipId)) return;
+      skippedIntervalIdsRef.current.add(skipItem.skipId);
+      setSkippedIntervalIds((prev) => new Set(prev).add(skipItem.skipId));
+      autoSkippedIntervalIdsRef.current.add(skipItem.skipId);
+      videoRef.current?.seek(skipItem.interval.endTime);
+      setCurrentTime(skipItem.interval.endTime);
+      currentTimeRef.current = skipItem.interval.endTime;
+      showNotice(getAutoSkipToast(skipItem.skipType));
+    },
+    [showNotice],
+  );
+
 
   // OSD Reset Timer (auto-hide after 4 seconds of inactivity)
   const resetOsdTimer = useCallback(() => {
     if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
-    if (activeOverlay === 'none') {
+    if (activeOverlayRef.current === 'none') {
       osdTimerRef.current = setTimeout(() => {
         setOsdVisible(false);
       }, 4000);
     }
-  }, [activeOverlay]);
+  }, []);
 
   // Play/Pause icon pop animation
   const triggerPlayPauseAnimation = useCallback(() => {
@@ -369,6 +949,393 @@ export const PlayerScreen: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const resetSkipFlagsForTargetTime = useCallback((targetTime: number) => {
+    const items = aniSkipResultsRef.current;
+    if (!items || items.length === 0) return;
+    let changed = false;
+    for (const item of items) {
+      if (targetTime <= 0.5 || targetTime < item.interval.startTime - 2) {
+        if (skippedIntervalIdsRef.current.has(item.skipId)) {
+          skippedIntervalIdsRef.current.delete(item.skipId);
+          changed = true;
+        }
+        autoSkippedIntervalIdsRef.current.delete(item.skipId);
+      }
+      if (
+        isEndingSkipType(item.skipType) &&
+        (targetTime <= 0.5 || targetTime < item.interval.endTime - 2)
+      ) {
+        const postPromptId = `${item.skipId}-post-next`;
+        if (skippedIntervalIdsRef.current.has(postPromptId)) {
+          skippedIntervalIdsRef.current.delete(postPromptId);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      setSkippedIntervalIds(new Set(skippedIntervalIdsRef.current));
+    }
+  }, []);
+
+  const clearHoldDetectTimer = useCallback(() => {
+    if (holdDetectTimerRef.current) {
+      clearTimeout(holdDetectTimerRef.current);
+      holdDetectTimerRef.current = null;
+    }
+  }, []);
+
+  const clearReholdDetectTimer = useCallback(() => {
+    if (reholdDetectTimerRef.current) {
+      clearTimeout(reholdDetectTimerRef.current);
+      reholdDetectTimerRef.current = null;
+    }
+  }, []);
+
+  const clearTapDisambiguationTimer = useCallback(() => {
+    if (tapDisambiguationTimerRef.current) {
+      clearTimeout(tapDisambiguationTimerRef.current);
+      tapDisambiguationTimerRef.current = null;
+    }
+  }, []);
+
+  const clearAdvancingStopTimer = useCallback(() => {
+    if (advancingStopTimerRef.current) {
+      clearTimeout(advancingStopTimerRef.current);
+      advancingStopTimerRef.current = null;
+    }
+  }, []);
+
+  const clearLivePreviewSeekTimers = useCallback(() => {
+    if (scrubLiveSeekTimerRef.current) {
+      clearTimeout(scrubLiveSeekTimerRef.current);
+      scrubLiveSeekTimerRef.current = null;
+    }
+    if (scrubSeekSettledTimerRef.current) {
+      clearTimeout(scrubSeekSettledTimerRef.current);
+      scrubSeekSettledTimerRef.current = null;
+    }
+  }, []);
+
+  const writeScrubCurrentTimeFromJS = useCallback(
+    (nextTime: number): number => {
+      const clamped = clampScrubTime(nextTime, durationRef.current);
+      const nextEpoch = scrubTimeEpochRef.current + 1;
+      scrubTimeEpochRef.current = nextEpoch;
+      scrubMirrorTimeRef.current = clamped;
+      scrubDidAdvanceInEpochRef.current = false;
+      scrubUiAdvancedSV.set(false);
+      scrubTimeEpochSV.set(nextEpoch);
+      scrubCurrentTime.set(clamped);
+      return clamped;
+    },
+    [scrubCurrentTime, scrubTimeEpochSV, scrubUiAdvancedSV],
+  );
+
+  const readCurrentScrubTimeOnJS = useCallback((): number => {
+    const dur = durationRef.current;
+    if (
+      scrubConfirmedEpochRef.current === scrubTimeEpochRef.current &&
+      scrubDidAdvanceInEpochRef.current
+    ) {
+      const live = clampScrubTime(scrubCurrentTime.get(), dur);
+      scrubMirrorTimeRef.current = live;
+      return live;
+    }
+    return clampScrubTime(scrubMirrorTimeRef.current, dur);
+  }, [scrubCurrentTime]);
+
+  const dispatchLivePreviewSeek = useCallback((targetTime: number) => {
+    const dur = durationRef.current;
+    if (dur <= 0 || !isScrubbingRef.current) return;
+    const clamped = clampScrubTime(targetTime, dur);
+    if (
+      !shouldIssueLivePreviewSeek({
+        targetTime: clamped,
+        lastSeekTime: lastPreviewSeekTargetRef.current,
+        originTime: scrubOriginTimeRef.current,
+      })
+    ) {
+      return;
+    }
+    lastPreviewSeekAtRef.current = Date.now();
+    lastPreviewSeekTargetRef.current = clamped;
+    didLivePreviewSeekRef.current = true;
+    setIsPreviewSeeking(true);
+    if (scrubSeekSettledTimerRef.current) {
+      clearTimeout(scrubSeekSettledTimerRef.current);
+    }
+    scrubSeekSettledTimerRef.current = setTimeout(() => {
+      scrubSeekSettledTimerRef.current = null;
+      setIsPreviewSeeking(false);
+    }, 1500);
+    videoRef.current?.seek(clamped);
+  }, []);
+
+  const scheduleLivePreviewSeek = useCallback(
+    (targetTime: number, options?: { immediate?: boolean }) => {
+      if (!isScrubbingRef.current) return;
+      if (options?.immediate) {
+        if (scrubLiveSeekTimerRef.current) {
+          clearTimeout(scrubLiveSeekTimerRef.current);
+          scrubLiveSeekTimerRef.current = null;
+        }
+        dispatchLivePreviewSeek(targetTime);
+        return;
+      }
+      const elapsed = Date.now() - lastPreviewSeekAtRef.current;
+      if (elapsed >= SCRUB_LIVE_SEEK_THROTTLE_MS) {
+        if (scrubLiveSeekTimerRef.current) {
+          clearTimeout(scrubLiveSeekTimerRef.current);
+          scrubLiveSeekTimerRef.current = null;
+        }
+        dispatchLivePreviewSeek(targetTime);
+        return;
+      }
+      if (scrubLiveSeekTimerRef.current === null) {
+        const waitMs = Math.max(16, SCRUB_LIVE_SEEK_THROTTLE_MS - elapsed);
+        scrubLiveSeekTimerRef.current = setTimeout(() => {
+          scrubLiveSeekTimerRef.current = null;
+          if (!isScrubbingRef.current) return;
+          dispatchLivePreviewSeek(readCurrentScrubTimeOnJS());
+        }, waitMs);
+      }
+    },
+    [dispatchLivePreviewSeek, readCurrentScrubTimeOnJS],
+  );
+
+  const handleScrubUiSync = useCallback(
+    (epoch: number, time: number, uiAdvanced: boolean) => {
+      if (epoch !== scrubTimeEpochRef.current) return;
+      scrubConfirmedEpochRef.current = epoch;
+      scrubMirrorTimeRef.current = time;
+      scrubDidAdvanceInEpochRef.current = uiAdvanced;
+      if (isScrubbingRef.current && isScrubAdvancingRef.current && uiAdvanced) {
+        scheduleLivePreviewSeek(time);
+      }
+    },
+    [scheduleLivePreviewSeek],
+  );
+
+  const beginAdvancing = useCallback(
+    (direction: -1 | 1) => {
+      clearAdvancingStopTimer();
+      isScrubAdvancingRef.current = true;
+      scrubDirectionRef.current = direction;
+      scrubDirection.set(direction);
+      scrubElapsedMs.set(0);
+      scrubAdvancing.set(true);
+    },
+    [clearAdvancingStopTimer, scrubDirection, scrubElapsedMs, scrubAdvancing],
+  );
+
+  const stopAdvancing = useCallback(() => {
+    clearAdvancingStopTimer();
+    isScrubAdvancingRef.current = false;
+    scrubAdvancing.set(false);
+    scrubElapsedMs.set(0);
+    if (isScrubbingRef.current) {
+      scheduleLivePreviewSeek(readCurrentScrubTimeOnJS(), { immediate: true });
+    }
+  }, [
+    clearAdvancingStopTimer,
+    readCurrentScrubTimeOnJS,
+    scheduleLivePreviewSeek,
+    scrubAdvancing,
+    scrubElapsedMs,
+  ]);
+
+  const cancelScrubbing = useCallback(
+    (options?: { restorePosition?: boolean }) => {
+      clearHoldDetectTimer();
+      clearReholdDetectTimer();
+      clearTapDisambiguationTimer();
+      clearAdvancingStopTimer();
+      clearLivePreviewSeekTimers();
+      heldDirectionRef.current = null;
+      isSyntheticBurstScrubRef.current = false;
+      isScrubAdvancingRef.current = false;
+      lastTapUpRef.current = null;
+      tapStreakRef.current = { dir: null, count: 0, lastTimestamp: 0 };
+      setIsPreviewSeeking(false);
+      if (!isScrubbingRef.current) return;
+      const shouldRestore = Boolean(
+        options?.restorePosition && didLivePreviewSeekRef.current,
+      );
+      const originTime = clampScrubTime(
+        scrubOriginTimeRef.current,
+        durationRef.current,
+      );
+      didLivePreviewSeekRef.current = false;
+      lastPreviewSeekTargetRef.current = null;
+      lastPreviewSeekAtRef.current = 0;
+
+      scrubActive.set(false);
+      scrubAdvancing.set(false);
+      scrubFrameCallback.setActive(false);
+      isScrubbingRef.current = false;
+      setIsScrubbing(false);
+
+      if (shouldRestore) {
+        resumeSeekGuardRef.current = {
+          target: originTime,
+          expiresAt: Date.now() + 2000,
+        };
+        videoRef.current?.seek(originTime);
+        setCurrentTime(originTime);
+        currentTimeRef.current = originTime;
+        lastAdvanceTimeRef.current = originTime;
+        resetSkipFlagsForTargetTime(originTime);
+      }
+      lastAdvanceTimestampRef.current = Date.now();
+    },
+    [
+      clearHoldDetectTimer,
+      clearReholdDetectTimer,
+      clearTapDisambiguationTimer,
+      clearAdvancingStopTimer,
+      clearLivePreviewSeekTimers,
+      resetSkipFlagsForTargetTime,
+      scrubActive,
+      scrubAdvancing,
+      scrubFrameCallback,
+    ],
+  );
+
+  const startScrubbing = useCallback(
+    (
+      direction: -1 | 1,
+      options?: { syntheticBurst?: boolean; startAdvancing?: boolean },
+    ) => {
+      const dur = durationRef.current;
+      if (dur <= 0) return;
+      clearHoldDetectTimer();
+      clearReholdDetectTimer();
+      clearTapDisambiguationTimer();
+      clearAdvancingStopTimer();
+      clearLivePreviewSeekTimers();
+      if (seekCommitTimerRef.current) {
+        clearTimeout(seekCommitTimerRef.current);
+        seekCommitTimerRef.current = null;
+      }
+      const pendingDelta = seekAccumulatorRef.current;
+      const originTime = clampScrubTime(currentTimeRef.current, dur);
+      const startTime = resolveInitialScrubTime(
+        currentTimeRef.current,
+        pendingDelta,
+        dur,
+      );
+      if (pendingDelta !== 0) {
+        seekAccumulatorRef.current = 0;
+        setSeekAccumulator(0);
+      }
+      clearPendingPauseConfirm();
+      setManualReloadVisible(false);
+      setBufferingState(false);
+
+      const shouldAdvance = options?.startAdvancing !== false;
+      isSyntheticBurstScrubRef.current = Boolean(options?.syntheticBurst);
+      isScrubAdvancingRef.current = shouldAdvance;
+      scrubDirectionRef.current = direction;
+      scrubOriginTimeRef.current = originTime;
+      lastPreviewSeekAtRef.current = 0;
+      lastPreviewSeekTargetRef.current = null;
+      didLivePreviewSeekRef.current = false;
+      setIsPreviewSeeking(false);
+      scrubStartTime.set(originTime);
+      writeScrubCurrentTimeFromJS(startTime);
+      scrubElapsedMs.set(0);
+      scrubDuration.set(dur);
+      scrubDirection.set(direction);
+      scrubActive.set(true);
+      scrubAdvancing.set(shouldAdvance);
+
+      isScrubbingRef.current = true;
+      setScrubInitialState({
+        targetTime: startTime,
+        deltaSeconds: Math.round(startTime - originTime),
+        direction,
+      });
+      setIsScrubbing(true);
+      scrubFrameCallback.setActive(true);
+      if (Math.abs(startTime - originTime) >= 0.75) {
+        dispatchLivePreviewSeek(startTime);
+      }
+    },
+    [
+      clearHoldDetectTimer,
+      clearReholdDetectTimer,
+      clearTapDisambiguationTimer,
+      clearAdvancingStopTimer,
+      clearLivePreviewSeekTimers,
+      clearPendingPauseConfirm,
+      dispatchLivePreviewSeek,
+      setBufferingState,
+      setManualReloadVisible,
+      scrubStartTime,
+      writeScrubCurrentTimeFromJS,
+      scrubElapsedMs,
+      scrubDuration,
+      scrubDirection,
+      scrubActive,
+      scrubAdvancing,
+      scrubFrameCallback,
+    ],
+  );
+
+  const commitScrubbing = useCallback(() => {
+    clearHoldDetectTimer();
+    clearReholdDetectTimer();
+    clearTapDisambiguationTimer();
+    clearAdvancingStopTimer();
+    clearLivePreviewSeekTimers();
+    heldDirectionRef.current = null;
+    isSyntheticBurstScrubRef.current = false;
+    isScrubAdvancingRef.current = false;
+    lastTapUpRef.current = null;
+    tapStreakRef.current = { dir: null, count: 0, lastTimestamp: 0 };
+    setIsPreviewSeeking(false);
+    if (!isScrubbingRef.current) return;
+
+    const target = readCurrentScrubTimeOnJS();
+    const needsSeek = shouldCommitSeekAfterPreview(
+      target,
+      didLivePreviewSeekRef.current ? lastPreviewSeekTargetRef.current : null,
+    );
+    didLivePreviewSeekRef.current = false;
+    lastPreviewSeekTargetRef.current = null;
+    lastPreviewSeekAtRef.current = 0;
+
+    scrubActive.set(false);
+    scrubAdvancing.set(false);
+    scrubFrameCallback.setActive(false);
+    isScrubbingRef.current = false;
+    setIsScrubbing(false);
+
+    resumeSeekGuardRef.current = { target, expiresAt: Date.now() + 2000 };
+    if (needsSeek) {
+      videoRef.current?.seek(target);
+    }
+    setCurrentTime(target);
+    currentTimeRef.current = target;
+    lastAdvanceTimeRef.current = target;
+    lastAdvanceTimestampRef.current = Date.now();
+    softKickAttemptedRef.current = false;
+    setManualReloadVisible(false);
+    resetSkipFlagsForTargetTime(target);
+  }, [
+    clearHoldDetectTimer,
+    clearReholdDetectTimer,
+    clearTapDisambiguationTimer,
+    clearAdvancingStopTimer,
+    clearLivePreviewSeekTimers,
+    readCurrentScrubTimeOnJS,
+    scrubActive,
+    scrubAdvancing,
+    scrubFrameCallback,
+    setManualReloadVisible,
+    resetSkipFlagsForTargetTime,
+  ]);
+
   // Seek Accumulator Handler (D-Pad Left / Right repeated clicks)
   const handleSeekDelta = useCallback(
     (deltaSeconds: number) => {
@@ -381,39 +1348,116 @@ export const PlayerScreen: React.FC = () => {
           0,
           Math.min(durationRef.current, currentTimeRef.current + seekAccumulatorRef.current),
         );
+        resumeSeekGuardRef.current = null;
         videoRef.current?.seek(target);
         setCurrentTime(target);
+        currentTimeRef.current = target;
+        lastAdvanceTimeRef.current = target;
+        lastAdvanceTimestampRef.current = Date.now();
+        softKickAttemptedRef.current = false;
+        setManualReloadVisible(false);
         seekAccumulatorRef.current = 0;
         setSeekAccumulator(0);
       }, 400);
     },
-    [],
+    [setManualReloadVisible],
   );
+
+  // Restart Episode Handler (restarts currently playing episode from 0:00)
+  const handleRestartEpisode = useCallback(() => {
+    cancelScrubbing();
+    if (seekCommitTimerRef.current) {
+      clearTimeout(seekCommitTimerRef.current);
+    }
+    clearPendingPauseConfirm();
+    resumeSeekGuardRef.current = null;
+    seekAccumulatorRef.current = 0;
+    setSeekAccumulator(0);
+    currentTimeRef.current = 0;
+    lastAdvanceTimeRef.current = 0;
+    stallReloadAttemptsRef.current = 0;
+    pendingResumePositionRef.current = null;
+    hasEndedRef.current = false;
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+    }
+    setAutoCountdown(null);
+    hasResumedRef.current = true;
+    skippedIntervalIdsRef.current.clear();
+    setSkippedIntervalIds(new Set());
+    autoSkippedIntervalIdsRef.current.clear();
+    videoRef.current?.seek(0);
+    setCurrentTime(0);
+    applyPausedState(false);
+    showNotice('Riavvio dall’inizio');
+    if (animeSlug) {
+      saveWatchProgressAndSync(
+        {
+          animeId: animeSlug,
+          animeTitle: animeDetail?.title || displayAnimeTitle,
+          thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
+          episodeId: currentEpisode?.id || '',
+          episodeNumber: currentEpisodeNumber,
+          totalEpisodes: animeDetail?.totalEpisodes ?? (detailEpisodes.length > 0 ? detailEpisodes.length : undefined),
+          isOngoing: isSeriesOngoing,
+          currentTime: 0,
+          duration: durationRef.current,
+          dataId: currentEpisode?.dataId,
+          serverId: activeServerId,
+        },
+        true,
+      );
+    }
+    resetOsdTimer();
+  }, [
+    cancelScrubbing,
+    clearPendingPauseConfirm,
+    applyPausedState,
+    animeSlug,
+    animeDetail?.title,
+    animeDetail?.thumbnail,
+    currentEpisode?.thumbnail,
+    currentEpisode?.id,
+    currentEpisode?.dataId,
+    activeServerId,
+    currentEpisodeNumber,
+    animeDetail?.totalEpisodes,
+    detailEpisodes.length,
+    isSeriesOngoing,
+    displayAnimeTitle,
+    resetOsdTimer,
+    showNotice,
+  ]);
 
   // Switch Episode In-Player
   const handleSwitchEpisode = useCallback(
-    (targetEpisode: Episode) => {
+    (targetEpisode: Episode, options?: { markCurrentCompleted?: boolean }) => {
+      cancelScrubbing();
+      clearPendingPauseConfirm();
+      resumeSeekGuardRef.current = null;
       // Save current progress before switching
-      if (animeSlug && currentTimeRef.current > 0 && durationRef.current > 0) {
-        AppStorage.saveWatchProgress({
-          animeId: animeSlug,
-          animeTitle: animeDetail?.title || 'Anime',
-          thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
-          episodeId: currentEpisode?.id || '',
-          episodeNumber: currentEpisodeNumberRef.current,
-          currentTime: currentTimeRef.current,
-          duration: durationRef.current,
-        });
-      }
+      flushRefProgressToStorageAndSync(Boolean(options?.markCurrentCompleted));
 
       // Reset playback state for new episode
+      skippedIntervalIdsRef.current.clear();
+      setSkippedIntervalIds(new Set());
+      autoSkippedIntervalIdsRef.current.clear();
+      aniSkipResultsRef.current = [];
+      currentEpisodeNumberRef.current = targetEpisode.number;
       setCurrentEpisodeNumber(targetEpisode.number);
       setCurrentTime(0);
+      currentTimeRef.current = 0;
       setDuration(0);
-      setPaused(false);
-      setIsBuffering(true);
-      setSelectedQualityUrl(null);
-      setAudioTracks([]);
+      durationRef.current = 0;
+      hasEndedRef.current = false;
+      applyPausedState(false);
+      setBufferingState(true);
+      playerStatusRef.current = 'loading';
+      playerPlayingRef.current = false;
+      lastAdvanceTimeRef.current = 0;
+      lastAdvanceTimestampRef.current = Date.now();
+      stallReloadAttemptsRef.current = 0;
+      pendingResumePositionRef.current = null;
       setSelectedAudioTrackIndex(null);
       setPlaybackRate(1.0);
       setActiveOverlay('none');
@@ -427,16 +1471,46 @@ export const PlayerScreen: React.FC = () => {
       }
       resetOsdTimer();
     },
-    [animeSlug, animeDetail, currentEpisode, resetOsdTimer],
+    [
+      applyPausedState,
+      cancelScrubbing,
+      clearPendingPauseConfirm,
+      flushRefProgressToStorageAndSync,
+      resetOsdTimer,
+      setBufferingState,
+    ],
   );
+
+  const handleSwitchEpisodeRef = useRef(handleSwitchEpisode);
+  useEffect(() => {
+    handleSwitchEpisodeRef.current = handleSwitchEpisode;
+  }, [handleSwitchEpisode]);
+
+  // Close Episodes Drawer
+  const handleCloseDrawer = useCallback(() => {
+    setActiveOverlay('none');
+    setDrawerFocusedEpisode(null);
+    resetOsdTimer();
+  }, [resetOsdTimer]);
 
   // Switch Video Server
   const handleSelectServer = (server: VideoServer) => {
+    clearPendingPauseConfirm();
+    resumeSeekGuardRef.current = null;
+    if (currentTimeRef.current > 1) {
+      pendingResumePositionRef.current = currentTimeRef.current;
+    }
+    hasResumedRef.current = false;
+    playerPlayingRef.current = false;
+    playerStatusRef.current = 'loading';
+    hasEndedRef.current = false;
+    softKickAttemptedRef.current = false;
+    stallReloadAttemptsRef.current = 0;
+    lastAdvanceTimestampRef.current = Date.now();
+    setManualReloadVisible(false);
     setActiveServerId(server.id);
-    setSelectedQualityUrl(null);
-    setAudioTracks([]);
     setSelectedAudioTrackIndex(null);
-    setIsBuffering(true);
+    setBufferingState(true);
     setVideoError(null);
     setPlayerRetryKey((k) => k + 1);
     showNotice(`Server selezionato: ${server.name}`);
@@ -444,89 +1518,370 @@ export const PlayerScreen: React.FC = () => {
     resetOsdTimer();
   };
 
-  // Switch Video Quality
-  const handleSelectQuality = (quality: DirectVideoQuality) => {
-    setSelectedQualityUrl(quality.url);
-    showNotice(`Qualità stream: ${quality.quality}`);
-    setActiveOverlay('none');
-    resetOsdTimer();
-  };
-
-  // Switch Audio Track
-  const handleSelectAudioTrack = (trackIndex: number) => {
-    setSelectedAudioTrackIndex(trackIndex);
-    const track = audioTracks.find((t) => t.index === trackIndex);
-    const label = track?.title || track?.language || `Traccia ${trackIndex + 1}`;
-    showNotice(`Audio: ${label}`);
-    setActiveOverlay('none');
-    resetOsdTimer();
-  };
-
   // Switch Playback Speed
   const handleSelectPlaybackRate = (rate: number) => {
     setPlaybackRate(rate);
-    showNotice(`Velocità: ${rate}x`);
+    showNotice(`Velocità: ${rate.toFixed(2)}x`);
     setActiveOverlay('none');
-    resetOsdTimer();
+    setOsdVisible(false);
+    if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
   };
 
   // Video Events
+  const handleLoadStart = () => {
+    clearPendingPauseConfirm();
+    playerStatusRef.current = 'loading';
+    hasEndedRef.current = false;
+    softKickAttemptedRef.current = false;
+    lastAdvanceTimestampRef.current = Date.now();
+    setManualReloadVisible(false);
+    const statusState = resolveStatusChangeState({
+      status: 'loading',
+      hasError: false,
+      playerPlaying: playerPlayingRef.current,
+      userWantsPlayback: userWantsPlaybackRef.current,
+      hasEnded: false,
+      isScrubbing: isScrubbingRef.current || seekAccumulatorRef.current !== 0,
+    });
+    setBufferingState(statusState.isBuffering);
+  };
+
   const handleLoad = (data: OnLoadData) => {
+    clearPendingPauseConfirm();
     const videoDuration = data.duration;
     setDuration(videoDuration);
-    setIsBuffering(false);
+    durationRef.current = videoDuration;
+    playerStatusRef.current = 'readyToPlay';
+    hasEndedRef.current = false;
+    softKickAttemptedRef.current = false;
+    setManualReloadVisible(false);
     setVideoError(null);
+
+    const statusState = resolveStatusChangeState({
+      status: 'readyToPlay',
+      hasError: false,
+      playerPlaying: playerPlayingRef.current,
+      userWantsPlayback: userWantsPlaybackRef.current,
+      hasEnded: false,
+      isScrubbing: isScrubbingRef.current || seekAccumulatorRef.current !== 0,
+    });
+    setBufferingState(statusState.isBuffering);
 
     // Populate available audio tracks if present
     if (data.audioTracks && data.audioTracks.length > 0) {
-      setAudioTracks(data.audioTracks);
       const selected = data.audioTracks.find((t) => t.selected);
       if (selected) {
         setSelectedAudioTrackIndex(selected.index);
       }
     }
 
-    // Auto-Resume transparently from MMKV
-    if (!hasResumedRef.current && animeSlug) {
-      hasResumedRef.current = true;
-      if (params.restart === 'true') {
-        videoRef.current?.seek(0);
-        setCurrentTime(0);
-        showNotice('Riavvio dall’inizio');
-      } else {
-        const saved = AppStorage.getWatchProgress(animeSlug, currentEpisodeNumber);
-        if (saved && saved.currentTime > 5 && !saved.isCompleted && saved.currentTime < videoDuration - 15) {
-          videoRef.current?.seek(saved.currentTime);
-          setCurrentTime(saved.currentTime);
-          showNotice(`Ripreso da ${formatTime(saved.currentTime)}`);
+    // Auto-Resume transparently from stall reload or MMKV progress
+    if (!hasResumedRef.current) {
+      const pendingResume = pendingResumePositionRef.current;
+      if (
+        pendingResume !== null &&
+        pendingResume > 1 &&
+        (videoDuration <= 0 || pendingResume < videoDuration - 2)
+      ) {
+        hasResumedRef.current = true;
+        pendingResumePositionRef.current = null;
+        resumeSeekGuardRef.current = { target: pendingResume, expiresAt: Date.now() + 2000 };
+        videoRef.current?.seek(pendingResume);
+        setCurrentTime(pendingResume);
+        currentTimeRef.current = pendingResume;
+        lastAdvanceTimeRef.current = pendingResume;
+      } else if (animeSlug) {
+        hasResumedRef.current = true;
+        pendingResumePositionRef.current = null;
+        if (params.restart === 'true') {
+          resumeSeekGuardRef.current = null;
+          videoRef.current?.seek(0);
+          setCurrentTime(0);
+          currentTimeRef.current = 0;
+          lastAdvanceTimeRef.current = 0;
+          showNotice('Riavvio dall’inizio');
+        } else {
+          const saved = AppStorage.getWatchProgress(animeSlug, currentEpisodeNumber);
+          if (saved && saved.currentTime > 5 && !saved.isCompleted && saved.currentTime < videoDuration - 15) {
+            resumeSeekGuardRef.current = { target: saved.currentTime, expiresAt: Date.now() + 2000 };
+            videoRef.current?.seek(saved.currentTime);
+            setCurrentTime(saved.currentTime);
+            currentTimeRef.current = saved.currentTime;
+            lastAdvanceTimeRef.current = saved.currentTime;
+            showNotice(`Ripreso da ${formatTime(saved.currentTime)}`);
+          }
         }
       }
     }
+    lastAdvanceTimestampRef.current = Date.now();
+
+    // Pre-warm episodes drawer in background once video is loaded and stable
+    if (prewarmTimerRef.current) clearTimeout(prewarmTimerRef.current);
+    prewarmTimerRef.current = setTimeout(() => {
+      setIsDrawerPrewarmed(true);
+    }, 1500);
   };
 
-  const handleProgress = (data: OnProgressData) => {
-    const time = data.currentTime;
-    setCurrentTime(time);
-
-    // Throttle progress save to MMKV every 5s
-    if (duration > 0 && Date.now() - lastSavedTimeRef.current >= 5000 && animeSlug) {
-      lastSavedTimeRef.current = Date.now();
-      AppStorage.saveWatchProgress({
-        animeId: animeSlug,
-        animeTitle: animeDetail?.title || 'Anime',
-        thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
-        episodeId: currentEpisode?.id || '',
-        episodeNumber: currentEpisodeNumber,
-        totalEpisodes: animeDetail?.totalEpisodes || detailEpisodes.length,
-        currentTime: time,
-        duration,
-      });
+  const handleBuffer = ({ isBuffering: buff }: OnBufferData) => {
+    if (buff) {
+      clearPendingPauseConfirm();
+    }
+    playerStatusRef.current = buff ? 'loading' : 'readyToPlay';
+    const statusState = resolveStatusChangeState({
+      status: playerStatusRef.current,
+      hasError: Boolean(videoError),
+      playerPlaying: playerPlayingRef.current,
+      userWantsPlayback: userWantsPlaybackRef.current,
+      hasEnded: hasEndedRef.current,
+      isScrubbing: isScrubbingRef.current || seekAccumulatorRef.current !== 0,
+    });
+    setBufferingState(statusState.isBuffering);
+    if (!buff) {
+      softKickAttemptedRef.current = false;
+      setManualReloadVisible(false);
     }
   };
 
+  const handlePlaybackStateChanged = ({ isPlaying: nativePlaying, isSeeking }: OnPlaybackStateChangedData) => {
+    const prevWantsPlayback = userWantsPlaybackRef.current;
+    playerPlayingRef.current = nativePlaying;
+    const scrubbingActive = Boolean(
+      isSeeking || isScrubbingRef.current || seekAccumulatorRef.current !== 0,
+    );
+
+    if (nativePlaying) {
+      clearPendingPauseConfirm();
+      const result = resolvePlayingChangeState({
+        playing: true,
+        status: playerStatusRef.current,
+        userWantsPlayback: prevWantsPlayback,
+        hasEnded: hasEndedRef.current,
+        isScrubbing: scrubbingActive,
+      });
+      userWantsPlaybackRef.current = result.userWantsPlayback;
+      setBufferingState(result.isBuffering);
+      if (pausedRef.current && !isScrubbingRef.current) {
+        pausedRef.current = false;
+        setPaused(false);
+      }
+      if (result.shouldResetAdvanceTimestamp) {
+        lastAdvanceTimestampRef.current = Date.now();
+        lastAdvanceTimeRef.current = currentTimeRef.current;
+        softKickAttemptedRef.current = false;
+        stallReloadAttemptsRef.current = 0;
+        setManualReloadVisible(false);
+      }
+      return;
+    }
+
+    if (scrubbingActive || hasEndedRef.current || pausedRef.current || playerStatusRef.current !== 'readyToPlay') {
+      clearPendingPauseConfirm();
+      const result = resolvePlayingChangeState({
+        playing: false,
+        status: playerStatusRef.current,
+        userWantsPlayback: prevWantsPlayback,
+        hasEnded: hasEndedRef.current,
+        isScrubbing: scrubbingActive,
+      });
+      userWantsPlaybackRef.current = result.userWantsPlayback;
+      setBufferingState(result.isBuffering);
+      if (!result.userWantsPlayback && prevWantsPlayback && !hasEndedRef.current && !scrubbingActive && !pausedRef.current) {
+        applyPausedState(true);
+      }
+      return;
+    }
+
+    // In react-native-video (ExoPlayer), onIsPlayingChanged(false) fires right before onEvents->onBuffer(true).
+    // Defer external-pause confirmation briefly so a real buffering transition is never mistaken for a user/system pause.
+    if (!pendingPauseConfirmTimerRef.current) {
+      pendingPauseConfirmTimerRef.current = setTimeout(() => {
+        pendingPauseConfirmTimerRef.current = null;
+        if (
+          playerPlayingRef.current ||
+          pausedRef.current ||
+          hasEndedRef.current ||
+          isScrubbingRef.current ||
+          seekAccumulatorRef.current !== 0 ||
+          playerStatusRef.current !== 'readyToPlay' ||
+          !userWantsPlaybackRef.current
+        ) {
+          return;
+        }
+        const confirmed = resolvePlayingChangeState({
+          playing: false,
+          status: playerStatusRef.current,
+          userWantsPlayback: userWantsPlaybackRef.current,
+          hasEnded: hasEndedRef.current,
+          isScrubbing: false,
+        });
+        userWantsPlaybackRef.current = confirmed.userWantsPlayback;
+        setBufferingState(confirmed.isBuffering);
+        if (!confirmed.userWantsPlayback) {
+          applyPausedState(true);
+        }
+      }, 80);
+    }
+  };
+
+  const handleAudioBecomingNoisy = () => {
+    applyPausedState(true);
+  };
+
+  const handleProgress = (data: OnProgressData) => {
+    if (isScrubbingRef.current) return;
+    const time = data.currentTime;
+
+    if (!hasResumedRef.current && pendingResumePositionRef.current !== null) {
+      lastAdvanceTimestampRef.current = Date.now();
+      return;
+    }
+
+    const seekGuard = resumeSeekGuardRef.current;
+    if (seekGuard) {
+      if (Date.now() > seekGuard.expiresAt || Math.abs(time - seekGuard.target) <= 2) {
+        resumeSeekGuardRef.current = null;
+      } else {
+        lastAdvanceTimestampRef.current = Date.now();
+        return;
+      }
+    }
+
+    setCurrentTime(time);
+    currentTimeRef.current = time;
+
+    if (Math.abs(time - lastAdvanceTimeRef.current) > 0.05) {
+      lastAdvanceTimeRef.current = time;
+      lastAdvanceTimestampRef.current = Date.now();
+      softKickAttemptedRef.current = false;
+      stallReloadAttemptsRef.current = 0;
+      if (showManualReloadRef.current) setManualReloadVisible(false);
+      if (isBufferingRef.current) setBufferingState(false);
+    }
+
+    const currentAniSkipSettings = aniSkipSettingsRef.current;
+    const currentAniSkipResults = aniSkipResultsRef.current;
+
+    // AniSkip Automatic Skip Mode
+    if (
+      currentAniSkipSettings.mode === 'auto' &&
+      hasResumedRef.current &&
+      currentAniSkipResults.length > 0
+    ) {
+      const overlayState = computeAniSkipOverlayState({
+        currentTime: time,
+        episodeDuration: durationRef.current,
+        skips: currentAniSkipResults,
+        settings: currentAniSkipSettings,
+        hasNextEpisode: Boolean(nextEpisodeRef.current),
+        autoSkippedIds: autoSkippedIntervalIdsRef.current,
+      });
+      if (overlayState.autoAction) {
+        const autoCandidate = overlayState.autoAction.skip;
+        autoSkippedIntervalIdsRef.current.add(autoCandidate.skipId);
+        skippedIntervalIdsRef.current.add(autoCandidate.skipId);
+        setSkippedIntervalIds((prev) => new Set(prev).add(autoCandidate.skipId));
+        if (overlayState.autoAction.action === 'next' && nextEpisodeRef.current) {
+          handleSwitchEpisodeRef.current(nextEpisodeRef.current, { markCurrentCompleted: true });
+          return;
+        }
+        const seekTarget =
+          durationRef.current > 0
+            ? Math.min(durationRef.current, autoCandidate.interval.endTime)
+            : autoCandidate.interval.endTime;
+        videoRef.current?.seek(seekTarget);
+        setCurrentTime(seekTarget);
+        currentTimeRef.current = seekTarget;
+        lastAdvanceTimeRef.current = seekTarget;
+        lastAdvanceTimestampRef.current = Date.now();
+        showNotice(getAutoSkipToast(autoCandidate.skipType));
+        return;
+      }
+    }
+
+    // Rewind detection: reset skipped flags if user rewinds before interval start
+    for (const item of eligibleSkipTimes) {
+      if (time <= 0.5 || time < item.interval.startTime - 2) {
+        if (skippedIntervalIdsRef.current.has(item.skipId)) {
+          skippedIntervalIdsRef.current.delete(item.skipId);
+          setSkippedIntervalIds((prev) => {
+            if (!prev.has(item.skipId)) return prev;
+            const next = new Set(prev);
+            next.delete(item.skipId);
+            return next;
+          });
+        }
+        autoSkippedIntervalIdsRef.current.delete(item.skipId);
+      }
+      if (isEndingSkipType(item.skipType) && (time <= 0.5 || time < item.interval.endTime - 2)) {
+        const postPromptId = `${item.skipId}-post-next`;
+        if (skippedIntervalIdsRef.current.has(postPromptId)) {
+          skippedIntervalIdsRef.current.delete(postPromptId);
+          setSkippedIntervalIds((prev) => {
+            if (!prev.has(postPromptId)) return prev;
+            const next = new Set(prev);
+            next.delete(postPromptId);
+            return next;
+          });
+        }
+      }
+    }
+
+    // Throttle progress save to MMKV every 5s (KuroSync remote push debounced 45s)
+    if (duration > 0 && Date.now() - lastSavedTimeRef.current >= 5000 && animeSlug) {
+      lastSavedTimeRef.current = Date.now();
+      saveWatchProgressAndSync(
+        {
+          animeId: animeSlug,
+          animeTitle: animeDetail?.title || displayAnimeTitle || 'Anime',
+          thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
+          episodeId: currentEpisode?.id || '',
+          episodeNumber: currentEpisodeNumber,
+          totalEpisodes: animeDetail?.totalEpisodes ?? (detailEpisodes.length > 0 ? detailEpisodes.length : undefined),
+          isOngoing: isSeriesOngoing,
+          nextEpisode: nextEpisode
+            ? {
+                id: nextEpisode.id,
+                number: nextEpisode.number,
+                dataId: nextEpisode.dataId,
+              }
+            : undefined,
+          currentTime: time,
+          duration,
+          dataId: currentEpisode?.dataId,
+          serverId: activeServerId,
+        },
+        false,
+        pureMalIdRef.current,
+      );
+    }
+  };
+
+  const handleVideoSeek = useCallback((_data: OnSeekData) => {
+    if (scrubSeekSettledTimerRef.current) {
+      clearTimeout(scrubSeekSettledTimerRef.current);
+      scrubSeekSettledTimerRef.current = null;
+    }
+    setIsPreviewSeeking(false);
+  }, []);
+
   const handleVideoError = (err: OnVideoErrorData) => {
+    cancelScrubbing();
+    clearPendingPauseConfirm();
+    resumeSeekGuardRef.current = null;
     console.warn('[PlayerScreen] Video player error:', err);
-    setIsBuffering(false);
+    playerStatusRef.current = 'error';
+    playerPlayingRef.current = false;
+    userWantsPlaybackRef.current = false;
+    setManualReloadVisible(false);
+    const statusState = resolveStatusChangeState({
+      status: 'error',
+      hasError: true,
+      playerPlaying: false,
+      userWantsPlayback: false,
+      hasEnded: hasEndedRef.current,
+      isScrubbing: false,
+    });
+    setBufferingState(statusState.isBuffering);
     setVideoError(
       err?.error?.errorString ||
         'Impossibile caricare il flusso video. Prova a selezionare un altro server.',
@@ -534,17 +1889,41 @@ export const PlayerScreen: React.FC = () => {
   };
 
   const handleEnd = () => {
-    // Save as 100% completed
-    if (animeSlug && duration > 0) {
-      AppStorage.saveWatchProgress({
-        animeId: animeSlug,
-        animeTitle: animeDetail?.title || 'Anime',
-        thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
-        episodeId: currentEpisode?.id || '',
-        episodeNumber: currentEpisodeNumber,
-        currentTime: duration,
-        duration,
-      });
+    clearPendingPauseConfirm();
+    resumeSeekGuardRef.current = null;
+    hasEndedRef.current = true;
+    playerPlayingRef.current = false;
+    userWantsPlaybackRef.current = false;
+    setBufferingState(false);
+    setManualReloadVisible(false);
+
+    const finalDuration = durationRef.current || duration;
+    // Save as 100% completed and flush immediately to KuroSync
+    if (animeSlug && finalDuration > 0) {
+      saveWatchProgressAndSync(
+        {
+          animeId: animeSlug,
+          animeTitle: animeDetail?.title || displayAnimeTitle || 'Anime',
+          thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
+          episodeId: currentEpisode?.id || '',
+          episodeNumber: currentEpisodeNumber,
+          totalEpisodes: animeDetail?.totalEpisodes ?? (detailEpisodes.length > 0 ? detailEpisodes.length : undefined),
+          isOngoing: isSeriesOngoing,
+          nextEpisode: nextEpisode
+            ? {
+                id: nextEpisode.id,
+                number: nextEpisode.number,
+                dataId: nextEpisode.dataId,
+              }
+            : undefined,
+          currentTime: finalDuration,
+          duration: finalDuration,
+          dataId: currentEpisode?.dataId,
+          serverId: activeServerId,
+        },
+        true,
+        pureMalIdRef.current,
+      );
     }
 
     // Trigger auto countdown for next episode if available
@@ -568,13 +1947,12 @@ export const PlayerScreen: React.FC = () => {
 
   // Real-time timeline calculations & Error Detection
   const isResolvingVideo = isVideoLoading || isVideoFetching || isRetrying;
-  const isResolvingDetail = isDetailLoading || isDetailFetching;
+  const isDetailBlocking = !currentEpisode?.dataId && (isDetailLoading || isDetailFetching);
 
   const isSourceNotFound =
-    !isResolvingDetail &&
+    !isDetailBlocking &&
     !isResolvingVideo &&
-    !videoSource &&
-    Boolean(currentEpisode?.dataId);
+    !videoSource;
   const hasError =
     !isRetrying &&
     !isResolvingVideo &&
@@ -599,23 +1977,33 @@ export const PlayerScreen: React.FC = () => {
 
   // Hardware Back Handler
   const handleBackAction = useCallback((): boolean => {
+    if (isScrubbingRef.current) {
+      cancelScrubbing({ restorePosition: true });
+      return true;
+    }
     if (activeOverlay !== 'none') {
+      const wasQuick = activeOverlay === 'quickControls';
       setActiveOverlay('none');
       setDrawerFocusedEpisode(null);
-      resetOsdTimer();
+      if (wasQuick) {
+        setOsdVisible(false);
+        if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+      } else {
+        resetOsdTimer();
+      }
       return true;
     }
     if (autoCountdown !== null) {
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       setAutoCountdown(null);
-      setPaused(true);
+      applyPausedState(true);
       return true;
     }
     if (showSmartEndingBanner && !endingBannerDismissed) {
       setEndingBannerDismissed(true);
       return true;
     }
-    if (osdVisible) {
+    if (osdVisible && !hasError) {
       setOsdVisible(false);
       if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
       return true;
@@ -627,22 +2015,271 @@ export const PlayerScreen: React.FC = () => {
     }
     return true;
   }, [
+    cancelScrubbing,
     activeOverlay,
     autoCountdown,
+    applyPausedState,
     showSmartEndingBanner,
     endingBannerDismissed,
     osdVisible,
+    hasError,
     resetOsdTimer,
     router,
   ]);
 
-  // D-Pad Remote Hardware Key Event Handler (supports ACTION_UP = 1 and undefined)
-  const handleRemoteKeyEvent = useCallback(
-    (evt: any) => {
+  // D-Pad Remote Hardware Key Event Handler (supports short-tap ±10s and press-and-hold timeline scrub)
+  const processRemoteKeyEvent = useCallback(
+    (evt: {
+      eventType?: string;
+      eventKeyAction?: number;
+      isRepeat?: boolean;
+      hadDown?: boolean;
+    }) => {
       if (!evt) return;
-      if (evt.eventKeyAction !== undefined && Number(evt.eventKeyAction) !== 1) return;
 
       const eventType = evt.eventType;
+      const action = evt.eventKeyAction;
+      const isLeftKey = eventType === 'left' || eventType === 'dpadLeft';
+      const isRightKey = eventType === 'right' || eventType === 'dpadRight';
+
+      if (isLeftKey || isRightKey) {
+        const dir: -1 | 1 = isRightKey ? 1 : -1;
+        const now = Date.now();
+
+        if (isModalActive || osdVisible || hasError) {
+          if (
+            isScrubbingRef.current ||
+            heldDirectionRef.current !== null ||
+            reholdDetectTimerRef.current !== null ||
+            tapDisambiguationTimerRef.current !== null ||
+            advancingStopTimerRef.current !== null
+          ) {
+            cancelScrubbing({ restorePosition: !hasError });
+          }
+          if (osdVisible && !isModalActive && !hasError && action !== 1) {
+            resetOsdTimer();
+          }
+          return;
+        }
+
+        // Case A: Already inside Sticky Timeline Scrub Mode (waiting for OK confirm or Back cancel)
+        if (isScrubbingRef.current) {
+          if (action === 0) {
+            clearAdvancingStopTimer();
+
+            if (isScrubAdvancingRef.current) {
+              if (scrubDirectionRef.current !== dir) {
+                scrubDirectionRef.current = dir;
+                scrubDirection.set(dir);
+                scrubElapsedMs.set(0);
+              }
+              heldDirectionRef.current = dir;
+              return;
+            }
+
+            if (heldDirectionRef.current === dir) {
+              if (evt.isRepeat) {
+                clearReholdDetectTimer();
+                beginAdvancing(dir);
+              }
+              return;
+            }
+
+            if (
+              isSyntheticRepeatPress({
+                direction: dir,
+                lastUpDirection: lastTapUpRef.current?.dir ?? null,
+                lastUpTimestamp: lastTapUpRef.current?.timestamp ?? 0,
+                now,
+                hasPendingTap: tapDisambiguationTimerRef.current !== null,
+              })
+            ) {
+              clearTapDisambiguationTimer();
+              clearReholdDetectTimer();
+              isSyntheticBurstScrubRef.current = true;
+              heldDirectionRef.current = dir;
+              beginAdvancing(dir);
+              return;
+            }
+
+            heldDirectionRef.current = dir;
+            clearReholdDetectTimer();
+            reholdDetectTimerRef.current = setTimeout(() => {
+              reholdDetectTimerRef.current = null;
+              if (heldDirectionRef.current === dir && isScrubbingRef.current) {
+                beginAdvancing(dir);
+              }
+            }, SCRUB_REHOLD_TRIGGER_MS);
+            return;
+          }
+
+          if (action === 1) {
+            clearReholdDetectTimer();
+            heldDirectionRef.current = null;
+
+            if (isScrubAdvancingRef.current) {
+              if (isSyntheticBurstScrubRef.current) {
+                clearAdvancingStopTimer();
+                advancingStopTimerRef.current = setTimeout(() => {
+                  advancingStopTimerRef.current = null;
+                  stopAdvancing();
+                }, SCRUB_ADVANCE_STOP_MS);
+                return;
+              }
+              stopAdvancing();
+              return;
+            }
+
+            if (evt.hadDown === false) {
+              const next = applyFineScrubStep(
+                readCurrentScrubTimeOnJS(),
+                dir,
+                durationRef.current,
+                SCRUB_FINE_STEP_SECONDS,
+              );
+              scrubDirectionRef.current = dir;
+              scrubDirection.set(dir);
+              writeScrubCurrentTimeFromJS(next);
+              scheduleLivePreviewSeek(next, { immediate: true });
+              return;
+            }
+
+            lastTapUpRef.current = { dir, timestamp: now };
+            clearTapDisambiguationTimer();
+            tapDisambiguationTimerRef.current = setTimeout(() => {
+              tapDisambiguationTimerRef.current = null;
+              if (!isScrubbingRef.current) return;
+              const next = applyFineScrubStep(
+                readCurrentScrubTimeOnJS(),
+                dir,
+                durationRef.current,
+                SCRUB_FINE_STEP_SECONDS,
+              );
+              scrubDirectionRef.current = dir;
+              scrubDirection.set(dir);
+              writeScrubCurrentTimeFromJS(next);
+              scheduleLivePreviewSeek(next, { immediate: true });
+            }, SCRUB_TAP_DISAMBIGUATION_MS);
+            return;
+          }
+
+          // Legacy undefined action inside sticky scrub mode nudges by ±5s
+          const next = applyFineScrubStep(
+            readCurrentScrubTimeOnJS(),
+            dir,
+            durationRef.current,
+            SCRUB_FINE_STEP_SECONDS,
+          );
+          scrubDirectionRef.current = dir;
+          scrubDirection.set(dir);
+          writeScrubCurrentTimeFromJS(next);
+          scheduleLivePreviewSeek(next, { immediate: true });
+          return;
+        }
+
+        // Case B: Normal playback (!isScrubbing) — short tap ±10s vs hold -> Sticky Scrub Mode
+        if (action === 0) {
+          // Native key-repeat while ACTION_DOWN was already held
+          if (heldDirectionRef.current === dir) {
+            if (evt.isRepeat && durationRef.current > 0) {
+              clearHoldDetectTimer();
+              startScrubbing(dir, { syntheticBurst: false });
+            }
+            return;
+          }
+
+          if (heldDirectionRef.current !== null) {
+            cancelScrubbing();
+          }
+
+          if (durationRef.current <= 0) {
+            heldDirectionRef.current = dir;
+            return;
+          }
+
+          // 1. X11 / Emulator synthetic repeat: ACTION_DOWN arrives immediately after ACTION_UP
+          if (
+            isSyntheticRepeatPress({
+              direction: dir,
+              lastUpDirection: lastTapUpRef.current?.dir ?? null,
+              lastUpTimestamp: lastTapUpRef.current?.timestamp ?? 0,
+              now,
+              hasPendingTap: tapDisambiguationTimerRef.current !== null,
+            })
+          ) {
+            clearTapDisambiguationTimer();
+            heldDirectionRef.current = dir;
+            tapStreakRef.current = { dir: null, count: 0, lastTimestamp: 0 };
+            startScrubbing(dir, { syntheticBurst: true });
+            return;
+          }
+
+          // 2. Slower IR / HDMI-CEC burst repeat promotion on 3rd rapid press
+          if (shouldPromoteBurstOnPressDown(tapStreakRef.current, dir, now)) {
+            clearTapDisambiguationTimer();
+            heldDirectionRef.current = dir;
+            tapStreakRef.current = { dir: null, count: 0, lastTimestamp: 0 };
+            startScrubbing(dir, { syntheticBurst: true });
+            return;
+          }
+
+          // 3. Fresh press: wait SCRUB_HOLD_TRIGGER_MS for continuous hold
+          heldDirectionRef.current = dir;
+          clearHoldDetectTimer();
+          holdDetectTimerRef.current = setTimeout(() => {
+            holdDetectTimerRef.current = null;
+            if (heldDirectionRef.current === dir && !isScrubbingRef.current) {
+              startScrubbing(dir, { syntheticBurst: false });
+            }
+          }, SCRUB_HOLD_TRIGGER_MS);
+          return;
+        }
+
+        if (action === 1) {
+          clearHoldDetectTimer();
+
+          if (heldDirectionRef.current === dir) {
+            heldDirectionRef.current = null;
+            lastTapUpRef.current = { dir, timestamp: now };
+            clearTapDisambiguationTimer();
+            tapDisambiguationTimerRef.current = setTimeout(() => {
+              tapDisambiguationTimerRef.current = null;
+              const { nextStreak } = evaluateBurstTapStreak(
+                tapStreakRef.current,
+                dir,
+                now,
+              );
+              tapStreakRef.current = nextStreak;
+              handleSeekDelta(dir * 10);
+            }, SCRUB_TAP_DISAMBIGUATION_MS);
+            return;
+          }
+
+          if (evt.hadDown === false) {
+            const { nextStreak, shouldStartBurstScrub } = evaluateBurstTapStreak(
+              tapStreakRef.current,
+              dir,
+              now,
+            );
+            tapStreakRef.current = nextStreak;
+            if (shouldStartBurstScrub && durationRef.current > 0) {
+              startScrubbing(dir, { syntheticBurst: true, startAdvancing: false });
+              return;
+            }
+            handleSeekDelta(dir * 10);
+            return;
+          }
+
+          heldDirectionRef.current = null;
+          return;
+        }
+
+        // Legacy fallback when eventKeyAction is undefined
+        handleSeekDelta(dir * 10);
+        return;
+      }
+
+      if (action !== undefined && Number(action) !== 1) return;
 
       // Handle Menu key across all states (hardware Back is exclusively delegated to TVScreen onBack)
       if (eventType === 'menu') {
@@ -655,17 +2292,17 @@ export const PlayerScreen: React.FC = () => {
       // Do NOT intercept them for seek/play-pause!
       if (isModalActive) {
         if (activeOverlay === 'episodesDrawer' && (eventType === 'up' || eventType === 'dpadUp')) {
-          setActiveOverlay('none');
-          resetOsdTimer();
+          handleCloseDrawer();
           return;
         }
         if (activeOverlay === 'quickControls' && (eventType === 'down' || eventType === 'dpadDown')) {
           setActiveOverlay('none');
-          resetOsdTimer();
+          setOsdVisible(false);
+          if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
           return;
         }
         if (eventType === 'playPause' && !hasError) {
-          setPaused((p) => !p);
+          togglePaused();
           triggerPlayPauseAnimation();
         }
         return;
@@ -673,17 +2310,47 @@ export const PlayerScreen: React.FC = () => {
 
       // Dedicated hardware media keys (always handled directly)
       if (eventType === 'playPause') {
-        setPaused((p) => !p);
+        if (isScrubbingRef.current) {
+          commitScrubbing();
+          return;
+        }
+        togglePaused();
         triggerPlayPauseAnimation();
         if (osdVisible) resetOsdTimer();
         return;
       }
       if (eventType === 'rewind') {
+        if (isScrubbingRef.current) {
+          const next = applyFineScrubStep(
+            readCurrentScrubTimeOnJS(),
+            -1,
+            durationRef.current,
+            10,
+          );
+          scrubDirectionRef.current = -1;
+          scrubDirection.set(-1);
+          writeScrubCurrentTimeFromJS(next);
+          scheduleLivePreviewSeek(next, { immediate: true });
+          return;
+        }
         handleSeekDelta(-10);
         if (osdVisible) resetOsdTimer();
         return;
       }
       if (eventType === 'fastForward') {
+        if (isScrubbingRef.current) {
+          const next = applyFineScrubStep(
+            readCurrentScrubTimeOnJS(),
+            1,
+            durationRef.current,
+            10,
+          );
+          scrubDirectionRef.current = 1;
+          scrubDirection.set(1);
+          writeScrubCurrentTimeFromJS(next);
+          scheduleLivePreviewSeek(next, { immediate: true });
+          return;
+        }
         handleSeekDelta(10);
         if (osdVisible) resetOsdTimer();
         return;
@@ -691,6 +2358,14 @@ export const PlayerScreen: React.FC = () => {
 
       // Direct Video Playback Mode (OSD is hidden)
       if (!osdVisible) {
+        // Sticky Scrub Mode traps Up/Down and confirms on OK/Select/Enter
+        if (isScrubbingRef.current) {
+          if (eventType === 'select' || eventType === 'enter' || eventType === 'dpadCenter') {
+            commitScrubbing();
+          }
+          return;
+        }
+
         // D-Pad Down: first press shows timeline & transport controls
         if (eventType === 'down' || eventType === 'dpadDown') {
           setOsdVisible(true);
@@ -701,22 +2376,42 @@ export const PlayerScreen: React.FC = () => {
         // D-Pad Up: open quick controls & settings
         if (eventType === 'up' || eventType === 'dpadUp') {
           setActiveOverlay('quickControls');
-          setOsdVisible(true);
+          setOsdVisible(false);
           if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
           return;
         }
 
         if (eventType === 'select' || eventType === 'enter' || eventType === 'dpadCenter') {
-          setPaused((p) => !p);
+          const swallowSelect = shouldSwallowSelectForManualReload({
+            showManualReload: showManualReloadRef.current,
+            paused: pausedRef.current,
+            hasError,
+            suppressNextSelectPause: suppressNextSelectPauseRef.current,
+          });
+          if (suppressNextSelectPauseRef.current) {
+            suppressNextSelectPauseRef.current = false;
+          }
+          if (swallowSelect) {
+            return;
+          }
+          if (activeSkipInterval && isSkipPromptVisible) {
+            if (aniSkipOverlayState.primarySkip?.action === 'next' && nextEpisode) {
+              skippedIntervalIdsRef.current.add(activeSkipInterval.skipId);
+              setSkippedIntervalIds((prev) => new Set(prev).add(activeSkipInterval.skipId));
+              handleSwitchEpisode(nextEpisode, { markCurrentCompleted: true });
+              return;
+            }
+            handleExecuteSkip(activeSkipInterval);
+            return;
+          }
+          if (activeSkipPrompt?.action === 'next' && isSkipPromptVisible && nextEpisode) {
+            skippedIntervalIdsRef.current.add(activeSkipPrompt.promptId);
+            setSkippedIntervalIds((prev) => new Set(prev).add(activeSkipPrompt.promptId));
+            handleSwitchEpisode(nextEpisode, { markCurrentCompleted: true });
+            return;
+          }
+          togglePaused();
           triggerPlayPauseAnimation();
-          return;
-        }
-        if (eventType === 'left' || eventType === 'dpadLeft') {
-          handleSeekDelta(-10);
-          return;
-        }
-        if (eventType === 'right' || eventType === 'dpadRight') {
-          handleSeekDelta(10);
           return;
         }
         return;
@@ -747,26 +2442,195 @@ export const PlayerScreen: React.FC = () => {
       activeOverlay,
       hasError,
       osdVisible,
+      activeSkipInterval,
+      activeSkipPrompt,
+      aniSkipOverlayState.primarySkip?.action,
+      isSkipPromptVisible,
+      nextEpisode,
+      handleExecuteSkip,
+      handleSwitchEpisode,
       handleBackAction,
+      togglePaused,
       triggerPlayPauseAnimation,
       resetOsdTimer,
       handleSeekDelta,
+      handleCloseDrawer,
+      clearHoldDetectTimer,
+      clearReholdDetectTimer,
+      clearTapDisambiguationTimer,
+      clearAdvancingStopTimer,
+      beginAdvancing,
+      stopAdvancing,
+      readCurrentScrubTimeOnJS,
+      writeScrubCurrentTimeFromJS,
+      scheduleLivePreviewSeek,
+      scrubDirection,
+      scrubElapsedMs,
+      startScrubbing,
+      commitScrubbing,
+      cancelScrubbing,
     ],
   );
 
-  useTVEventHandler((evt) => {
-    handleRemoteKeyEvent(evt);
-  });
+  // Keep a ref-backed stable entrypoint so DeviceEventEmitter and web keydown
+  // subscriptions never churn during 500ms playback / AniSkip state transitions.
+  const remoteKeyHandlerRef = useRef<
+    (evt: {
+      eventType?: string;
+      eventKeyAction?: number;
+      isRepeat?: boolean;
+      hadDown?: boolean;
+    }) => void
+  >(() => {});
+  useEffect(() => {
+    remoteKeyHandlerRef.current = processRemoteKeyEvent;
+  }, [processRemoteKeyEvent]);
+
+  const handleRemoteKeyEvent = useCallback(
+    (evt: {
+      eventType?: string;
+      eventKeyAction?: number;
+      isRepeat?: boolean;
+      hadDown?: boolean;
+    }) => {
+      remoteKeyHandlerRef.current(evt);
+    },
+    [],
+  );
+
+  // Native Hardware Key Event Listener (unified via DeviceEventEmitter 'onHWKeyEvent')
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const activeDownKeys = activeDownKeysRef.current;
+    const subscription = DeviceEventEmitter.addListener('onHWKeyEvent', (evt: any) => {
+      if (!evt || !evt.eventType) return;
+      const action = evt.eventKeyAction !== undefined ? Number(evt.eventKeyAction) : undefined;
+      const eventType = evt.eventType;
+      const isHorizontalKey =
+        eventType === 'left' ||
+        eventType === 'dpadLeft' ||
+        eventType === 'right' ||
+        eventType === 'dpadRight';
+
+      if (isHorizontalKey) {
+        if (action === 0) {
+          const isRepeat = activeDownKeys.has(eventType);
+          activeDownKeys.add(eventType);
+          handleRemoteKeyEvent({ ...evt, eventKeyAction: 0, isRepeat });
+          return;
+        }
+        if (action === 1) {
+          const hadDown = activeDownKeys.has(eventType);
+          activeDownKeys.delete(eventType);
+          handleRemoteKeyEvent({ ...evt, eventKeyAction: 1, hadDown });
+          return;
+        }
+      }
+
+      if (action === 0) {
+        activeDownKeys.add(eventType);
+      } else if (action === 1) {
+        if (activeDownKeys.has(eventType)) {
+          activeDownKeys.delete(eventType);
+          return;
+        }
+      }
+
+      handleRemoteKeyEvent({ ...evt, eventKeyAction: undefined });
+    });
+
+    return () => {
+      activeDownKeys.clear();
+      subscription.remove();
+    };
+  }, [handleRemoteKeyEvent]);
+
+  // Playback Stall Watchdog (evaluates every 500ms while stream playback is intended)
+  useEffect(() => {
+    if (!activeStreamUrl || isRetrying || hasError) return;
+
+    const watchdogTimer = setInterval(() => {
+      if (!userWantsPlaybackRef.current || hasEndedRef.current) {
+        if (showManualReloadRef.current) setManualReloadVisible(false);
+        if (isBufferingRef.current && !hasEndedRef.current) setBufferingState(false);
+        return;
+      }
+
+      const stall = evaluatePlaybackStall({
+        time: currentTimeRef.current,
+        duration: durationRef.current,
+        lastAdvanceTime: lastAdvanceTimeRef.current,
+        lastAdvanceTimestamp: lastAdvanceTimestampRef.current,
+        now: Date.now(),
+        userWantsPlayback: userWantsPlaybackRef.current,
+        hasEnded: hasEndedRef.current,
+        isScrubbing: isScrubbingRef.current || seekAccumulatorRef.current !== 0,
+        playerPlaying: playerPlayingRef.current,
+        playerStatus: playerStatusRef.current,
+        isBuffering: isBufferingRef.current,
+        softKickAttempted: softKickAttemptedRef.current,
+        reloadAttempts: stallReloadAttemptsRef.current,
+      });
+
+      if (stall.advanced) {
+        lastAdvanceTimeRef.current = currentTimeRef.current;
+        lastAdvanceTimestampRef.current = Date.now();
+        softKickAttemptedRef.current = false;
+        stallReloadAttemptsRef.current = 0;
+        if (showManualReloadRef.current) setManualReloadVisible(false);
+        if (isBufferingRef.current) setBufferingState(false);
+        return;
+      }
+
+      if (stall.nextIsBuffering !== isBufferingRef.current) {
+        setBufferingState(stall.nextIsBuffering);
+      }
+      if (stall.showManualReload !== showManualReloadRef.current) {
+        setManualReloadVisible(stall.showManualReload);
+      }
+
+      if (stall.recoveryAction === 'soft_kick') {
+        softKickAttemptedRef.current = true;
+        const resumeAt = currentTimeRef.current;
+        if (resumeAt > 0) {
+          videoRef.current?.seek(resumeAt);
+        }
+        videoRef.current?.resume?.();
+      } else if (stall.recoveryAction === 'reload_stream') {
+        stallReloadAttemptsRef.current += 1;
+        softKickAttemptedRef.current = false;
+        setManualReloadVisible(false);
+        if (currentTimeRef.current > 1) {
+          pendingResumePositionRef.current = currentTimeRef.current;
+        }
+        hasResumedRef.current = false;
+        lastAdvanceTimestampRef.current = Date.now();
+        void handleRetry();
+      }
+    }, 500);
+
+    return () => clearInterval(watchdogTimer);
+  }, [activeStreamUrl, isRetrying, hasError, handleRetry, setBufferingState, setManualReloadVisible]);
 
   // Web / Desktop / PC Emulator keyboard navigation listener
   useEffect(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.code === 'ArrowLeft') {
+          if (!e.repeat) {
+            handleRemoteKeyEvent({ eventType: 'left', eventKeyAction: 0, isRepeat: false });
+          }
+          return;
+        }
+        if (e.code === 'ArrowRight') {
+          if (!e.repeat) {
+            handleRemoteKeyEvent({ eventType: 'right', eventKeyAction: 0, isRepeat: false });
+          }
+          return;
+        }
         let eventType: string | undefined;
         if (e.code === 'ArrowDown') eventType = 'down';
         else if (e.code === 'ArrowUp') eventType = 'up';
-        else if (e.code === 'ArrowLeft') eventType = 'left';
-        else if (e.code === 'ArrowRight') eventType = 'right';
         else if (e.code === 'Enter') eventType = 'select';
         else if (e.code === 'Space') {
           e.preventDefault();
@@ -776,32 +2640,80 @@ export const PlayerScreen: React.FC = () => {
           handleRemoteKeyEvent({ eventType });
         }
       };
+      const handleKeyUp = (e: KeyboardEvent) => {
+        if (e.code === 'ArrowLeft') {
+          handleRemoteKeyEvent({ eventType: 'left', eventKeyAction: 1, hadDown: true });
+        } else if (e.code === 'ArrowRight') {
+          handleRemoteKeyEvent({ eventType: 'right', eventKeyAction: 1, hadDown: true });
+        }
+      };
       window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
+      window.addEventListener('keyup', handleKeyUp);
+      return () => {
+        window.removeEventListener('keydown', handleKeyDown);
+        window.removeEventListener('keyup', handleKeyUp);
+      };
     }
   }, [handleRemoteKeyEvent]);
+
+  // AppState foreground/background lifecycle sync
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        cancelScrubbing({ restorePosition: true });
+        clearPendingPauseConfirm();
+        flushRefProgressToStorageAndSync();
+      } else if (nextState === 'active') {
+        const snapshot = syncPlayerSnapshot({
+          playerPlaying: playerPlayingRef.current,
+          playerStatus: playerStatusRef.current,
+          userWantsPlayback: !pausedRef.current && !hasEndedRef.current,
+          hasEnded: hasEndedRef.current,
+          isScrubbing: isScrubbingRef.current || seekAccumulatorRef.current !== 0,
+        });
+        userWantsPlaybackRef.current = snapshot.userWantsPlayback;
+        setBufferingState(snapshot.isBuffering);
+        softKickAttemptedRef.current = false;
+        stallReloadAttemptsRef.current = 0;
+        lastAdvanceTimestampRef.current = Date.now();
+        if (!snapshot.isBuffering) {
+          setManualReloadVisible(false);
+        }
+      }
+    });
+
+    return () => subscription.remove();
+  }, [cancelScrubbing, clearPendingPauseConfirm, flushRefProgressToStorageAndSync, setBufferingState, setManualReloadVisible]);
 
   // Save on component unmount
   useEffect(() => {
     return () => {
+      if (holdDetectTimerRef.current) clearTimeout(holdDetectTimerRef.current);
+      if (reholdDetectTimerRef.current) clearTimeout(reholdDetectTimerRef.current);
+      if (tapDisambiguationTimerRef.current) clearTimeout(tapDisambiguationTimerRef.current);
+      if (advancingStopTimerRef.current) clearTimeout(advancingStopTimerRef.current);
+      if (scrubLiveSeekTimerRef.current) clearTimeout(scrubLiveSeekTimerRef.current);
+      if (scrubSeekSettledTimerRef.current) clearTimeout(scrubSeekSettledTimerRef.current);
       if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       if (playPauseTimerRef.current) clearTimeout(playPauseTimerRef.current);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+      if (prewarmTimerRef.current) clearTimeout(prewarmTimerRef.current);
+      scrubActive.set(false);
+      scrubAdvancing.set(false);
+      scrubFrameCallback.setActive(false);
+      clearPendingPauseConfirm();
 
-      if (animeSlug && currentTimeRef.current > 0 && durationRef.current > 0) {
-        AppStorage.saveWatchProgress({
-          animeId: animeSlug,
-          animeTitle: animeDetail?.title || 'Anime',
-          thumbnail: currentEpisode?.thumbnail || animeDetail?.thumbnail || '',
-          episodeId: currentEpisode?.id || '',
-          episodeNumber: currentEpisodeNumberRef.current,
-          currentTime: currentTimeRef.current,
-          duration: durationRef.current,
-        });
-      }
+      flushRefProgressToStorageAndSync();
     };
-  }, [animeSlug, animeDetail, currentEpisode]);
+  }, [
+    clearPendingPauseConfirm,
+    flushRefProgressToStorageAndSync,
+    scrubActive,
+    scrubAdvancing,
+    scrubFrameCallback,
+  ]);
 
   return (
     <TVScreen onBack={handleBackAction} style={styles.container}>
@@ -815,7 +2727,7 @@ export const PlayerScreen: React.FC = () => {
             headers: videoSource?.headers,
             type: videoSource?.format === 'hls' ? 'm3u8' : 'mp4',
           }}
-          paused={paused}
+          paused={paused || isScrubbing}
           rate={playbackRate}
           selectedAudioTrack={
             selectedAudioTrackIndex !== null
@@ -823,27 +2735,47 @@ export const PlayerScreen: React.FC = () => {
               : undefined
           }
           resizeMode="contain"
+          onLoadStart={handleLoadStart}
           onLoad={handleLoad}
           onProgress={handleProgress}
+          onSeek={handleVideoSeek}
           onEnd={handleEnd}
           onError={handleVideoError}
-          onBuffer={({ isBuffering: buff }) => setIsBuffering(buff)}
+          onBuffer={handleBuffer}
+          onPlaybackStateChanged={handlePlaybackStateChanged}
+          onAudioBecomingNoisy={handleAudioBecomingNoisy}
           progressUpdateInterval={500}
           style={StyleSheet.absoluteFillObject}
         />
       ) : null}
 
       {/* 2. Buffering / Loading Indicator */}
-      {(isResolvingDetail || isResolvingVideo || isBuffering) && !hasError && (
-        <View style={styles.bufferingOverlay} pointerEvents="none">
+      {(isDetailBlocking || isResolvingVideo || ((isBuffering || showManualReload) && !paused)) && !hasError && (
+        <View
+          style={styles.bufferingOverlay}
+          pointerEvents={
+            showManualReload && !paused && activeOverlay === 'none' && !osdVisible ? 'auto' : 'none'
+          }
+        >
           <ActivityIndicator size="large" color={theme.colors.primary} />
           <Text style={styles.bufferingText}>
-            {isResolvingDetail
+            {isDetailBlocking
               ? 'Caricamento dettagli...'
               : isResolvingVideo
               ? 'Risoluzione stream video...'
               : 'Caricamento buffer...'}
           </Text>
+          {showManualReload && !paused && activeOverlay === 'none' && !osdVisible && (
+            <View style={styles.bufferingReloadWrapper}>
+              <TVButton
+                autoFocus
+                variant="primary"
+                size="md"
+                label="RICARICA STREAM"
+                onSelect={handleManualReload}
+              />
+            </View>
+          )}
         </View>
       )}
 
@@ -854,14 +2786,14 @@ export const PlayerScreen: React.FC = () => {
         isSourceNotFound={isSourceNotFound}
         detailServers={detailServers}
         activeServerId={activeServerId}
-        onRetry={handleRetry}
+        onRetry={handleErrorRetry}
         onSelectServer={handleSelectServer}
-        onBack={() => router.back()}
+        onBack={() => handleBackAction()}
       />
 
       {/* 4. On-Screen Display Controls (Header, Timeline, Transport, Pop, SeekBadge, Toast) */}
       <PlayerOSDControls
-        visible={osdVisible && activeOverlay === 'none' && !hasError}
+        visible={osdVisible && activeOverlay === 'none' && !hasError && !isScrubbing}
         displayAnimeTitle={displayAnimeTitle}
         titleFontSize={titleFontSize}
         currentEpisodeNumber={currentEpisodeNumber}
@@ -876,25 +2808,42 @@ export const PlayerScreen: React.FC = () => {
         nextEpisode={nextEpisode}
         seekAccumulator={seekAccumulator}
         resumeNotice={resumeNotice}
+        aniSkipResults={aniSkipSettings.mode === 'disabled' ? [] : aniSkipResults}
         playPauseScale={playPauseScale}
         playPauseOpacity={playPauseOpacity}
         onBack={() => handleBackAction()}
         onPlayPause={() => {
-          setPaused((p) => !p);
+          togglePaused();
           triggerPlayPauseAnimation();
           resetOsdTimer();
         }}
-        onRewind={() => handleSeekDelta(-10)}
-        onFastForward={() => handleSeekDelta(10)}
         onSwitchEpisode={handleSwitchEpisode}
+        onRestart={handleRestartEpisode}
         onOpenEpisodesDrawer={() => {
           setActiveOverlay('episodesDrawer');
           if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
         }}
-        onOpenQuickControls={() => {
-          setActiveOverlay('quickControls');
-          if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
-        }}
+      />
+
+      {/* 4b. 60fps UI-Thread Continuous Timeline Scrubber (Sticky Fullscreen Live Preview) */}
+      <PlayerTimelineScrubber
+        visible={isScrubbing && !hasError && activeOverlay === 'none'}
+        isPreviewSeeking={isPreviewSeeking}
+        duration={duration}
+        aniSkipResults={aniSkipSettings.mode === 'disabled' ? [] : aniSkipResults}
+        scrubActive={scrubActive}
+        scrubAdvancing={scrubAdvancing}
+        scrubCurrentTime={scrubCurrentTime}
+        scrubStartTime={scrubStartTime}
+        scrubElapsedMs={scrubElapsedMs}
+        scrubDuration={scrubDuration}
+        scrubDirection={scrubDirection}
+        scrubTimeEpoch={scrubTimeEpochSV}
+        scrubUiAdvanced={scrubUiAdvancedSV}
+        initialTargetTime={scrubInitialState.targetTime}
+        initialDeltaSeconds={scrubInitialState.deltaSeconds}
+        initialDirection={scrubInitialState.direction}
+        onScrubUiSync={handleScrubUiSync}
       />
 
       {/* 5. Smart Ending Banner & Auto Countdown Modal */}
@@ -908,18 +2857,16 @@ export const PlayerScreen: React.FC = () => {
         onCancelCountdown={() => {
           if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
           setAutoCountdown(null);
-          setPaused(true);
+          applyPausedState(true);
         }}
       />
 
       {/* 6. Episodes Drawer Overlay (D-Pad Giù) */}
       <PlayerEpisodesDrawer
         visible={activeOverlay === 'episodesDrawer'}
+        isPrewarmed={isDrawerPrewarmed}
         displayAnimeTitle={displayAnimeTitle}
         detailEpisodes={detailEpisodes}
-        safeDrawerBatchIndex={safeDrawerBatchIndex}
-        totalDrawerBatches={totalDrawerBatches}
-        visibleDrawerEpisodes={visibleDrawerEpisodes}
         currentEpisodeNumber={currentEpisodeNumber}
         activeDrawerEpisode={activeDrawerEpisode}
         activeDrawerThumbnail={activeDrawerThumbnail}
@@ -928,42 +2875,45 @@ export const PlayerScreen: React.FC = () => {
         activeDrawerDuration={activeDrawerDuration}
         activeDrawerAirdate={activeDrawerAirdate}
         watchProgressMap={watchProgressMap}
-        drawerMetadataMap={drawerMetadataMap}
+        drawerMetadataMap={mergedDrawerMetadata}
         seriesFallbackThumbnail={animeDetail?.banner || animeDetail?.thumbnail || ''}
-        onClose={() => {
-          setActiveOverlay('none');
-          setDrawerFocusedEpisode(null);
-          resetOsdTimer();
-        }}
-        onSelectBatchIndex={(newBatchIdx) => {
-          setDrawerBatchIndex(newBatchIdx);
-          setDrawerFocusedEpisode(null);
-        }}
-        onFocusEpisode={(ep) => {
-          setDrawerFocusedEpisode(ep);
-        }}
+        onClose={handleCloseDrawer}
+        onFocusEpisode={handleFocusEpisode}
         onSelectEpisode={handleSwitchEpisode}
       />
 
       {/* 7. Quick Controls & Settings Overlay (D-Pad Su) */}
       <PlayerQuickControls
         visible={activeOverlay === 'quickControls'}
-        prevEpisode={prevEpisode}
-        nextEpisode={nextEpisode}
-        detailServers={detailServers}
-        activeServerId={activeServerId}
-        videoSource={videoSource}
-        selectedQualityUrl={selectedQualityUrl}
-        audioTracks={audioTracks}
-        selectedAudioTrackIndex={selectedAudioTrackIndex}
         playbackRate={playbackRate}
-        onClose={() => setActiveOverlay('none')}
-        onSwitchEpisode={handleSwitchEpisode}
-        onSelectServer={handleSelectServer}
-        onSelectQuality={handleSelectQuality}
-        onSelectAudioTrack={handleSelectAudioTrack}
+        onClose={() => {
+          setActiveOverlay('none');
+          setOsdVisible(false);
+          if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+        }}
         onSelectPlaybackRate={handleSelectPlaybackRate}
+      />
+
+      {/* 8. AniSkip Floating Skip Prompt (Manuale / Post-Credits) */}
+      <PlayerSkipPrompt
+        visible={isSkipPromptVisible && !hasError && activeOverlay === 'none' && !isScrubbing}
+        skipType={activeSkipPrompt?.skip?.skipType}
+        variant={activeSkipPrompt?.action}
+        osdVisible={osdVisible}
+        onPress={() => {
+          if (!activeSkipPrompt) return;
+          if (activeSkipPrompt.action === 'next' && nextEpisode) {
+            skippedIntervalIdsRef.current.add(activeSkipPrompt.promptId);
+            setSkippedIntervalIds((prev) => new Set(prev).add(activeSkipPrompt.promptId));
+            handleSwitchEpisode(nextEpisode, { markCurrentCompleted: true });
+            return;
+          }
+          if (activeSkipPrompt.skip) {
+            handleExecuteSkip(activeSkipPrompt.skip);
+          }
+        }}
       />
     </TVScreen>
   );
 };
+

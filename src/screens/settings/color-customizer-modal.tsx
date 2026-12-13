@@ -7,6 +7,7 @@ import { TVFocusable } from '@/components';
 import {
   DEFAULT_OLED_COLORS,
   DEFAULT_LIGHT_COLORS,
+  getContrastTextColor,
   type ColorKey,
 } from '@/theme';
 
@@ -99,7 +100,11 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
 
         {/* Body with Spatial Navigation */}
         <SpatialNavigationView direction="vertical" style={styles.body}>
-          <View style={styles.paletteGrid}>
+          <SpatialNavigationView
+            direction="vertical"
+            alignInGrid
+            style={styles.paletteGrid}
+          >
             {PRESET_PALETTES.map((row, rIdx) => (
               <SpatialNavigationView
                 key={`palette-row-${rIdx}`}
@@ -118,6 +123,7 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
                         styles.swatchButton,
                         isSelected && styles.swatchButtonActive,
                       ]}
+                      focusedStyle={styles.noOuterBorderFocused}
                     >
                       {({ isFocused }) => (
                         <View
@@ -131,15 +137,7 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
                             <Check
                               size={18}
                               weight="bold"
-                              color={
-                                color === '#FFFFFF' ||
-                                color === '#E5E7EB' ||
-                                color === '#F5F5F5' ||
-                                color === '#FFCC00' ||
-                                color === '#FEE101'
-                                  ? '#000000'
-                                  : '#FFFFFF'
-                              }
+                              color={getContrastTextColor(color)}
                             />
                           )}
                         </View>
@@ -149,11 +147,15 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
                 })}
               </SpatialNavigationView>
             ))}
-          </View>
+          </SpatialNavigationView>
 
           {/* Action Buttons Row */}
           <SpatialNavigationView direction="horizontal" style={styles.actionsRow}>
-            <TVFocusable onSelect={handleResetRoleDefault} style={styles.actionButton}>
+            <TVFocusable
+              onSelect={handleResetRoleDefault}
+              style={styles.actionButton}
+              focusedStyle={styles.noOuterBorderFocused}
+            >
               {({ isFocused }) => (
                 <View
                   style={[
@@ -162,7 +164,7 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
                   ]}
                 >
                   <ArrowCounterClockwise
-                    size={18}
+                    size={16}
                     color={isFocused ? theme.colors.text : theme.colors.textSecondary}
                   />
                   <Text
@@ -180,6 +182,7 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
             <TVFocusable
               onSelect={onClose}
               style={styles.actionButton}
+              focusedStyle={styles.noOuterBorderFocused}
             >
               {({ isFocused }) => (
                 <View
@@ -189,7 +192,7 @@ const ColorCustomizerContent: React.FC<ColorCustomizerContentProps> = ({
                   ]}
                 >
                   <X
-                    size={18}
+                    size={16}
                     color={isFocused ? theme.colors.text : theme.colors.textSecondary}
                   />
                   <Text
@@ -255,22 +258,22 @@ const styles = StyleSheet.create((theme) => ({
   },
   modalCard: {
     width: '90%',
-    maxWidth: 640,
+    maxWidth: 560,
     backgroundColor: theme.colors.card,
     borderRadius: theme.radius.lg,
-    borderWidth: 1.5,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
+    padding: theme.spacing.lg,
     elevation: 12,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: theme.spacing.lg,
-    paddingBottom: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+    paddingBottom: theme.spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
+    borderBottomColor: theme.colors.borderSubtle,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -279,8 +282,8 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
   },
   previewSwatch: {
-    width: 44,
-    height: 44,
+    width: 38,
+    height: 38,
     borderRadius: theme.radius.full,
     borderWidth: 2,
     borderColor: theme.colors.border,
@@ -289,34 +292,39 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
   },
   title: {
-    fontSize: 20,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 17,
     fontWeight: 'bold',
     color: theme.colors.text,
     textTransform: 'uppercase',
-    marginBottom: 4,
+    marginBottom: 2,
   },
   subtitle: {
-    fontSize: 13,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
     color: theme.colors.textSecondary,
     textTransform: 'uppercase',
   },
   body: {
-    gap: theme.spacing.lg,
+    gap: theme.spacing.md,
   },
   paletteGrid: {
-    gap: 10,
+    gap: 8,
   },
   paletteRow: {
     flexDirection: 'row',
     gap: 10,
     alignItems: 'center',
+    justifyContent: 'center',
     minHeight: 52,
     overflow: 'visible',
   },
   swatchButton: {
-    flex: 1,
-    height: 46,
+    width: 42,
+    height: 42,
     borderRadius: theme.radius.sm,
+    borderWidth: 0,
+    borderColor: 'transparent',
   },
   swatchButtonActive: {
     borderColor: theme.colors.primary,
@@ -333,19 +341,27 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.focusRing,
     borderWidth: 2,
   },
+  noOuterBorderFocused: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
   actionsRow: {
     flexDirection: 'row',
     gap: theme.spacing.md,
     alignItems: 'center',
-    marginTop: theme.spacing.sm,
-    minHeight: 52,
+    marginTop: theme.spacing.xs,
+    minHeight: 50,
     overflow: 'visible',
   },
   actionButton: {
     flex: 1,
     minWidth: 140,
-    height: 48,
+    height: 40,
     borderRadius: theme.radius.md,
+    borderWidth: 0,
+    borderColor: 'transparent',
   },
   actionButtonInner: {
     flex: 1,
@@ -356,7 +372,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.radius.md,
     borderWidth: 2,
     borderColor: theme.colors.border,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     gap: 8,
   },
   actionButtonInnerFocused: {
@@ -365,7 +381,8 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 2,
   },
   actionButtonText: {
-    fontSize: 13,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11.5,
     fontWeight: 'bold',
     color: theme.colors.textSecondary,
     textTransform: 'uppercase',

@@ -43,16 +43,24 @@ describe('AnimeWorldScraperService', () => {
     assert.strictEqual(home.sliders[0].thumbnail, 'https://img.animeworld.so/backdrop/frieren.jpg');
   });
 
-  it('should fetch and parse search results through scraper', async () => {
+  it('should fetch and parse search results through /filter? endpoint for full multi-page support', async () => {
     const client = new HttpClient();
-    client.getPage = async () => `
-      <div class="film-list">
-        <div class="item">
-          <a class="name" href="/play/solo-leveling.abc">Solo Leveling</a>
-          <img src="https://img.animeworld.so/poster/sl.jpg" />
+    const requestedUrls: string[] = [];
+    client.getPage = async (url) => {
+      requestedUrls.push(url);
+      return `
+        <div class="film-list">
+          <div class="item">
+            <a class="name" href="/play/solo-leveling.abc">Solo Leveling</a>
+            <img src="https://img.animeworld.so/poster/sl.jpg" />
+          </div>
         </div>
-      </div>
-    `;
+        <div class="paging-wrapper">
+          <input id="page-input" placeholder="1" value="" />
+          <span class="total">3</span>
+        </div>
+      `;
+    };
 
     const scraper = new AnimeWorldScraperService(client);
     const result = await scraper.searchAnime('Solo Leveling');
@@ -60,6 +68,16 @@ describe('AnimeWorldScraperService', () => {
     assert.strictEqual(result.items.length, 1);
     assert.strictEqual(result.items[0].title, 'Solo Leveling');
     assert.strictEqual(result.items[0].id, 'solo-leveling.abc');
+    assert.strictEqual(result.totalPages, 3);
+    assert.strictEqual(result.currentPage, 1);
+    assert.ok(
+      requestedUrls[0].includes('/filter?keyword=Solo+Leveling'),
+      `String search must route through /filter? instead of /search? cap (got ${requestedUrls[0]})`,
+    );
+
+    const page2 = await scraper.searchAnime({ query: 'Solo Leveling', page: 2 });
+    assert.strictEqual(page2.currentPage, 2);
+    assert.ok(requestedUrls[1].includes('/filter?keyword=Solo+Leveling&page=2'));
   });
 
   it('should forward AbortSignal to httpClient.getPage in searchAnime', async () => {

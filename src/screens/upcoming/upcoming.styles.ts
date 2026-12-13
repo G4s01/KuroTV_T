@@ -1,0 +1,102 @@
+import { StyleSheet } from 'react-native-unistyles';
+
+export const upcomingStyles = StyleSheet.create((theme) => ({
+  scrollContent: {
+    paddingHorizontal: theme.spacing.screenHorizontal,
+    paddingTop: theme.spacing.screenVertical,
+    paddingBottom: 56,
+    overflow: 'visible',
+  },
+  rootVertical: {
+    gap: theme.spacing.md,
+    overflow: 'visible',
+  },
+  headerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+  },
+  sectionLabel: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: theme.colors.textSecondary,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  gridSection: {
+    gap: theme.spacing.sm,
+    overflow: 'visible',
+  },
+  gridContainer: {
+    gap: theme.spacing.md,
+    overflow: 'visible',
+  },
+  gridRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    overflow: 'visible',
+    paddingVertical: 6,
+  },
+  cardSlot: {
+    overflow: 'visible',
+  },
+  paginationBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.md,
+    marginTop: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    overflow: 'visible',
+  },
+  paginationButton: {
+    minWidth: 156,
+  },
+  pageIndicatorPill: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: 8,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceGlass,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
+  },
+  pageIndicatorText: {
+    fontFamily: theme.typography.fontFamily,
+    color: theme.colors.text,
+    fontSize: 12,
+    fontWeight: 'bold',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  centerStateBox: {
+    minHeight: 240,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.md,
+    backgroundColor: theme.colors.surfaceGlass,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
+    padding: theme.spacing.xl,
+  },
+  centerStateTitle: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: theme.colors.text,
+    textTransform: 'uppercase',
+    textAlign: 'center',
+  },
+  centerStateSubtitle: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    lineHeight: 16,
+    color: theme.colors.textSecondary,
+    textTransform: 'uppercase',
+    textAlign: 'center',
+    maxWidth: 520,
+  },
+}));

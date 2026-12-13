@@ -21,6 +21,7 @@ export interface TVButtonProps {
   focusedStyle?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   focusedTextStyle?: StyleProp<TextStyle>;
+  focusScale?: number;
   additionalOffset?: number;
   children?: React.ReactNode | ((props: { isFocused: boolean }) => React.ReactNode);
 }
@@ -40,12 +41,14 @@ export const TVButton: React.FC<TVButtonProps> = ({
   focusedStyle,
   textStyle,
   focusedTextStyle,
+  focusScale,
   additionalOffset,
   children,
 }) => {
   return (
     <TVFocusable
       autoFocus={autoFocus}
+      focusScale={focusScale}
       onSelect={disabled ? undefined : onSelect}
       onFocus={onFocus}
       onBlur={onBlur}
@@ -107,16 +110,16 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: 'transparent',
   },
   wrapperSm: {
-    minWidth: 100,
+    minWidth: 92,
   },
   wrapperMd: {
-    minWidth: 160,
+    minWidth: 136,
   },
   wrapperLg: {
-    minWidth: 190,
+    minWidth: 160,
   },
   wrapperIcon: {
-    minWidth: 52,
+    minWidth: 40,
   },
   disabled: {
     opacity: 0.5,
@@ -136,24 +139,24 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing.sm,
   },
   sizeSm: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 32,
+  },
+  sizeMd: {
+    paddingHorizontal: 14,
     paddingVertical: 8,
     minHeight: 38,
   },
-  sizeMd: {
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    minHeight: 46,
-  },
   sizeLg: {
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-    minHeight: 54,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    minHeight: 42,
   },
   sizeIcon: {
-    width: 52,
-    height: 52,
-    minHeight: 52,
+    width: 40,
+    height: 40,
+    minHeight: 40,
     paddingHorizontal: 0,
     paddingVertical: 0,
   },
@@ -191,20 +194,22 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.focusRing,
   },
   textBase: {
+    fontFamily: theme.typography.fontFamily,
     fontWeight: 'bold',
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   textSm: {
-    fontSize: 13,
+    fontSize: 11,
   },
   textMd: {
-    fontSize: 15,
+    fontSize: 12,
   },
   textLg: {
-    fontSize: 16,
+    fontSize: 13,
   },
   text_primary: {
-    color: theme.colors.text,
+    color: theme.colors.textOnPrimary,
   },
   text_secondary: {
     color: theme.colors.text,

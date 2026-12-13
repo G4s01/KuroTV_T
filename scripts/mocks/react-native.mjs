@@ -12,6 +12,11 @@ export const DeviceEventEmitter = {
   emit: () => {},
 };
 
+export const AppState = {
+  currentState: 'active',
+  addEventListener: () => ({ remove: () => {} }),
+};
+
 export const Animated = {
   Value: class {
     constructor(val) {
@@ -53,11 +58,30 @@ export const ScrollView = 'ScrollView';
 export const TextInput = 'TextInput';
 export const Modal = 'Modal';
 export const ActivityIndicator = 'ActivityIndicator';
+export const NativeModules = {};
+export const Linking = {
+  canOpenURL: async () => true,
+  openURL: async () => true,
+};
+
+export const PermissionsAndroid = {
+  PERMISSIONS: {
+    RECORD_AUDIO: 'android.permission.RECORD_AUDIO',
+  },
+  RESULTS: {
+    GRANTED: 'granted',
+    DENIED: 'denied',
+    NEVER_ASK_AGAIN: 'never_ask_again',
+  },
+  check: async () => true,
+  request: async () => 'granted',
+};
 
 export default {
   Platform,
   TVEventHandler,
   DeviceEventEmitter,
+  AppState,
   Animated,
   StyleSheet,
   Dimensions,
@@ -71,5 +95,8 @@ export default {
   TextInput,
   Modal,
   ActivityIndicator,
+  NativeModules,
+  Linking,
+  PermissionsAndroid,
 };
 

@@ -1,19 +1,31 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { View, Text, ActivityIndicator } from "react-native";
+import { Image } from "expo-image";
 import { useUnistyles } from "react-native-unistyles";
 import { useRouter, useIsFocused } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
 } from "react-tv-space-navigation";
-import { TVScreen, TVFocusable } from "@/components";
+import { TVScreen, TVFocusable, TVConfirmModal } from "@/components";
 import {
   useAnimeHome,
   useAniListMedia,
+  useTmdbBackdrop,
+  TmdbService,
   AppStorage,
+  episodeVideoQueryOptions,
+  animeDetailQueryOptions,
   type ContinueWatchingItem,
 } from "@/services";
+import { useDpadPrefetch } from "@/hooks";
 import type { AnimeItem } from "@/types";
+import {
+  areContinueWatchingListsEqual,
+  useHomeCaughtUpSync,
+  useHomeSliderBackdropPrefetch,
+} from "./helpers";
 import { styles } from "./home.styles";
 import {
   HomeHero,
@@ -33,116 +45,167 @@ export const HomeScreen: React.FC = () => {
 
   const { data: homeData, isLoading, isError, refetch } = useAnimeHome();
   const isScreenFocused = useIsFocused();
-  const [continueWatching, setContinueWatching] = useState<
-    ContinueWatchingItem[]
-  >(() => AppStorage.getContinueWatching());
+  const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(() => AppStorage.getContinueWatching());
+  const [itemToRemove, setItemToRemove] = useState<ContinueWatchingItem | null>(null);
+
+  const refreshContinueWatching = useCallback(() => {
+    const latest = AppStorage.getContinueWatching();
+    setContinueWatching((prev) => (areContinueWatchingListsEqual(prev, latest) ? prev : latest));
+  }, []);
 
   useEffect(() => {
-    if (!isScreenFocused) return;
+    const unsubscribeStorage = AppStorage.addStorageListener(refreshContinueWatching);
+    const unsubscribeMutation = AppStorage.addMutationListener(refreshContinueWatching);
+    const timer = isScreenFocused ? setTimeout(refreshContinueWatching, 0) : null;
+    return () => {
+      unsubscribeStorage();
+      unsubscribeMutation();
+      if (timer) clearTimeout(timer);
+    };
+  }, [isScreenFocused, refreshContinueWatching]);
+
+  const { isRefreshingCaughtUp, handleRefreshCaughtUp } = useHomeCaughtUpSync(homeData, isScreenFocused, refetch, refreshContinueWatching);
+
+  // Progressive staggered mounting of lower carousel rows to eliminate frame-0 thread blocking
+  const [staggerLevel, setStaggerLevel] = useState<number>(0);
+  useEffect(() => {
+    if (!homeData || staggerLevel >= 3) return;
     const timer = setTimeout(() => {
-      const latest = AppStorage.getContinueWatching();
-      setContinueWatching((prev) => {
-        if (
-          prev.length === latest.length &&
-          prev.every(
-            (p, idx) =>
-              p.animeId === latest[idx]?.animeId &&
-              p.episodeNumber === latest[idx]?.episodeNumber &&
-              p.percentage === latest[idx]?.percentage,
-          )
-        ) {
-          return prev;
-        }
-        return latest;
-      });
-    }, 0);
+      setStaggerLevel((prev) => prev + 1);
+    }, 40);
     return () => clearTimeout(timer);
-  }, [isScreenFocused]);
+  }, [homeData, staggerLevel]);
+
+  const queryClient = useQueryClient();
+
+  // Predictive prefetching for the top Continue Watching item
+  useEffect(() => {
+    if (continueWatching.length === 0) return;
+    const first = continueWatching[0];
+    if (first.dataId) {
+      void queryClient.prefetchQuery(episodeVideoQueryOptions({ id: first.episodeId, number: first.episodeNumber, dataId: first.dataId } as any, first.serverId || '9'));
+    }
+    if (first.animeId) void queryClient.prefetchQuery(animeDetailQueryOptions(first.animeId, queryClient));
+  }, [continueWatching, queryClient]);
 
   // Active focused anime for dynamic backdrop and hero panel
-  const [focusedAnimeOverride, setFocusedAnimeOverride] =
-    useState<AnimeItem | null>(null);
+  const [focusedAnimeOverride, setFocusedAnimeOverride] = useState<AnimeItem | null>(null);
   const focusedAnime = focusedAnimeOverride || homeData?.sliders?.[0] || null;
 
-  const [favoriteOverride, setFavoriteOverride] = useState<boolean | null>(
-    null,
+  // Track if a featured content (HomeHero sliders or action buttons) is currently selected
+  const [isFeaturedFocused, setIsFeaturedFocused] = useState<boolean>(true);
+
+  // Predictive D-pad prefetch for focused anime (detail page and images)
+  useDpadPrefetch(focusedAnime, 200);
+  const prefetchSliderImage = useCallback((url: string) => { void Image.prefetch(url, "memory-disk"); }, []);
+  useHomeSliderBackdropPrefetch(homeData?.sliders, queryClient, prefetchSliderImage);
+
+  const [favoriteOverride, setFavoriteOverride] = useState<boolean | null>(null);
+  const isFav = favoriteOverride !== null ? favoriteOverride : focusedAnime?.id ? AppStorage.isFavorite(focusedAnime.id) : false;
+
+  // Debounce focused anime title by 200ms for AniList GraphQL enrichment
+  const [debouncedTitle, setDebouncedTitle] = useState<string | null>(focusedAnime?.title || null);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedTitle(focusedAnime?.title || null), 200);
+    return () => clearTimeout(timer);
+  }, [focusedAnime?.title]);
+
+  // Synchronous MMKV cache hit at t=0ms so revisiting/prefetched TOP titles never flash fallback artwork
+  const focusedTitle = focusedAnime?.title;
+  const instantCachedTmdbUrl = useMemo(() => (focusedTitle ? TmdbService.getCachedBackdrop({ title: focusedTitle }) : null), [focusedTitle]);
+
+  // Enrich metadata with AniList GraphQL (debounced to avoid flooding GraphQL)
+  const { data: aniListData, isLoading: isAniListLoading } = useAniListMedia(undefined, debouncedTitle);
+  const isAniListMatched = Boolean(aniListData && focusedAnime?.title && debouncedTitle === focusedAnime?.title);
+
+  // Fetch clean 16:9 HD backdrop from TMDB (using AniList English/Romaji titles once ready)
+  const { data: tmdbBackdropUrl, isPending: isTmdbPending, isError: isTmdbError } = useTmdbBackdrop(
+    {
+      title: debouncedTitle,
+      englishTitle: isAniListMatched ? aniListData?.title?.english : null,
+      romajiTitle: isAniListMatched ? aniListData?.title?.romaji : null,
+      anilistId: isAniListMatched ? aniListData?.id : null,
+      year: isAniListMatched ? aniListData?.seasonYear : focusedAnime?.releaseYear,
+      format: isAniListMatched ? aniListData?.format : null,
+    },
+    { enabled: Boolean(debouncedTitle && !isAniListLoading) },
   );
-  const isFav =
-    favoriteOverride !== null
-      ? favoriteOverride
-      : focusedAnime?.id
-        ? AppStorage.isFavorite(focusedAnime.id)
-        : false;
 
-  // Enrich metadata with AniList GraphQL
-  const { data: aniListData } = useAniListMedia(
-    undefined,
-    focusedAnime?.title || null,
-  );
+  // Determine highest quality 16:9 backdrop image without flashing intermediate cropped banners while TMDB resolves
+  const [lastStableBackdrop, setLastStableBackdrop] = useState<string>("");
+  const resolvedBackdrop = useMemo(() => {
+    const isTmdbMatched = Boolean(tmdbBackdropUrl && focusedAnime?.title && debouncedTitle === focusedAnime?.title);
+    if (isTmdbMatched && tmdbBackdropUrl) return tmdbBackdropUrl;
+    if (instantCachedTmdbUrl) return instantCachedTmdbUrl;
+    const isResolvingTmdb = Boolean(focusedAnime?.title && (debouncedTitle !== focusedAnime.title || isAniListLoading || (isTmdbPending && !isTmdbError)));
+    if (isResolvingTmdb) return null;
+    return (isAniListMatched && aniListData?.bannerImage) || focusedAnime?.banner || focusedAnime?.thumbnail || "";
+  }, [tmdbBackdropUrl, instantCachedTmdbUrl, isAniListMatched, isAniListLoading, isTmdbPending, isTmdbError, aniListData, debouncedTitle, focusedAnime]);
 
-  // Determine highest quality backdrop image
-  const backdropImageUrl = useMemo(() => {
-    return (
-      aniListData?.bannerImage ||
-      focusedAnime?.banner ||
-      focusedAnime?.thumbnail ||
-      ""
-    );
-  }, [aniListData, focusedAnime]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (resolvedBackdrop !== null) setLastStableBackdrop((prev) => (prev === resolvedBackdrop ? prev : resolvedBackdrop));
+  }, [resolvedBackdrop]);
 
-  const handleSelectAnime = (anime: AnimeItem) => {
-    router.push({
-      pathname: "/detail",
-      params: {
-        id: anime.id,
-        slug: anime.id,
-        title: anime.title,
-      },
-    });
-  };
+  const backdropImageUrl = resolvedBackdrop !== null ? resolvedBackdrop : lastStableBackdrop;
 
-  const handleResumeContinueWatching = (item: ContinueWatchingItem) => {
+  const handleSelectAnime = useCallback((anime: AnimeItem) => {
+    router.push({ pathname: "/detail", params: { id: anime.id, slug: anime.id, title: anime.title } });
+  }, [router]);
+
+  const handleResumeContinueWatching = useCallback((item: ContinueWatchingItem) => {
+    if (item.isCaughtUp) {
+      router.push({ pathname: "/detail", params: { id: item.animeId, slug: item.animeId, title: item.title } });
+      return;
+    }
     router.push({
       pathname: "/player",
       params: {
-        slug: item.animeId,
-        episodeId: item.episodeId,
-        episodeNumber: String(item.episodeNumber),
-        title: item.title,
+        slug: item.animeId, episodeId: item.episodeId, episodeNumber: String(item.episodeNumber), title: item.title,
+        ...(item.dataId ? { dataId: item.dataId } : {}), ...(item.serverId ? { serverId: item.serverId } : {}),
       },
     });
-  };
+  }, [router]);
 
-  const handleFocusAnime = (anime: AnimeItem) => {
+  const handleFocusAnime = useCallback((anime: AnimeItem) => {
+    setIsFeaturedFocused(true);
     setFocusedAnimeOverride(anime);
     setFavoriteOverride(null);
-  };
+  }, []);
 
-  const handleRemoveContinueWatching = (item: ContinueWatchingItem) => {
-    AppStorage.removeContinueWatching(item.animeId);
+  const handleFocusHeroAction = useCallback(() => setIsFeaturedFocused(true), []);
+
+  const handleRowFocus = useCallback(() => {
+    setIsFeaturedFocused(false);
+  }, []);
+
+  const handleRemoveContinueWatching = useCallback((item: ContinueWatchingItem) => setItemToRemove(item), []);
+
+  const handleConfirmRemoveCW = useCallback(() => {
+    if (!itemToRemove) return;
+    AppStorage.removeContinueWatching(itemToRemove.animeId);
     setContinueWatching(AppStorage.getContinueWatching());
-  };
+    setItemToRemove(null);
+  }, [itemToRemove]);
 
-  const handleToggleFavorite = () => {
+  const handleToggleFavorite = useCallback(() => {
     if (!focusedAnime) return;
     const added = AppStorage.toggleFavorite(focusedAnime);
     setFavoriteOverride(added);
-  };
+  }, [focusedAnime]);
+
+  const handleSeeAllUpcoming = useCallback(() => router.push('/upcoming'), [router]);
 
   if (isLoading) {
     return (
       <TVScreen withSidebar>
         <View style={styles.centerContainer}>
-          <TVFocusable
-            autoFocus
-            style={styles.loadingContainer}
-            focusedStyle={styles.loadingContainerFocused}
-          >
+          <TVFocusable autoFocus style={styles.loadingContainer} focusedStyle={styles.loadingContainerFocused}>
             {() => (
-              <>
+              <View style={styles.loadingInner}>
                 <ActivityIndicator size="large" color={theme.colors.primary} />
                 <Text style={styles.loadingText}>Caricamento KuroTV...</Text>
-              </>
+              </View>
             )}
           </TVFocusable>
         </View>
@@ -155,9 +218,7 @@ export const HomeScreen: React.FC = () => {
       <TVScreen withSidebar>
         <View style={styles.centerContainer}>
           <Text style={styles.errorTitle}>Errore di caricamento</Text>
-          <Text style={styles.errorSubtitle}>
-            Impossibile recuperare i contenuti da AnimeWorld.
-          </Text>
+          <Text style={styles.errorSubtitle}>Impossibile recuperare i contenuti da AnimeWorld.</Text>
           <TVFocusable autoFocus onSelect={() => refetch()} style={styles.retryButton}>
             {() => <Text style={styles.retryText}>Riprova</Text>}
           </TVFocusable>
@@ -167,13 +228,14 @@ export const HomeScreen: React.FC = () => {
   }
 
   const sliders = homeData.sliders || [];
-  const topAnimeList =
-    homeData.topAnime?.[0] || homeData.topAnime?.flat() || [];
 
   return (
-    <TVScreen withSidebar>
-      {/* Fullscreen Dynamic Crossfade Backdrop */}
-      <HeroBackdrop imageUrl={backdropImageUrl} />
+    <TVScreen
+      withSidebar
+      onBack={itemToRemove ? () => setItemToRemove(null) : undefined}
+    >
+      {/* Fullscreen Dynamic Crossfade Backdrop: visible only while a featured item in HomeHero is selected */}
+      <HeroBackdrop imageUrl={isFeaturedFocused ? backdropImageUrl : ""} />
 
       {/* Main Spatial Scroll View */}
       <SpatialNavigationScrollView
@@ -196,6 +258,7 @@ export const HomeScreen: React.FC = () => {
             onToggleFavorite={handleToggleFavorite}
             onFocusSlider={handleFocusAnime}
             onSelectSlider={handleSelectAnime}
+            onFocusAction={handleFocusHeroAction}
           />
 
         {/* Continue Watching Carousel */}
@@ -204,84 +267,80 @@ export const HomeScreen: React.FC = () => {
             items={continueWatching}
             onResume={handleResumeContinueWatching}
             onRemove={handleRemoveContinueWatching}
+            onFocus={handleRowFocus}
+            onRefreshCaughtUp={handleRefreshCaughtUp}
+            isRefreshingCaughtUp={isRefreshingCaughtUp}
           />
         )}
 
-        {/* Trending Anime Carousel */}
-        {homeData.trending?.length > 0 && (
-          <CarouselRow
-            title="Anime di Tendenza"
-            items={homeData.trending}
-            onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
-          />
-        )}
-
-        {/* Category Carousels using @shopify/flash-list */}
+        {/* Ultimi Episodi Usciti */}
         {homeData.all?.length > 0 && (
           <CarouselRow
-            title="Novità della Settimana"
+            title="Ultimi Episodi Usciti"
             items={homeData.all}
             onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
+            onFocus={handleRowFocus}
           />
         )}
 
-        {homeData.subITA?.length > 0 && (
+        {/* Tendenze */}
+        {homeData.trending?.length > 0 && (
           <CarouselRow
-            title="Sub ITA"
-            items={homeData.subITA}
+            title="Tendenze"
+            items={homeData.trending}
             onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
+            onFocus={handleRowFocus}
           />
         )}
 
-        {homeData.dubbed?.length > 0 && (
-          <CarouselRow
-            title="Doppiati in Italiano"
-            items={homeData.dubbed}
-            onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
-          />
-        )}
-
+        {/* Anime in Corso */}
         {homeData.ongoing?.length > 0 && (
           <CarouselRow
             title="Anime in Corso"
             items={homeData.ongoing}
             onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
+            onFocus={handleRowFocus}
+            deferMount={staggerLevel < 1}
           />
         )}
 
-        {topAnimeList.length > 0 && (
-          <CarouselRow
-            title="Classifica Top Anime"
-            items={topAnimeList}
-            onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
-          />
-        )}
-
-        {homeData.newAdded?.length > 0 && (
-          <CarouselRow
-            title="Ultime Uscite"
-            items={homeData.newAdded}
-            onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
-          />
-        )}
-
+        {/* Prossime Uscite / Uscite della stagione corrente */}
         {homeData.upcoming?.length > 0 && (
           <CarouselRow
             title={homeData.upcomingTitle || "Prossime Uscite"}
             items={homeData.upcoming}
             onSelect={handleSelectAnime}
-            onFocus={handleFocusAnime}
+            onFocus={handleRowFocus}
+            onSeeAll={handleSeeAllUpcoming}
+            seeAllLabel="VEDI TUTTE"
+            deferMount={staggerLevel < 2}
+          />
+        )}
+
+        {/* Nuove Aggiunte */}
+        {homeData.newAdded?.length > 0 && (
+          <CarouselRow
+            title="Nuove Aggiunte"
+            items={homeData.newAdded}
+            onSelect={handleSelectAnime}
+            onFocus={handleRowFocus}
+            deferMount={staggerLevel < 3}
           />
         )}
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+
+      {itemToRemove && (
+        <TVConfirmModal
+          visible={Boolean(itemToRemove)}
+          title="Rimuovi da Continua a Guardare"
+          message={`Vuoi rimuovere "${itemToRemove.title}" dalla sezione Continua a Guardare?`}
+          confirmLabel="Rimuovi"
+          confirmVariant="danger"
+          onConfirm={handleConfirmRemoveCW}
+          onCancel={() => setItemToRemove(null)}
+        />
+      )}
     </TVScreen>
   );
 };

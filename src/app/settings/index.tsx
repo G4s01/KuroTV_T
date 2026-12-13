@@ -1,7 +1,6 @@
 import React from 'react';
 import { SettingsScreen } from '@/screens';
 
-export default function SettingsRoute() {
+export default function SettingsHubRoute() {
   return <SettingsScreen />;
 }
-

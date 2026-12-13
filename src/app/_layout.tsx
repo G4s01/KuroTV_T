@@ -1,27 +1,44 @@
 import {
   applyCustomColors,
   applyThemeColors,
-  PIKACHU_DARK_COLORS,
-  PIKACHU_LIGHT_COLORS,
+  resetThemeToDefaults,
+  applyPikachuTheme,
+  applyOrchidTheme,
+  applyRainbowTheme,
 } from '@/theme';
 import React, { useEffect, useState } from 'react';
-import { Stack } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Directions,
   SpatialNavigation,
   SpatialNavigationDeviceTypeProvider,
 } from 'react-tv-space-navigation';
-import { Platform, DeviceEventEmitter } from 'react-native';
+import {
+  Platform,
+  DeviceEventEmitter,
+  AppState,
+  View,
+  Text,
+  ActivityIndicator,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { UnistylesRuntime, useUnistyles } from 'react-native-unistyles';
+import {
+  UnistylesRuntime,
+  StyleSheet,
+  useUnistyles,
+} from 'react-native-unistyles';
 import {
   AppStorage,
   UpdaterService,
+  UpdateStore,
+  SyncManager,
+  MalAuthService,
+  MalSyncService,
   scraperConfig,
   type UpdateManifest,
 } from '@/services';
-import { UpdateModal } from '@/components';
+import { UpdateModal, TVConfirmModal } from '@/components';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -49,7 +66,7 @@ const nativeKeyMapping: Record<string, Directions> = {
   longDown: Directions.DOWN,
   longLeft: Directions.LEFT,
   longRight: Directions.RIGHT,
-  longSelect: Directions.ENTER,
+  longSelect: Directions.LONG_ENTER,
 };
 
 const webKeyMapping: Record<string, Directions> = {
@@ -63,9 +80,15 @@ const webKeyMapping: Record<string, Directions> = {
 type SpatialCallback = (direction: Directions) => void;
 const subscribers: SpatialCallback[] = [];
 const activeDownKeys = new Set<string>();
+let activeRoutePathname = '/';
+let globalVoiceSearchHandler: (() => void) | null = null;
 
 if (Platform.OS !== 'web') {
-  DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
+  const hwKeyGlobal = globalThis as typeof globalThis & {
+    __kurotvHwKeySubscription?: { remove?: () => void };
+  };
+  hwKeyGlobal.__kurotvHwKeySubscription?.remove?.();
+  hwKeyGlobal.__kurotvHwKeySubscription = DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
     if (!event || !event.eventType) return;
     const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
     const eventType = event.eventType;
@@ -79,6 +102,17 @@ if (Platform.OS !== 'web') {
         activeDownKeys.delete(eventType);
         return;
       }
+    }
+
+    if (eventType === 'voiceSearch') {
+      const cleanPath = (activeRoutePathname || '/').replace(/\/$/, '') || '/';
+      if (cleanPath === '/player' || cleanPath.startsWith('/player/')) {
+        return;
+      }
+      if (cleanPath !== '/search' && !cleanPath.startsWith('/search/')) {
+        globalVoiceSearchHandler?.();
+      }
+      return;
     }
 
     const dir = nativeKeyMapping[eventType];
@@ -122,20 +156,54 @@ SpatialNavigation.configureRemoteControl({
 
 export default function RootLayout() {
   const { theme } = useUnistyles();
+  const router = useRouter();
+  const pathname = usePathname();
   const [availableUpdate, setAvailableUpdate] = useState<UpdateManifest | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+  const [syncRetryBanner, setSyncRetryBanner] = useState<string | null>(null);
+  const [syncAuthLostModalVisible, setSyncAuthLostModalVisible] = useState<boolean>(false);
+
+  useEffect(() => {
+    activeRoutePathname = pathname || '/';
+  }, [pathname]);
+
+  useEffect(() => {
+    globalVoiceSearchHandler = () => {
+      router.replace({
+        pathname: '/search',
+        params: { voiceTrigger: String(Date.now()) },
+      } as any);
+    };
+    return () => {
+      globalVoiceSearchHandler = null;
+    };
+  }, [router]);
 
   useEffect(() => {
     // Restore persisted theme on app launch
     const settings = AppStorage.getSettings();
     if (settings.themeFamily === 'pikachu') {
       const pMode = settings.pikachuMode || 'dark';
-      const colors = pMode === 'light' ? PIKACHU_LIGHT_COLORS : PIKACHU_DARK_COLORS;
       const unistylesTheme = pMode === 'light' ? 'light' : 'oled';
       UnistylesRuntime.setTheme(unistylesTheme);
-      applyThemeColors(unistylesTheme, colors);
-      if (unistylesTheme === 'oled') {
-        applyCustomColors(colors);
+      applyPikachuTheme(unistylesTheme);
+    } else if (settings.themeFamily === 'orchid') {
+      const oMode = settings.orchidMode || 'dark';
+      const unistylesTheme = oMode === 'light' ? 'light' : 'oled';
+      UnistylesRuntime.setTheme(unistylesTheme);
+      applyOrchidTheme(unistylesTheme);
+    } else if (settings.themeFamily === 'rainbow') {
+      const rMode = settings.rainbowMode || 'dark';
+      const unistylesTheme = rMode === 'light' ? 'light' : 'oled';
+      UnistylesRuntime.setTheme(unistylesTheme);
+      applyRainbowTheme(unistylesTheme);
+    } else if (settings.themeFamily === 'custom') {
+      UnistylesRuntime.setTheme('custom');
+      const savedCustom = AppStorage.getCustomColors('custom');
+      if (savedCustom && Object.keys(savedCustom).length > 0) {
+        applyCustomColors(savedCustom);
+      } else {
+        resetThemeToDefaults('custom');
       }
     } else {
       const savedCustomOled = AppStorage.getCustomColors('oled');
@@ -147,29 +215,102 @@ export default function RootLayout() {
       if (savedCustomLight && Object.keys(savedCustomLight).length > 0) {
         applyThemeColors('light', savedCustomLight);
       }
-      if (settings.themeMode === 'oled' || settings.themeMode === 'light' || settings.themeMode === 'custom') {
+      if (settings.themeMode === 'oled' || settings.themeMode === 'light') {
         UnistylesRuntime.setTheme(settings.themeMode);
       }
     }
 
     // Restore scraper mirror or custom domain
     if (settings.customDomain && settings.tld === settings.customDomain) {
-      scraperConfig.setBaseUrl(`https://${settings.customDomain}`);
+      const targetUrl = /^https?:\/\//i.test(settings.customDomain)
+        ? settings.customDomain
+        : `https://${settings.customDomain}`;
+      scraperConfig.setBaseUrl(targetUrl);
     } else if (settings.tld) {
       scraperConfig.setTld(settings.tld);
     }
 
+    // One-time cold startup cleanup of expired history
+    try {
+      AppStorage.cleanupExpiredHistory();
+    } catch (e) {
+      console.warn('[RootLayout] History cleanup warning:', e);
+    }
+
+    let isMounted = true;
+
     // Silent OTA update check on launch
     UpdaterService.checkForUpdates()
       .then((result) => {
+        if (!isMounted) return;
+        UpdateStore.setStartupCheckFinished(true);
         if (result.isUpdateAvailable && result.manifest) {
+          UpdateStore.setPendingUpdate(result);
           setAvailableUpdate(result.manifest);
           setShowUpdateModal(true);
+        } else if (!result.error) {
+          UpdateStore.clearUpdate();
         }
       })
       .catch((err) => {
+        if (isMounted) UpdateStore.setStartupCheckFinished(true);
         console.warn('[RootLayout] Silent update check warning:', err?.message || err);
       });
+
+    // KuroSync cold startup sync (non-blocking, with network retry HUD and auth expiry modal)
+    const startupSyncTimer = setTimeout(() => {
+      if (!isMounted || !SyncManager.isConnected()) return;
+      SyncManager.performFullSyncWithRetries(2, (attempt, maxRetries) => {
+        if (!isMounted) return;
+        setSyncRetryBanner(`KuroSync: errore di rete. Riprovo (${attempt}/${maxRetries})...`);
+      })
+        .then((res) => {
+          if (!isMounted) return;
+          setSyncRetryBanner(null);
+          if (res.ok) {
+            SyncManager.startPeriodicSync(60000);
+          } else if (res.wasLoggedOut) {
+            setSyncAuthLostModalVisible(true);
+          }
+          if (MalAuthService.isConnected() && MalSyncService.getPendingUpdatesCount() > 0) {
+            void MalSyncService.flushPendingUpdates().catch(() => {});
+          }
+        })
+        .catch(() => {
+          if (isMounted) setSyncRetryBanner(null);
+        });
+    }, 1200);
+
+    // KuroSync lifecycle synchronization on foreground/background transitions
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        const flushMalIfConnected = () => {
+          if (MalAuthService.isConnected()) {
+            void MalSyncService.flushPendingUpdates().catch(() => {});
+          }
+        };
+        if (SyncManager.isConnected()) {
+          SyncManager.startPeriodicSync(60000);
+          SyncManager.pullDelta()
+            .catch(() => {})
+            .finally(flushMalIfConnected);
+        } else {
+          flushMalIfConnected();
+        }
+      } else if (nextState === 'background' || nextState === 'inactive') {
+        if (SyncManager.isConnected()) {
+          SyncManager.stopPeriodicSync();
+          SyncManager.pushPending(true).catch(() => {});
+        }
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      clearTimeout(startupSyncTimer);
+      appStateSub.remove();
+      SyncManager.stopPeriodicSync();
+    };
   }, []);
 
   return (
@@ -188,15 +329,63 @@ export default function RootLayout() {
           <Stack.Screen name="player" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="search" />
+          <Stack.Screen name="schedule" />
+          <Stack.Screen name="upcoming" />
           <Stack.Screen name="favorites" />
           <Stack.Screen name="history" />
+          <Stack.Screen name="mal" />
         </Stack>
         <UpdateModal
           visible={showUpdateModal}
           manifest={availableUpdate}
           onClose={() => setShowUpdateModal(false)}
         />
+        {syncRetryBanner && (
+          <View pointerEvents="none" style={styles.syncHudBanner}>
+            <ActivityIndicator size="small" color={theme.colors.primary} />
+            <Text style={styles.syncHudText}>{syncRetryBanner}</Text>
+          </View>
+        )}
+        <TVConfirmModal
+          visible={syncAuthLostModalVisible}
+          title="Sessione KuroSync scaduta"
+          message="Questo dispositivo è stato disconnesso o rimosso dal server KuroSync. Apri le impostazioni per ricollegarlo."
+          confirmLabel="Apri Impostazioni"
+          cancelLabel="Più tardi"
+          confirmVariant="primary"
+          onConfirm={() => {
+            setSyncAuthLostModalVisible(false);
+            router.replace('/settings');
+          }}
+          onCancel={() => setSyncAuthLostModalVisible(false)}
+        />
       </SpatialNavigationDeviceTypeProvider>
     </QueryClientProvider>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  syncHudBanner: {
+    position: 'absolute',
+    bottom: 24,
+    right: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceGlassElevated,
+    borderWidth: 1,
+    borderColor: theme.colors.borderSubtle,
+    zIndex: 999,
+  },
+  syncHudText: {
+    fontFamily: theme.typography.fontFamily,
+    color: theme.colors.text,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
+  },
+}));

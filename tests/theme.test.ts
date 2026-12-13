@@ -3,6 +3,9 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  FONT_MONO,
+  hexToRgba,
+  getContrastTextColor,
   oledTheme,
   lightTheme,
   customTheme,
@@ -10,10 +13,16 @@ import {
   applyThemeColors,
   resetThemeToDefaults,
   applyPikachuTheme,
+  applyOrchidTheme,
+  applyRainbowTheme,
   DEFAULT_OLED_COLORS,
   DEFAULT_LIGHT_COLORS,
   PIKACHU_DARK_COLORS,
   PIKACHU_LIGHT_COLORS,
+  ORCHID_DARK_COLORS,
+  ORCHID_LIGHT_COLORS,
+  RAINBOW_DARK_COLORS,
+  RAINBOW_LIGHT_COLORS,
   MATERIAL_YOU_PALETTES,
 } from '../src/theme';
 import { Lrud } from '@bam.tech/lrud';
@@ -23,15 +32,26 @@ const readSettingsContent = () => {
   const files = [
     'index.tsx',
     'settings.styles.ts',
+    'pages/AppearancePage.tsx',
+    'pages/PlaybackPage.tsx',
+    'pages/SyncPage.tsx',
+    'pages/MalPage.tsx',
+    'pages/SourcePage.tsx',
+    'pages/HistoryPage.tsx',
+    'pages/AboutPage.tsx',
+    'components/SettingsHeader.tsx',
+    'components/SettingsCategoryRow.tsx',
+    'components/SettingsSubPageShell.tsx',
     'components/AppearanceSection.tsx',
-    'components/QualitySection.tsx',
     'components/MirrorSection.tsx',
-    'components/SearchSection.tsx',
     'components/RetentionSection.tsx',
     'components/StorageSection.tsx',
     'components/UpdaterSection.tsx',
   ];
-  return files.map((f) => fs.readFileSync(path.resolve(dir, f), 'utf8')).join('\n');
+  return files
+    .filter((f) => fs.existsSync(path.resolve(dir, f)))
+    .map((f) => fs.readFileSync(path.resolve(dir, f), 'utf8'))
+    .join('\n');
 };
 
 const readHomeContent = () => {
@@ -165,27 +185,38 @@ describe('Theme System & Appearance Personalization', () => {
     );
   });
 
-  it('should verify SettingsScreen TVScreen registers onBack to handle exit safely', () => {
+  it('should verify Settings Hub & Spoke TVScreen registers onBack to handle exit safely', () => {
     const settingsPath = path.resolve(process.cwd(), 'src/screens/settings/index.tsx');
-    assert.ok(fs.existsSync(settingsPath), 'settings/index.tsx must exist');
-    const content = fs.readFileSync(settingsPath, 'utf8');
+    const appearancePagePath = path.resolve(process.cwd(), 'src/screens/settings/pages/AppearancePage.tsx');
+    const aboutPagePath = path.resolve(process.cwd(), 'src/screens/settings/pages/AboutPage.tsx');
+    const shellPath = path.resolve(process.cwd(), 'src/screens/settings/components/SettingsSubPageShell.tsx');
 
-    // Must pass onBack to TVScreen
+    assert.ok(fs.existsSync(settingsPath), 'settings/index.tsx must exist');
+    const hubContent = fs.readFileSync(settingsPath, 'utf8');
+    const appearanceContent = fs.readFileSync(appearancePagePath, 'utf8');
+    const aboutContent = fs.readFileSync(aboutPagePath, 'utf8');
+    const shellContent = fs.readFileSync(shellPath, 'utf8');
+
+    // Must pass onBack to TVScreen on Hub and Spoke shell
     assert.ok(
-      content.includes('<TVScreen withSidebar onBack={handleBack}>'),
-      'SettingsScreen must pass onBack={handleBack} to TVScreen to intercept remote Back button',
+      hubContent.includes('<TVScreen withSidebar onBack={handleBack}>'),
+      'SettingsScreen Hub must pass onBack={handleBack} to TVScreen to intercept remote Back button',
     );
     assert.ok(
-      content.includes('if (showUpdateModal)'),
-      'handleBack in SettingsScreen must dismiss showUpdateModal without leaving settings',
+      shellContent.includes('<TVScreen onBack={handleBack}'),
+      'SettingsSubPageShell must pass onBack={handleBack} to TVScreen',
     );
     assert.ok(
-      content.includes('if (isCustomizing)'),
-      'handleBack in SettingsScreen must dismiss customization mode before leaving settings',
+      aboutContent.includes('if (showUpdateModal)'),
+      'handleBack in AboutSettingsScreen must dismiss showUpdateModal without leaving settings',
     );
     assert.ok(
-      content.includes('if (editingColor)'),
-      'handleBack in SettingsScreen must dismiss editingColor without leaving settings',
+      appearanceContent.includes('if (isCustomizing)'),
+      'handleBack in AppearanceSettingsScreen must dismiss customization mode before leaving settings',
+    );
+    assert.ok(
+      appearanceContent.includes('if (editingColor)'),
+      'handleBack in AppearanceSettingsScreen must dismiss editingColor without leaving settings',
     );
   });
 
@@ -386,14 +417,14 @@ describe('Theme System & Appearance Personalization', () => {
       );
     }
 
-    // Must satisfy AGENTS.md Rule 4 headroom (minHeight >= 52 * 1.05 + 6 = 60.6px -> 64)
+    // Must satisfy AGENTS.md Rule 4 headroom (minHeight >= 42 * 1.05 + 6 = 50.1px -> 54 / 52)
     assert.ok(
-      content.includes('themeToggleRow: {\n    flexDirection: \'row\',\n    alignItems: \'center\',\n    gap: theme.spacing.md,\n    minHeight: 64,'),
-      'themeToggleRow must satisfy AGENTS.md Rule 4 headroom with minHeight: 64',
+      content.includes('themeToggleRow: {\n    flexDirection: \'row\',\n    alignItems: \'center\',\n    gap: theme.spacing.sm,\n    minHeight: 54,'),
+      'themeToggleRow must satisfy AGENTS.md Rule 4 headroom with minHeight: 54',
     );
     assert.ok(
-      content.includes('hexActionsRow: {\n    flexDirection: \'row\',\n    gap: theme.spacing.md,\n    alignItems: \'center\',\n    minHeight: 64,'),
-      'hexActionsRow must satisfy AGENTS.md Rule 4 headroom with minHeight: 64',
+      content.includes('hexActionsRow: {\n    flexDirection: \'row\',\n    gap: theme.spacing.md,\n    alignItems: \'center\',\n    minHeight: 52,'),
+      'hexActionsRow must satisfy AGENTS.md Rule 4 headroom with minHeight: 52',
     );
 
     // Must include TextInput for TV keyboard hex input
@@ -421,7 +452,7 @@ describe('Theme System & Appearance Personalization', () => {
     );
   });
 
-  it('should verify LRUD spatial navigation transitions through Theme Invert -> Wrench -> Color Roles -> Hex/Reset -> Quality Section', () => {
+  it('should verify LRUD spatial navigation transitions through Theme Invert -> Wrench -> Color Roles -> Hex/Reset -> Next Section', () => {
     const lrud = new Lrud();
 
     lrud.registerNode('root', { orientation: 'horizontal' });
@@ -434,15 +465,19 @@ describe('Theme System & Appearance Personalization', () => {
     // Appearance Card Section (Vertical)
     lrud.registerNode('cardSection', { parent: 'sections', orientation: 'vertical' });
 
-    // 1. Theme toggle row (Invert Theme + Pikachu + Wrench)
+    // 1. Theme toggle row (Invert Theme + Pikachu + Orchid + Rainbow + Custom Select + Wrench)
     lrud.registerNode('themeToggleRow', { parent: 'cardSection', orientation: 'horizontal' });
     lrud.registerNode('btn-invert-theme', { parent: 'themeToggleRow', isFocusable: true });
     lrud.registerNode('btn-pikachu', { parent: 'themeToggleRow', isFocusable: true });
-    lrud.registerNode('btn-wrench', { parent: 'themeToggleRow', isFocusable: true });
+    lrud.registerNode('btn-orchid', { parent: 'themeToggleRow', isFocusable: true });
+    lrud.registerNode('btn-rainbow', { parent: 'themeToggleRow', isFocusable: true });
+    lrud.registerNode('customThemeCellWrapper', { parent: 'themeToggleRow', orientation: 'horizontal' });
+    lrud.registerNode('btn-custom', { parent: 'customThemeCellWrapper', isFocusable: true });
+    lrud.registerNode('btn-wrench', { parent: 'customThemeCellWrapper', isFocusable: true });
 
-    // 2. Next section: Quality section (next card)
-    lrud.registerNode('qualityRow', { parent: 'sections', orientation: 'horizontal' });
-    lrud.registerNode('q-auto', { parent: 'qualityRow', isFocusable: true });
+    // 2. Next section row
+    lrud.registerNode('nextSectionRow', { parent: 'sections', orientation: 'horizontal' });
+    lrud.registerNode('next-section-first', { parent: 'nextSectionRow', isFocusable: true });
 
     // Start on Invert Theme button
     lrud.assignFocus('btn-invert-theme');
@@ -451,6 +486,18 @@ describe('Theme System & Appearance Personalization', () => {
     // Move RIGHT to Pikachu button
     lrud.handleKeyEvent({ direction: 'right' });
     assert.strictEqual(lrud.currentFocusNode?.id, 'btn-pikachu');
+
+    // Move RIGHT to Orchid button
+    lrud.handleKeyEvent({ direction: 'right' });
+    assert.strictEqual(lrud.currentFocusNode?.id, 'btn-orchid');
+
+    // Move RIGHT to Rainbow button
+    lrud.handleKeyEvent({ direction: 'right' });
+    assert.strictEqual(lrud.currentFocusNode?.id, 'btn-rainbow');
+
+    // Move RIGHT to Custom Theme button
+    lrud.handleKeyEvent({ direction: 'right' });
+    assert.strictEqual(lrud.currentFocusNode?.id, 'btn-custom');
 
     // Move RIGHT to Wrench button
     lrud.handleKeyEvent({ direction: 'right' });
@@ -505,11 +552,11 @@ describe('Theme System & Appearance Personalization', () => {
     lrud.handleKeyEvent({ direction: 'right' });
     assert.strictEqual(lrud.currentFocusNode?.id, 'btn-reset-theme');
 
-    // 5. D-Pad DOWN from hexActionsRow -> moves down to next section (qualityRow)
+    // 5. D-Pad DOWN from hexActionsRow -> moves down to next section
     lrud.handleKeyEvent({ direction: 'down' });
-    assert.strictEqual(lrud.currentFocusNode?.id, 'q-auto');
+    assert.strictEqual(lrud.currentFocusNode?.id, 'next-section-first');
 
-    // 6. D-Pad UP from qualityRow -> returns to active button in hexActionsRow (btn-reset-theme)
+    // 6. D-Pad UP from next section -> returns to active button in hexActionsRow (btn-reset-theme)
     lrud.handleKeyEvent({ direction: 'up' });
     assert.strictEqual(lrud.currentFocusNode?.id, 'btn-reset-theme');
 
@@ -521,7 +568,13 @@ describe('Theme System & Appearance Personalization', () => {
     lrud.handleKeyEvent({ direction: 'up' });
     assert.strictEqual(lrud.currentFocusNode?.id, 'btn-wrench');
 
-    // 9. Move LEFT back to Pikachu button, then to Invert Theme button
+    // 9. Move LEFT back to Custom button, Rainbow button, Orchid button, Pikachu button, then Invert Theme button
+    lrud.handleKeyEvent({ direction: 'left' });
+    assert.strictEqual(lrud.currentFocusNode?.id, 'btn-custom');
+    lrud.handleKeyEvent({ direction: 'left' });
+    assert.strictEqual(lrud.currentFocusNode?.id, 'btn-rainbow');
+    lrud.handleKeyEvent({ direction: 'left' });
+    assert.strictEqual(lrud.currentFocusNode?.id, 'btn-orchid');
     lrud.handleKeyEvent({ direction: 'left' });
     assert.strictEqual(lrud.currentFocusNode?.id, 'btn-pikachu');
     lrud.handleKeyEvent({ direction: 'left' });
@@ -626,30 +679,30 @@ describe('Theme System & Appearance Personalization', () => {
   });
 
   it('should define Pikachu theme presets for dark and light modes with high contrast colors', () => {
-    // Dark mode: electric Pikachu yellow, OLED black, red cheek accents, focusCard glow
-    assert.strictEqual(PIKACHU_DARK_COLORS.primary, '#FFCC00');
-    assert.strictEqual(PIKACHU_DARK_COLORS.accent, '#FFCC00');
-    assert.strictEqual(PIKACHU_DARK_COLORS.focusRing, '#FFCC00');
+    // Dark mode: Lemon Xona yellow (#FAD61D), African Turquoise black (#000000), Attention Red cheeks (#F62D14), Dixie amber (#E19720)
+    assert.strictEqual(PIKACHU_DARK_COLORS.primary, '#FAD61D');
+    assert.strictEqual(PIKACHU_DARK_COLORS.accent, '#FAD61D');
+    assert.strictEqual(PIKACHU_DARK_COLORS.focusRing, '#FAD61D');
     assert.strictEqual(PIKACHU_DARK_COLORS.focusCard, '#241E00');
-    assert.strictEqual(PIKACHU_DARK_COLORS.error, '#EE1515');
-    assert.strictEqual(PIKACHU_DARK_COLORS.warning, '#FEE101');
+    assert.strictEqual(PIKACHU_DARK_COLORS.error, '#F62D14');
+    assert.strictEqual(PIKACHU_DARK_COLORS.warning, '#E19720');
     assert.strictEqual(PIKACHU_DARK_COLORS.background, '#000000');
 
-    // Light mode: high contrast Pikachu cheek red, pure white background, warm yellow surfaces and focus card
-    assert.strictEqual(PIKACHU_LIGHT_COLORS.primary, '#EE1515');
-    assert.strictEqual(PIKACHU_LIGHT_COLORS.accent, '#EE1515');
-    assert.strictEqual(PIKACHU_LIGHT_COLORS.focusRing, '#B45309');
+    // Light mode: high contrast Attention Red cheeks (#F62D14), pure white background, Oiled Cedar focusRing (#811E09), soft cream focus card (#FEF3C7)
+    assert.strictEqual(PIKACHU_LIGHT_COLORS.primary, '#F62D14');
+    assert.strictEqual(PIKACHU_LIGHT_COLORS.accent, '#F62D14');
+    assert.strictEqual(PIKACHU_LIGHT_COLORS.focusRing, '#811E09');
     assert.strictEqual(PIKACHU_LIGHT_COLORS.focusCard, '#FEF3C7');
     assert.strictEqual(PIKACHU_LIGHT_COLORS.background, '#FFFFFF');
 
     // Verify applyPikachuTheme applies colors
     applyPikachuTheme('oled');
-    assert.strictEqual(oledTheme.colors.primary, '#FFCC00');
-    assert.strictEqual(oledTheme.colors.focusRing, '#FFCC00');
-    assert.strictEqual(customTheme.colors.primary, '#FFCC00');
+    assert.strictEqual(oledTheme.colors.primary, '#FAD61D');
+    assert.strictEqual(oledTheme.colors.focusRing, '#FAD61D');
+    assert.strictEqual(customTheme.colors.primary, '#FAD61D');
 
     applyPikachuTheme('light');
-    assert.strictEqual(lightTheme.colors.primary, '#EE1515');
+    assert.strictEqual(lightTheme.colors.primary, '#F62D14');
     assert.strictEqual(lightTheme.colors.focusCard, '#FEF3C7');
 
     // Clean up
@@ -676,30 +729,32 @@ describe('Theme System & Appearance Personalization', () => {
       'SettingsScreen must call handleTogglePikachuTheme on Pikachu button select',
     );
 
-    // Must have symmetrical rolesRow with minWidth: 0 to prevent blowout and right clipping
+    // Must have symmetrical rolesRow with minWidth: 0 to prevent blowout and right clipping (62 * 1.05 + 6 = 71.1 -> 72)
     assert.ok(
-      content.includes('rolesRow: {\n    flexDirection: \'row\',\n    gap: 8,\n    width: \'100%\',\n    alignSelf: \'stretch\',\n    minHeight: 88,\n    overflow: \'visible\','),
-      'rolesRow must have gap: 8, minHeight: 88, overflow: visible',
+      content.includes('rolesRow: {\n    flexDirection: \'row\',\n    gap: 8,\n    width: \'100%\',\n    alignSelf: \'stretch\',\n    minHeight: 72,\n    overflow: \'visible\','),
+      'rolesRow must have gap: 8, minHeight: 72, overflow: visible',
     );
     assert.ok(
       content.includes('minWidth: 0'),
       'roleCard must use minWidth: 0 to enable flex distribution without clipping on right',
     );
 
-    // Must use borderWidth: 2 consistently across focusable items in settings
+    // Must use borderWidth: 2 consistently across focusable inner items in settings
     const border2Items = [
       'invertThemeButtonInner',
       'pikachuButtonInner',
+      'orchidButtonInner',
+      'customSelectButtonInner',
       'wrenchButtonInner',
       'buttonInnerFocused',
       'roleCardInner',
       'roleCardInnerFocused',
       'hexInputInner',
       'resetThemeButtonInner',
-      'pillButton',
-      'actionButtonPrimary',
-      'actionButtonSecondary',
-      'actionButtonDanger',
+      'pillButtonInner',
+      'actionButtonPrimaryInner',
+      'actionButtonSecondaryInner',
+      'actionButtonDangerInner',
     ];
     for (const item of border2Items) {
       const regex = new RegExp(`${item}:\\s*\\{[^\\}]*borderWidth:\\s*2`, 's');
@@ -710,7 +765,7 @@ describe('Theme System & Appearance Personalization', () => {
     }
   });
 
-  it('should verify SettingsScreen stepped slider bars for video quality and history retention', () => {
+  it('should verify SettingsScreen stepped slider bars for history retention', () => {
     const settingsPath = path.resolve(process.cwd(), 'src/screens/settings/index.tsx');
     assert.ok(fs.existsSync(settingsPath), 'settings/index.tsx must exist');
     const content = readSettingsContent();
@@ -721,12 +776,6 @@ describe('Theme System & Appearance Personalization', () => {
     assert.ok(content.includes('stepperTrackFill: {'), 'Must define stepperTrackFill');
     assert.ok(content.includes('stepperRow: {'), 'Must define stepperRow');
     assert.ok(content.includes('stepperIndicator: {'), 'Must define stepperIndicator');
-
-    // Quality steps matching spec
-    assert.ok(content.includes("title: 'AUTO'"), 'Must include AUTO quality step');
-    assert.ok(content.includes("title: '480P'"), 'Must include 480P quality step');
-    assert.ok(content.includes("title: '720P'"), 'Must include 720P quality step');
-    assert.ok(content.includes("title: '1080P...MASSIMA'"), 'Must include 1080P...MASSIMA quality step');
 
     // Retention steps matching spec
     assert.ok(content.includes("title: '30 GG'"), 'Must include 30 GG retention step');
@@ -811,6 +860,362 @@ describe('Theme System & Appearance Personalization', () => {
       homeContent.includes('backgroundColor: theme.colors.surfaceSubtle'),
       'Home screen must use theme.colors.surfaceSubtle for hero action buttons',
     );
+  });
+
+  it('should verify ColorCustomizerModal and SearchVirtualKeyboard use alignInGrid for 2D spatial column alignment', () => {
+    const modalPath = path.resolve(process.cwd(), 'src/screens/settings/color-customizer-modal.tsx');
+    const modalContent = fs.readFileSync(modalPath, 'utf8');
+
+    // ColorCustomizerModal paletteGrid must be a vertical SpatialNavigationView with alignInGrid
+    assert.ok(
+      modalContent.includes('alignInGrid') && modalContent.includes('style={styles.paletteGrid}'),
+      'ColorCustomizerModal paletteGrid must use alignInGrid on vertical SpatialNavigationView for 2D column alignment',
+    );
+
+    const keyboardPath = path.resolve(process.cwd(), 'src/screens/search/components/SearchVirtualKeyboard.tsx');
+    const keyboardContent = fs.readFileSync(keyboardPath, 'utf8');
+
+    // SearchVirtualKeyboard keysGrid must be a vertical SpatialNavigationView with alignInGrid
+    assert.ok(
+      keyboardContent.includes('alignInGrid') && keyboardContent.includes('style={styles.keysGrid}'),
+      'SearchVirtualKeyboard keysGrid must use alignInGrid on vertical SpatialNavigationView for 2D column alignment',
+    );
+
+    // Verify 2D column navigation behavior with LRUD isIndexAlign on ColorCustomizerModal palette
+    const paletteLrud = new Lrud();
+    paletteLrud.registerNode('modalRoot', { orientation: 'vertical' });
+    paletteLrud.registerNode('paletteGrid', { parent: 'modalRoot', orientation: 'vertical', isIndexAlign: true });
+    for (let r = 0; r < 3; r++) {
+      paletteLrud.registerNode(`row-${r}`, { parent: 'paletteGrid', orientation: 'horizontal' });
+      for (let c = 0; c < 8; c++) {
+        paletteLrud.registerNode(`color-${r}-${c}`, { parent: `row-${r}`, isFocusable: true });
+      }
+    }
+
+    // Start on color-0-4 (5th color, top row)
+    paletteLrud.assignFocus('color-0-4');
+    assert.strictEqual(paletteLrud.currentFocusNode?.id, 'color-0-4');
+
+    // Move DOWN: must go to color-1-4 in the exact same column
+    paletteLrud.handleKeyEvent({ direction: 'down' });
+    assert.strictEqual(paletteLrud.currentFocusNode?.id, 'color-1-4', 'Moving DOWN in palette grid must stay in same column (col 4)');
+
+    // Move DOWN again: must go to color-2-4 in the exact same column
+    paletteLrud.handleKeyEvent({ direction: 'down' });
+    assert.strictEqual(paletteLrud.currentFocusNode?.id, 'color-2-4', 'Moving DOWN in palette grid must stay in same column (col 4)');
+
+    // Move UP: must return to color-1-4 in the exact same column
+    paletteLrud.handleKeyEvent({ direction: 'up' });
+    assert.strictEqual(paletteLrud.currentFocusNode?.id, 'color-1-4', 'Moving UP in palette grid must stay in same column (col 4)');
+
+    // Move UP again: must return to color-0-4
+    paletteLrud.handleKeyEvent({ direction: 'up' });
+    assert.strictEqual(paletteLrud.currentFocusNode?.id, 'color-0-4', 'Moving UP in palette grid must stay in same column (col 4)');
+
+    // Verify 2D column navigation behavior with LRUD isIndexAlign on SearchVirtualKeyboard
+    const keyboardLrud = new Lrud();
+    keyboardLrud.registerNode('keyboardRoot', { orientation: 'vertical' });
+    keyboardLrud.registerNode('keysGrid', { parent: 'keyboardRoot', orientation: 'vertical', isIndexAlign: true });
+    // 7 rows of 6 keys
+    for (let r = 0; r < 7; r++) {
+      keyboardLrud.registerNode(`krow-${r}`, { parent: 'keysGrid', orientation: 'horizontal' });
+      for (let c = 0; c < 6; c++) {
+        keyboardLrud.registerNode(`key-${r}-${c}`, { parent: `krow-${r}`, isFocusable: true });
+      }
+    }
+
+    // Start on key-0-3 (col 3: 'D')
+    keyboardLrud.assignFocus('key-0-3');
+    assert.strictEqual(keyboardLrud.currentFocusNode?.id, 'key-0-3');
+
+    // Moving DOWN step by step must preserve col 3 on every row:
+    for (let r = 1; r < 7; r++) {
+      keyboardLrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(
+        keyboardLrud.currentFocusNode?.id,
+        `key-${r}-3`,
+        `Moving DOWN in keyboard grid must maintain column index 3 (reached row ${r})`,
+      );
+    }
+
+    // Moving UP step by step must preserve col 3 back to row 0:
+    for (let r = 5; r >= 0; r--) {
+      keyboardLrud.handleKeyEvent({ direction: 'up' });
+      assert.strictEqual(
+        keyboardLrud.currentFocusNode?.id,
+        `key-${r}-3`,
+        `Moving UP in keyboard grid must maintain column index 3 (reached row ${r})`,
+      );
+    }
+  });
+
+  it('should verify Settings Hub & Spoke pages use static keys without themeRevision to prevent remounting and TVSidebar focus drop', () => {
+    const dir = path.resolve(process.cwd(), 'src/screens/settings');
+    const pagesContent = [
+      'index.tsx',
+      'pages/AppearancePage.tsx',
+      'pages/PlaybackPage.tsx',
+      'pages/SyncPage.tsx',
+      'pages/MalPage.tsx',
+      'pages/SourcePage.tsx',
+      'pages/HistoryPage.tsx',
+      'pages/AboutPage.tsx',
+    ]
+      .map((f) => fs.readFileSync(path.resolve(dir, f), 'utf8'))
+      .join('\n');
+
+    // Dynamic keys with themeRevision or currentTheme must NOT be passed to sections in Settings
+    assert.ok(
+      !pagesContent.includes('key={`appearance-') &&
+      !pagesContent.includes('key={`quality-') &&
+      !pagesContent.includes('key={`mirror-') &&
+      !pagesContent.includes('key={`search-') &&
+      !pagesContent.includes('key={`retention-') &&
+      !pagesContent.includes('key={`storage-') &&
+      !pagesContent.includes('key={`updater-'),
+      'Settings screens must NOT use dynamic keys with themeRevision or currentTheme on sections',
+    );
+
+    // Static keys must be present for stable component identity across Spoke pages
+    assert.ok(pagesContent.includes('key="appearance"'), 'AppearancePage must use static key="appearance"');
+    assert.ok(pagesContent.includes('key="aniskip"'), 'PlaybackPage must use static key="aniskip"');
+    assert.ok(pagesContent.includes('key="mirror"'), 'SourcePage must use static key="mirror"');
+    assert.ok(pagesContent.includes('key="retention"'), 'HistoryPage must use static key="retention"');
+    assert.ok(pagesContent.includes('key="storage"'), 'AboutPage must use static key="storage"');
+    assert.ok(pagesContent.includes('key="updater"'), 'AboutPage must use static key="updater"');
+
+    const appearancePath = path.resolve(process.cwd(), 'src/screens/settings/components/AppearanceSection.tsx');
+    const appearanceContent = fs.readFileSync(appearancePath, 'utf8');
+
+    // AppearanceSection root SpatialNavigationView must not have dynamic key
+    assert.ok(
+      !appearanceContent.includes('key={`appearance-card-'),
+      'AppearanceSection root SpatialNavigationView must not have dynamic key that causes unmounting on theme toggle',
+    );
+
+    // Verify favorites and history screens do not use rt.themeName in keys
+    const favoritesPath = path.resolve(process.cwd(), 'src/screens/favorites/index.tsx');
+    const favoritesContent = fs.readFileSync(favoritesPath, 'utf8');
+    assert.ok(
+      !favoritesContent.includes('${rt.themeName}'),
+      'favorites/index.tsx must not use rt.themeName in keys to prevent unmounting and sidebar flash',
+    );
+    assert.ok(
+      favoritesContent.includes('alignInGrid') && favoritesContent.includes('style={styles.grid}'),
+      'favorites grid must use alignInGrid for 2D spatial column alignment',
+    );
+
+    const historyPath = path.resolve(process.cwd(), 'src/screens/history/index.tsx');
+    const historyContent = fs.readFileSync(historyPath, 'utf8');
+    assert.ok(
+      !historyContent.includes('${rt.themeName}'),
+      'history/index.tsx must not use rt.themeName in keys to prevent unmounting and sidebar flash',
+    );
+
+    const searchPath = path.resolve(process.cwd(), 'src/screens/search/index.tsx');
+    const searchContent = fs.readFileSync(searchPath, 'utf8');
+    assert.ok(
+      !searchContent.includes('${rt.themeName}'),
+      'search/index.tsx must not use rt.themeName in keys',
+    );
+  });
+
+  it('should verify paletteRow and keyRow containers satisfy AGENTS.md headroom formula (itemHeight * 1.05 + 6px)', () => {
+    const modalPath = path.resolve(process.cwd(), 'src/screens/settings/color-customizer-modal.tsx');
+    const modalContent = fs.readFileSync(modalPath, 'utf8');
+    // Swatch is 42px -> 42 * 1.05 + 6 = 50.1px -> minHeight must be >= 51
+    const paletteRowMatch = modalContent.match(/paletteRow:\s*\{[^}]*minHeight:\s*(\d+)/);
+    assert.ok(paletteRowMatch, 'paletteRow must define minHeight');
+    const paletteMinHeight = Number(paletteRowMatch[1]);
+    assert.ok(
+      paletteMinHeight >= 51,
+      `paletteRow minHeight (${paletteMinHeight}) must be >= 51 for 42px swatch focus scaling headroom`,
+    );
+    assert.ok(
+      modalContent.includes('theme.typography.fontFamily'),
+      'ColorCustomizerModal must propagate theme.typography.fontFamily',
+    );
+
+    const searchStylesPath = path.resolve(process.cwd(), 'src/screens/search/search.styles.ts');
+    const searchStylesContent = fs.readFileSync(searchStylesPath, 'utf8');
+    // Key button is 40px -> 40 * 1.05 + 6 = 48.0px -> minHeight must be >= 48
+    const keyRowMatch = searchStylesContent.match(/keyRow:\s*\{[^}]*minHeight:\s*(\d+)/);
+    assert.ok(keyRowMatch, 'keyRow must define minHeight');
+    const keyMinHeight = Number(keyRowMatch[1]);
+    assert.ok(
+      keyMinHeight >= 48,
+      `keyRow minHeight (${keyMinHeight}) must be >= 48 for 40px key focus scaling headroom`,
+    );
+  });
+
+  it('should export FONT_MONO and apply 960x540dp monospace typography, spacing, and radius scales', () => {
+    assert.strictEqual(FONT_MONO, 'monospace', 'FONT_MONO must resolve to monospace on Android/default');
+
+    const expectedTypography = {
+      hero: { fontSize: 30, lineHeight: 36, fontWeight: 'bold', letterSpacing: -0.4, textTransform: 'uppercase' },
+      title: { fontSize: 22, lineHeight: 28, fontWeight: 'bold', letterSpacing: -0.2, textTransform: 'uppercase' },
+      subtitle: { fontSize: 16, lineHeight: 22, fontWeight: '600', letterSpacing: 0.2, textTransform: 'uppercase' },
+      body: { fontSize: 13, lineHeight: 18, fontWeight: 'normal', letterSpacing: 0.2, textTransform: 'uppercase' },
+      caption: { fontSize: 11, lineHeight: 15, fontWeight: '500', letterSpacing: 0.4, textTransform: 'uppercase' },
+    } as const;
+
+    for (const theme of [oledTheme, lightTheme, customTheme]) {
+      assert.strictEqual(theme.typography.fontFamily, FONT_MONO, `${theme.name}.typography.fontFamily must equal FONT_MONO`);
+      for (const [variant, expected] of Object.entries(expectedTypography)) {
+        const actual = theme.typography[variant as keyof typeof expectedTypography];
+        assert.strictEqual(actual.fontFamily, FONT_MONO, `${theme.name}.typography.${variant}.fontFamily must equal FONT_MONO`);
+        assert.strictEqual(actual.fontSize, expected.fontSize, `${theme.name}.typography.${variant}.fontSize mismatch`);
+        assert.strictEqual(actual.lineHeight, expected.lineHeight, `${theme.name}.typography.${variant}.lineHeight mismatch`);
+        assert.strictEqual(actual.fontWeight, expected.fontWeight, `${theme.name}.typography.${variant}.fontWeight mismatch`);
+        assert.strictEqual(actual.letterSpacing, expected.letterSpacing, `${theme.name}.typography.${variant}.letterSpacing mismatch`);
+        assert.strictEqual(actual.textTransform, expected.textTransform, `${theme.name}.typography.${variant}.textTransform mismatch`);
+      }
+
+      assert.deepStrictEqual(theme.spacing, {
+        xs: 4,
+        sm: 8,
+        md: 12,
+        lg: 16,
+        xl: 24,
+        xxl: 32,
+        screenHorizontal: 32,
+        screenVertical: 24,
+      });
+
+      assert.deepStrictEqual(theme.radius, {
+        xs: 4,
+        sm: 6,
+        md: 10,
+        lg: 14,
+        xl: 20,
+        full: 9999,
+      });
+    }
+  });
+
+  it('should provide hexToRgba and getContrastTextColor helpers', () => {
+    assert.strictEqual(hexToRgba('#E50914', 0.15), 'rgba(229, 9, 20, 0.15)');
+    assert.strictEqual(hexToRgba('#3B82F6', 0.15), 'rgba(59, 130, 246, 0.15)');
+    assert.strictEqual(hexToRgba('#FFF', 0.5), 'rgba(255, 255, 255, 0.5)');
+    assert.strictEqual(hexToRgba('#000000', 2), 'rgba(0, 0, 0, 1)');
+    assert.strictEqual(hexToRgba('#000000', -1), 'rgba(0, 0, 0, 0)');
+
+    assert.strictEqual(getContrastTextColor('#E50914'), '#FFFFFF');
+    assert.strictEqual(getContrastTextColor('#FAD61D'), '#000000');
+    assert.strictEqual(getContrastTextColor('#73FEC8'), '#000000');
+  });
+
+  it('should define surfaceGlass, borderSubtle, scrim*, primaryTint, textOnPrimary, and chapter* tokens on all themes and presets', () => {
+    const darkPresets = [
+      { label: 'oledTheme', colors: oledTheme.colors },
+      { label: 'customTheme', colors: customTheme.colors },
+      { label: 'PIKACHU_DARK_COLORS', colors: PIKACHU_DARK_COLORS },
+      { label: 'ORCHID_DARK_COLORS', colors: ORCHID_DARK_COLORS },
+      { label: 'RAINBOW_DARK_COLORS', colors: RAINBOW_DARK_COLORS },
+    ];
+
+    for (const preset of darkPresets) {
+      assert.strictEqual(preset.colors.surfaceGlass, 'rgba(255, 255, 255, 0.05)', `${preset.label} surfaceGlass`);
+      assert.strictEqual(preset.colors.surfaceGlassElevated, 'rgba(255, 255, 255, 0.09)', `${preset.label} surfaceGlassElevated`);
+      assert.strictEqual(preset.colors.borderSubtle, 'rgba(255, 255, 255, 0.12)', `${preset.label} borderSubtle`);
+      assert.strictEqual(preset.colors.scrimStart, 'rgba(0, 0, 0, 0.45)', `${preset.label} scrimStart`);
+      assert.strictEqual(preset.colors.scrimMid, 'rgba(0, 0, 0, 0.78)', `${preset.label} scrimMid`);
+      assert.strictEqual(preset.colors.scrimEnd, 'rgba(0, 0, 0, 0.96)', `${preset.label} scrimEnd`);
+      assert.strictEqual(preset.colors.scrimStrong, 'rgba(0, 0, 0, 0.92)', `${preset.label} scrimStrong`);
+      assert.strictEqual(preset.colors.chapterOpening, '#FBBF24', `${preset.label} chapterOpening`);
+      assert.strictEqual(preset.colors.chapterRecap, '#38BDF8', `${preset.label} chapterRecap`);
+      assert.strictEqual(preset.colors.chapterEnding, '#A78BFA', `${preset.label} chapterEnding`);
+      assert.strictEqual(preset.colors.chapterPostCredits, '#34D399', `${preset.label} chapterPostCredits`);
+      assert.strictEqual(
+        preset.colors.primaryTint,
+        hexToRgba(preset.colors.primary!, 0.15),
+        `${preset.label} primaryTint must match hexToRgba(primary, 0.15)`,
+      );
+      assert.strictEqual(
+        preset.colors.textOnPrimary,
+        getContrastTextColor(preset.colors.primary),
+        `${preset.label} textOnPrimary`,
+      );
+    }
+
+    const lightPresets = [
+      { label: 'lightTheme', colors: lightTheme.colors },
+      { label: 'PIKACHU_LIGHT_COLORS', colors: PIKACHU_LIGHT_COLORS },
+      { label: 'ORCHID_LIGHT_COLORS', colors: ORCHID_LIGHT_COLORS },
+      { label: 'RAINBOW_LIGHT_COLORS', colors: RAINBOW_LIGHT_COLORS },
+    ];
+
+    for (const preset of lightPresets) {
+      assert.strictEqual(preset.colors.surfaceGlass, 'rgba(0, 0, 0, 0.04)', `${preset.label} surfaceGlass`);
+      assert.strictEqual(preset.colors.surfaceGlassElevated, 'rgba(0, 0, 0, 0.08)', `${preset.label} surfaceGlassElevated`);
+      assert.strictEqual(preset.colors.borderSubtle, 'rgba(0, 0, 0, 0.10)', `${preset.label} borderSubtle`);
+      assert.strictEqual(preset.colors.scrimStart, 'rgba(255, 255, 255, 0.50)', `${preset.label} scrimStart`);
+      assert.strictEqual(preset.colors.scrimMid, 'rgba(255, 255, 255, 0.85)', `${preset.label} scrimMid`);
+      assert.strictEqual(preset.colors.scrimEnd, 'rgba(255, 255, 255, 0.96)', `${preset.label} scrimEnd`);
+      assert.strictEqual(preset.colors.scrimStrong, 'rgba(255, 255, 255, 0.92)', `${preset.label} scrimStrong`);
+      assert.strictEqual(preset.colors.chapterOpening, '#D97706', `${preset.label} chapterOpening`);
+      assert.strictEqual(preset.colors.chapterRecap, '#0284C7', `${preset.label} chapterRecap`);
+      assert.strictEqual(preset.colors.chapterEnding, '#7C3AED', `${preset.label} chapterEnding`);
+      assert.strictEqual(preset.colors.chapterPostCredits, '#059669', `${preset.label} chapterPostCredits`);
+      assert.strictEqual(
+        preset.colors.primaryTint,
+        hexToRgba(preset.colors.primary!, 0.15),
+        `${preset.label} primaryTint must match hexToRgba(primary, 0.15)`,
+      );
+      assert.strictEqual(
+        preset.colors.textOnPrimary,
+        getContrastTextColor(preset.colors.primary),
+        `${preset.label} textOnPrimary`,
+      );
+    }
+
+    // Preserve core OLED and Light invariants
+    assert.strictEqual(oledTheme.colors.background, '#000000');
+    assert.strictEqual(oledTheme.colors.focusRing, '#FFFFFF');
+    assert.strictEqual(oledTheme.colors.focusCard, '#1C1C1C');
+    assert.strictEqual(lightTheme.colors.background, '#FFFFFF');
+    assert.strictEqual(lightTheme.colors.focusRing, '#000000');
+    assert.strictEqual(lightTheme.colors.focusCard, '#E2E2E2');
+  });
+
+  it('should dynamically recompute primaryTint and textOnPrimary in applyCustomColors, applyThemeColors, and resetThemeToDefaults', () => {
+    try {
+      applyCustomColors({ primary: '#3B82F6' });
+      assert.strictEqual(customTheme.colors.primaryTint, 'rgba(59, 130, 246, 0.15)');
+      assert.strictEqual(customTheme.colors.textOnPrimary, '#FFFFFF');
+
+      applyCustomColors({ primary: '#FAD61D' });
+      assert.strictEqual(customTheme.colors.primaryTint, 'rgba(250, 214, 29, 0.15)');
+      assert.strictEqual(customTheme.colors.textOnPrimary, '#000000');
+
+      resetThemeToDefaults('custom');
+      assert.strictEqual(customTheme.colors.primaryTint, 'rgba(229, 9, 20, 0.15)');
+      assert.strictEqual(customTheme.colors.textOnPrimary, '#FFFFFF');
+
+      applyThemeColors('oled', { primary: '#10B981' });
+      assert.strictEqual(oledTheme.colors.primaryTint, 'rgba(16, 185, 129, 0.15)');
+      assert.strictEqual(oledTheme.colors.textOnPrimary, '#FFFFFF');
+
+      applyThemeColors('light', { primary: '#73FEC8' });
+      assert.strictEqual(lightTheme.colors.primaryTint, 'rgba(115, 254, 200, 0.15)');
+      assert.strictEqual(lightTheme.colors.textOnPrimary, '#000000');
+
+      applyOrchidTheme('light');
+      assert.strictEqual(lightTheme.colors.surfaceGlass, 'rgba(0, 0, 0, 0.04)');
+      assert.strictEqual(lightTheme.colors.primaryTint, hexToRgba(ORCHID_LIGHT_COLORS.primary!, 0.15));
+
+      applyRainbowTheme('oled');
+      assert.strictEqual(oledTheme.colors.surfaceGlass, 'rgba(255, 255, 255, 0.05)');
+      assert.strictEqual(oledTheme.colors.primaryTint, hexToRgba(RAINBOW_DARK_COLORS.primary!, 0.15));
+    } finally {
+      resetThemeToDefaults('oled');
+      resetThemeToDefaults('light');
+      resetThemeToDefaults('custom');
+    }
+
+    assert.strictEqual(oledTheme.colors.primaryTint, 'rgba(229, 9, 20, 0.15)');
+    assert.strictEqual(lightTheme.colors.primaryTint, 'rgba(229, 9, 20, 0.15)');
+    assert.strictEqual(customTheme.colors.primaryTint, 'rgba(229, 9, 20, 0.15)');
   });
 });
 

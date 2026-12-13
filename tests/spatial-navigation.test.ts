@@ -13,6 +13,7 @@ describe('Spatial Navigation & Remote D-Pad (Requirement R2)', () => {
     const dir = path.resolve(process.cwd(), 'src/screens/search');
     const files = [
       'index.tsx',
+      'helpers.ts',
       'search.styles.ts',
       'components/SearchVirtualKeyboard.tsx',
       'components/SearchResultsGrid.tsx',
@@ -52,7 +53,10 @@ describe('Spatial Navigation & Remote D-Pad (Requirement R2)', () => {
       assert.ok(content.includes('longDown: Directions.DOWN'), 'mapping must include longDown');
       assert.ok(content.includes('longLeft: Directions.LEFT'), 'mapping must include longLeft');
       assert.ok(content.includes('longRight: Directions.RIGHT'), 'mapping must include longRight');
-      assert.ok(content.includes('longSelect: Directions.ENTER'), 'mapping must include longSelect');
+      assert.ok(
+        content.includes('longSelect: Directions.LONG_ENTER'),
+        'mapping must include longSelect mapped to Directions.LONG_ENTER',
+      );
     });
   });
 
@@ -131,18 +135,17 @@ describe('Spatial Navigation & Remote D-Pad (Requirement R2)', () => {
   });
 
   describe('2D Search Results Row Chunking & Spatial Hierarchy (src/screens/search/index.tsx)', () => {
-    it('should chunk search results into rows of 4 cards for 2D spatial navigation', () => {
+    it('should chunk search results into responsive 2D rows (3 cols on 960dp) for spatial navigation', () => {
       assert.ok(fs.existsSync(searchPath), 'search/index.tsx must exist');
       const content = readSearchContent();
 
-      // Verify chunking by 4
       assert.ok(
-        content.includes('const chunkSize = 4;'),
-        'Search results must be chunked with chunkSize = 4',
+        content.includes('chunkSearchRows(items, numColumns)'),
+        'Search results must chunk dynamically using chunkSearchRows(items, numColumns)',
       );
       assert.ok(
-        content.includes('items.slice(i, i + chunkSize)'),
-        'Search results must slice into rows of 4 items',
+        content.includes('items.slice(i, i + safeCols)'),
+        'chunkSearchRows must slice items into balanced rows',
       );
     });
 
@@ -165,18 +168,18 @@ describe('Spatial Navigation & Remote D-Pad (Requirement R2)', () => {
         'Keyboard grid must be vertical SpatialNavigationView',
       );
       assert.ok(
-        content.includes('direction="horizontal"') && content.includes('style={styles.keyRow}'),
+        content.includes('direction="horizontal"') && content.includes('styles.keyRow'),
         'Keyboard keys must be grouped into horizontal rows',
       );
 
-      // Right results column: vertical containing horizontal rows
+      // Right results column: vertical containing horizontal rows with alignInGrid
       assert.ok(
         content.includes('<SpatialNavigationView direction="vertical" style={styles.resultsColumn}>'),
         'Results column must be vertical SpatialNavigationView',
       );
       assert.ok(
-        content.includes('<SpatialNavigationView direction="vertical" style={styles.resultsGrid}>'),
-        'Results grid must be vertical SpatialNavigationView',
+        content.includes('<SpatialNavigationView direction="vertical" alignInGrid style={styles.resultsGrid}>'),
+        'Results grid must be vertical SpatialNavigationView with alignInGrid',
       );
       assert.ok(
         content.includes('direction="horizontal"') && content.includes('style={styles.resultsRow}'),
@@ -271,34 +274,44 @@ describe('Spatial Navigation & Remote D-Pad (Requirement R2)', () => {
       );
     });
 
-    it('should verify TVSidebar logo wrapper width geometry aligns with menu nav items', () => {
+    it('should verify TVSidebar top Profile Selector geometry aligns with menu nav items and supports TVScreen quick modals', () => {
       const content = fs.readFileSync(sidebarPath, 'utf8');
 
       assert.ok(
-        content.includes('brandWrapper: {\n    marginHorizontal: 8,'),
-        'brandWrapper must have marginHorizontal: 8 matching navItem marginHorizontal: 8',
+        content.includes('profileItem: {\n    flexDirection: \'row\',\n    alignItems: \'center\',\n    height: 48,\n    paddingLeft: 9,\n    marginHorizontal: 8,'),
+        'profileItem must have height 48, paddingLeft 9, and marginHorizontal 8 matching navItem marginHorizontal 8',
       );
       assert.ok(
-        content.includes('navItem: {\n    flexDirection: \'row\',\n    alignItems: \'center\',\n    height: 52,\n    paddingLeft: 22,\n    marginHorizontal: 8,'),
-        'navItem must have marginHorizontal: 8',
+        content.includes('navItem: {\n    flexDirection: \'row\',\n    alignItems: \'center\',\n    height: 42,\n    paddingLeft: 20,\n    marginHorizontal: 8,'),
+        'navItem must have compact height 42, paddingLeft 20, and marginHorizontal 8',
       );
       assert.ok(
-        content.includes('isExpanded ? 138 : 52'),
-        'brandHeightAnim must expand to 138 to match 16:9 244px button width',
+        content.includes('const isProfileFocused =\n                  isFocused && isExpanded && focusedIndex === PROFILE_INDEX;'),
+        'isProfileFocused must only highlight when both focused and expanded to prevent ghost focus rings',
       );
       assert.ok(
         !content.includes('rgba('),
         'TVSidebar styles must not use hardcoded rgba strings',
+      );
+
+      const tvScreenPath = path.resolve(process.cwd(), 'src/components/tv-screen.tsx');
+      const tvScreenContent = fs.readFileSync(tvScreenPath, 'utf8');
+      assert.ok(
+        tvScreenContent.includes('SyncProfileSwitcherModal') &&
+          tvScreenContent.includes('TvPairingModal') &&
+          tvScreenContent.includes('SyncMasterLoginModal') &&
+          tvScreenContent.includes('if (activeProfileModalRef.current)'),
+        'TVScreen must wire SyncProfileSwitcherModal, TvPairingModal, SyncMasterLoginModal, and centralized Back dismissal',
       );
     });
 
     it('should verify TVSidebar icons are horizontally centered when closed with marginLeft: -10 and active route card only shows when expanded', () => {
       const content = fs.readFileSync(sidebarPath, 'utf8');
 
-      // Centered at 38px (76 / 2) with marginHorizontal: 8, paddingLeft: 22, width: 32, marginLeft: -10
+      // Centered at 36px (72 / 2) with marginHorizontal: 8, borderWidth: 2, paddingLeft: 20, width: 32, marginLeft: -10
       assert.ok(
         content.includes('iconContainer: {\n    width: 32,\n    marginLeft: -10,'),
-        'iconContainer must specify marginLeft: -10 to achieve horizontal centering at 38px',
+        'iconContainer must specify marginLeft: -10 to achieve horizontal centering at 36px',
       );
 
       // navItemRouteActive must only be applied when expanded to avoid sticky highlighted card look when closed

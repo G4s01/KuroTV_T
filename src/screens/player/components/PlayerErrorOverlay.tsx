@@ -30,14 +30,15 @@ export const PlayerErrorOverlay: React.FC<PlayerErrorOverlayProps> = ({
   onSelectServer,
   onBack,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
   const handleRetry = onRetry || propHandleRetry;
 
   if (!hasError) return null;
 
   return (
     <SpatialNavigationView direction="vertical" style={styles.errorOverlay}>
-      <TelevisionSimple size={56} color={theme.colors.error} weight="duotone" />
+      <TelevisionSimple size={44} color={theme.colors.error} weight="duotone" />
       <Text style={styles.errorTitle}>Errore Riproduzione Stream</Text>
       <Text style={styles.errorSubtitle}>
         {videoError ||
@@ -50,7 +51,7 @@ export const PlayerErrorOverlay: React.FC<PlayerErrorOverlayProps> = ({
         <TVFocusable autoFocus onSelect={handleRetry} style={styles.overlayActionButton}>
           {({ isFocused }) => (
             <View style={styles.actionInner}>
-              <ArrowClockwise size={20} color={theme.colors.text} />
+              <ArrowClockwise size={16} color={isFocused ? theme.colors.focusRing : theme.colors.text} />
               <Text style={[styles.actionText, isFocused && styles.textFocused]}>Riprova</Text>
             </View>
           )}
@@ -66,7 +67,7 @@ export const PlayerErrorOverlay: React.FC<PlayerErrorOverlayProps> = ({
           >
             {({ isFocused }) => (
               <View style={styles.actionInner}>
-                <Sliders size={20} color={theme.colors.text} />
+                <Sliders size={16} color={isFocused ? theme.colors.focusRing : theme.colors.text} />
                 <Text style={[styles.actionText, isFocused && styles.textFocused]}>
                   Prova Server Alternativo
                 </Text>
@@ -78,7 +79,7 @@ export const PlayerErrorOverlay: React.FC<PlayerErrorOverlayProps> = ({
         <TVFocusable onSelect={onBack} style={styles.overlayActionButton}>
           {({ isFocused }) => (
             <View style={styles.actionInner}>
-              <ArrowLeft size={20} color={theme.colors.text} />
+              <ArrowLeft size={16} color={isFocused ? theme.colors.focusRing : theme.colors.text} />
               <Text style={[styles.actionText, isFocused && styles.textFocused]}>Torna Indietro</Text>
             </View>
           )}

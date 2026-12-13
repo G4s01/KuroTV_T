@@ -2,6 +2,7 @@ import {
   QueryClient,
   queryOptions,
   useQuery,
+  useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
 import type {
@@ -9,20 +10,28 @@ import type {
   AnimeHomePage,
   AnimeItem,
   AniListMedia,
+  AniSkipResult,
   DirectVideoSource,
   Episode,
   EpisodeMetadata,
+  SchedulePageData,
   SearchFilter,
 } from "@/types";
 import { AnimeWorldScraper } from "../scraper";
 import type { SearchResult } from "../scraper/parsers/search.parser";
 import { AniListService } from "../anilist";
 import { KitsuService } from "../kitsu";
+import { AniSkipService } from "../aniskip";
+import { TmdbService, type TmdbBackdropLookupParams } from "../tmdb";
+import { AppStorage } from "../storage";
 
 export const animeQueryKeys = {
   all: ["anime"] as const,
   home: () => [...animeQueryKeys.all, "home"] as const,
+  schedule: () => [...animeQueryKeys.all, "schedule"] as const,
   latest: (page = 1) => [...animeQueryKeys.all, "latest", page] as const,
+  upcoming: (page = 1) => [...animeQueryKeys.all, "upcoming", page] as const,
+  upcomingPage: (page = 1) => [...animeQueryKeys.all, "upcomingPage", page] as const,
   detail: (id: string) => [...animeQueryKeys.all, "detail", id] as const,
   search: (filter: SearchFilter | string) =>
     [...animeQueryKeys.all, "search", filter] as const,
@@ -34,13 +43,46 @@ export const animeQueryKeys = {
     [...animeQueryKeys.all, "kitsu", "id", malId ?? null, anilistId ?? null, title ?? null] as const,
   kitsuEpisodes: (kitsuId?: string | null, numbersKey?: string | null) =>
     [...animeQueryKeys.all, "kitsu", "episodes", kitsuId ?? null, numbersKey ?? null] as const,
+  aniskip: (malId?: number | null, episodeNumber?: number | null) =>
+    [...animeQueryKeys.all, "aniskip", malId ?? null, episodeNumber ?? null] as const,
+  tmdbBackdrop: (
+    anilistId?: number | null,
+    englishTitle?: string | null,
+    romajiTitle?: string | null,
+    title?: string | null,
+  ) =>
+    [
+      ...animeQueryKeys.all,
+      "tmdb",
+      "backdrop",
+      anilistId ?? null,
+      englishTitle ?? null,
+      romajiTitle ?? null,
+      title ?? null,
+    ] as const,
 };
 
 // 1. Home Page Query Options
 export const homeQueryOptions = () =>
   queryOptions({
     queryKey: animeQueryKeys.home(),
-    queryFn: () => AnimeWorldScraper.getHomePage(),
+    queryFn: async () => {
+      try {
+        const data = await AnimeWorldScraper.getHomePage();
+        if (data) {
+          AppStorage.saveHomeData(data);
+        }
+        return data;
+      } catch (err) {
+        const cached = AppStorage.getHomeData();
+        if (cached) {
+          return cached;
+        }
+        throw err;
+      }
+    },
+    initialData: () => AppStorage.getHomeData() ?? undefined,
+    initialDataUpdatedAt: 0,
     staleTime: 10 * 60 * 1000, // 10 minutes
     gcTime: 30 * 60 * 1000,
   });
@@ -54,8 +96,51 @@ export const latestEpisodesQueryOptions = (page = 1) =>
     gcTime: 20 * 60 * 1000,
   });
 
+// 2b. Upcoming Anime Query Options
+export const upcomingAnimeQueryOptions = (page = 1) =>
+  queryOptions({
+    queryKey: animeQueryKeys.upcoming(page),
+    queryFn: () => AnimeWorldScraper.getUpcoming(page),
+    staleTime: 10 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+  });
+
+// 2b-bis. Paginated Upcoming Anime Query Options
+export const upcomingPageQueryOptions = (page = 1) =>
+  queryOptions({
+    queryKey: animeQueryKeys.upcomingPage(page),
+    queryFn: () => AnimeWorldScraper.getUpcomingPage(page),
+    staleTime: 10 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+  });
+
+// 2c. Weekly Anime Schedule Query Options
+export const scheduleQueryOptions = () =>
+  queryOptions({
+    queryKey: animeQueryKeys.schedule(),
+    queryFn: async () => {
+      try {
+        const data = await AnimeWorldScraper.getSchedule();
+        if (data) {
+          AppStorage.saveScheduleData(data);
+        }
+        return data;
+      } catch (err) {
+        const cached = AppStorage.getScheduleData();
+        if (cached) {
+          return cached;
+        }
+        throw err;
+      }
+    },
+    initialData: () => AppStorage.getScheduleData() ?? undefined,
+    initialDataUpdatedAt: 0,
+    staleTime: 10 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+  });
+
 // 3. Anime Detail Query Options
-export const animeDetailQueryOptions = (id: string) =>
+export const animeDetailQueryOptions = (id: string, client?: QueryClient) =>
   queryOptions({
     queryKey: animeQueryKeys.detail(id),
     queryFn: async () => {
@@ -63,6 +148,120 @@ export const animeDetailQueryOptions = (id: string) =>
         throw new Error("ID anime non specificato");
       }
       return AnimeWorldScraper.getAnimeDetail(id);
+    },
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      if (!id) return undefined;
+
+      // 1. Check in-memory queryClient Home cache
+      if (client) {
+        const homeData = client.getQueryData<AnimeHomePage>(animeQueryKeys.home());
+        if (homeData) {
+          const allHome = [
+            ...(homeData.sliders || []),
+            ...(homeData.all || []),
+            ...(homeData.trending || []),
+            ...(homeData.subITA || []),
+            ...(homeData.dubbed || []),
+            ...(homeData.ongoing || []),
+            ...(homeData.newAdded || []),
+            ...(homeData.upcoming || []),
+            ...((homeData.topAnime || []).flat()),
+          ];
+          const match = allHome.find((item) => item.id === id);
+          if (match) {
+            return {
+              id: match.id,
+              title: match.title,
+              thumbnail: match.thumbnail || "",
+              banner: match.banner || match.thumbnail || "",
+              synopsis: "",
+              genres: match.genres || [],
+              score: match.score,
+              rating: match.score,
+              status: match.status,
+              releaseYear: match.releaseYear,
+              link: match.link || `/play/${match.id}`,
+              episodes: [],
+              servers: [],
+            } as AnimeDetail;
+          }
+        }
+      }
+
+      // 2. Check MMKV Home cache
+      const cachedHome = AppStorage.getHomeData();
+      if (cachedHome) {
+        const allHome = [
+          ...(cachedHome.sliders || []),
+          ...(cachedHome.all || []),
+          ...(cachedHome.trending || []),
+          ...(cachedHome.subITA || []),
+          ...(cachedHome.dubbed || []),
+          ...(cachedHome.ongoing || []),
+          ...(cachedHome.newAdded || []),
+          ...(cachedHome.upcoming || []),
+          ...((cachedHome.topAnime || []).flat()),
+        ];
+        const match = allHome.find((item) => item.id === id);
+        if (match) {
+          return {
+            id: match.id,
+            title: match.title,
+            thumbnail: match.thumbnail || "",
+            banner: match.banner || match.thumbnail || "",
+            synopsis: "",
+            genres: match.genres || [],
+            score: match.score,
+            rating: match.score,
+            status: match.status,
+            releaseYear: match.releaseYear,
+            link: match.link || `/play/${match.id}`,
+            episodes: [],
+            servers: [],
+          } as AnimeDetail;
+        }
+      }
+
+      // 3. Check MMKV Favorites
+      const favorites = AppStorage.getFavorites();
+      const fav = favorites.find((f) => f.id === id);
+      if (fav) {
+        return {
+          id: fav.id,
+          title: fav.title,
+          thumbnail: fav.thumbnail || "",
+          banner: fav.banner || fav.thumbnail || "",
+          synopsis: "",
+          genres: fav.genres || [],
+          score: fav.score,
+          rating: fav.score,
+          status: fav.status,
+          releaseYear: fav.releaseYear,
+          link: fav.link || `/play/${fav.id}`,
+          episodes: [],
+          servers: [],
+        } as AnimeDetail;
+      }
+
+      // 4. Check MMKV Continue Watching
+      const continueWatching = AppStorage.getContinueWatching();
+      const cw = continueWatching.find((c) => c.animeId === id);
+      if (cw) {
+        return {
+          id: cw.animeId,
+          title: cw.title,
+          thumbnail: cw.thumbnail || "",
+          banner: cw.thumbnail || "",
+          synopsis: "",
+          genres: [],
+          link: `/play/${cw.animeId}`,
+          episodes: [],
+          servers: [],
+        } as AnimeDetail;
+      }
+
+      return undefined;
     },
     enabled: Boolean(id && id.trim().length > 0),
     staleTime: 30 * 60 * 1000, // 30 minutes
@@ -154,7 +353,38 @@ export const kitsuEpisodesQueryOptions = (
   });
 };
 
+// 9. AniSkip Skip Times Query Options
+export const aniSkipQueryOptions = (
+  malId?: number | null,
+  episodeNumber?: number | null,
+  episodeLength = 0,
+  enabled = true,
+) =>
+  queryOptions({
+    queryKey: animeQueryKeys.aniskip(malId, episodeNumber),
+    queryFn: ({ signal }) =>
+      malId && malId > 0 && episodeNumber !== undefined && episodeNumber !== null
+        ? AniSkipService.getSkipTimes({
+            malId,
+            episodeNumber,
+            episodeLength,
+            signal,
+          })
+        : Promise.resolve([]),
+    enabled: Boolean(
+      enabled &&
+      malId &&
+      malId > 0 &&
+      episodeNumber !== undefined &&
+      episodeNumber !== null &&
+      episodeNumber >= 0,
+    ),
+    staleTime: 24 * 60 * 60 * 1000, // 24 hours
+    gcTime: 24 * 60 * 60 * 1000,
+  });
+
 // React Query Custom Hooks
+
 export function useAnimeHome(): UseQueryResult<AnimeHomePage, Error> {
   return useQuery(homeQueryOptions());
 }
@@ -163,10 +393,23 @@ export function useAnimeLatest(page = 1): UseQueryResult<AnimeItem[], Error> {
   return useQuery(latestEpisodesQueryOptions(page));
 }
 
+export function useAnimeSchedule(): UseQueryResult<SchedulePageData, Error> {
+  return useQuery(scheduleQueryOptions());
+}
+
+export function useAnimeUpcoming(page = 1): UseQueryResult<AnimeItem[], Error> {
+  return useQuery(upcomingAnimeQueryOptions(page));
+}
+
+export function useAnimeUpcomingPage(page = 1): UseQueryResult<SearchResult, Error> {
+  return useQuery(upcomingPageQueryOptions(page));
+}
+
 export function useAnimeDetail(
   id: string,
 ): UseQueryResult<AnimeDetail, Error> {
-  return useQuery(animeDetailQueryOptions(id));
+  const client = useQueryClient();
+  return useQuery(animeDetailQueryOptions(id, client));
 }
 
 export function useAnimeSearch(
@@ -178,10 +421,19 @@ export function useAnimeSearch(
       ? filter.trim().length > 0
       : Boolean(
           (filter.query && filter.query.trim().length > 0) ||
-          (filter.keyword && filter.keyword.trim().length > 0) ||
-          filter.genre !== undefined ||
-          filter.year !== undefined ||
-          filter.type !== undefined,
+            (filter.keyword && filter.keyword.trim().length > 0) ||
+            (Array.isArray(filter.genres) && filter.genres.length > 0) ||
+            (Array.isArray(filter.genre)
+              ? filter.genre.length > 0
+              : filter.genre !== undefined && filter.genre !== "") ||
+            filter.year !== undefined ||
+            (filter.type !== undefined && filter.type !== "") ||
+            (filter.status !== undefined && filter.status !== "") ||
+            (filter.sort !== undefined && filter.sort !== "") ||
+            (filter.order !== undefined && filter.order !== "") ||
+            (filter.dub !== undefined && filter.dub !== "") ||
+            (filter.audio !== undefined && filter.audio !== "") ||
+            (filter.season !== undefined && filter.season !== ""),
         );
 
   return useQuery({
@@ -277,6 +529,50 @@ export function useAnimeEpisodeMetadata({
     metadataMap: episodesData || {},
     isLoading: isIdLoading || isEpisodesLoading,
   };
+}
+
+export function useAniSkipTimes(params: {
+  malId?: number | null;
+  episodeNumber?: number | null;
+  episodeLength?: number;
+  enabled?: boolean;
+}): UseQueryResult<AniSkipResult[], Error> {
+  const { malId, episodeNumber, episodeLength = 0, enabled = true } = params;
+  return useQuery(aniSkipQueryOptions(malId, episodeNumber, episodeLength, enabled));
+}
+
+// 10. TMDB 16:9 Anime Backdrop Query Options
+export const tmdbBackdropQueryOptions = (params: TmdbBackdropLookupParams) =>
+  queryOptions({
+    queryKey: animeQueryKeys.tmdbBackdrop(
+      params.anilistId,
+      params.englishTitle,
+      params.romajiTitle,
+      params.title,
+    ),
+    queryFn: () => TmdbService.fetchAnimeBackdrop(params),
+    initialData: () => TmdbService.getCachedBackdrop(params) ?? undefined,
+    enabled: Boolean(
+      (params.title && params.title.trim().length > 0) ||
+      (params.englishTitle && params.englishTitle.trim().length > 0) ||
+      (params.romajiTitle && params.romajiTitle.trim().length > 0),
+    ),
+    staleTime: 7 * 24 * 60 * 60 * 1000, // 7 days
+    gcTime: 14 * 24 * 60 * 60 * 1000,
+  });
+
+export function useTmdbBackdrop(
+  params: TmdbBackdropLookupParams,
+  options?: { enabled?: boolean },
+): UseQueryResult<string | null, Error> {
+  const baseOptions = tmdbBackdropQueryOptions(params);
+  return useQuery({
+    ...baseOptions,
+    enabled:
+      options?.enabled !== undefined
+        ? Boolean(options.enabled && baseOptions.enabled)
+        : baseOptions.enabled,
+  });
 }
 
 // Prefetch helpers for fast TV remote navigation

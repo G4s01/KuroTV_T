@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useImperativeHandle } from 'react';
 import { StyleProp, ViewStyle, StyleSheet as RNStyleSheet } from 'react-native';
 import {
   SpatialNavigationFocusableView,
@@ -10,26 +10,42 @@ import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated'
 
 export interface TVFocusableProps {
   onSelect?: () => void;
+  onLongSelect?: () => void;
   onFocus?: () => void;
   onBlur?: () => void;
   autoFocus?: boolean;
+  focusRef?: React.RefObject<SpatialNavigationNodeRef | null>;
+  focusScale?: number;
   style?: StyleProp<ViewStyle>;
   focusedStyle?: StyleProp<ViewStyle>;
   additionalOffset?: number;
+  accessibilityLabel?: string;
   children: React.ReactNode | ((props: { isFocused: boolean }) => React.ReactNode);
 }
 
 export const TVFocusable: React.FC<TVFocusableProps> = ({
   onSelect,
+  onLongSelect,
   onFocus,
   onBlur,
   autoFocus = false,
+  focusRef,
+  focusScale = 1.05,
   style,
   focusedStyle,
   additionalOffset,
+  accessibilityLabel,
   children,
 }) => {
   const nodeRef = useRef<SpatialNavigationNodeRef | null>(null);
+
+  useImperativeHandle(
+    focusRef,
+    () => ({
+      focus: () => nodeRef.current?.focus(),
+    }),
+    [],
+  );
 
   useEffect(() => {
     if (autoFocus) {
@@ -60,19 +76,23 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
       ref={nodeRef}
       style={spatialStyle}
       onSelect={onSelect}
+      onLongSelect={onLongSelect}
       onFocus={onFocus}
       onBlur={onBlur}
       additionalOffset={additionalOffset}
       viewProps={{
         onStartShouldSetResponder: () => true,
         onResponderRelease: () => onSelect?.(),
+        accessibilityLabel,
       }}
     >
       {({ isFocused }: { isFocused: boolean }) => (
         <FocusableContent
           isFocused={isFocused}
+          focusScale={focusScale}
           style={style}
           focusedStyle={focusedStyle}
+          accessibilityLabel={accessibilityLabel}
         >
           {typeof children === 'function' ? children({ isFocused }) : children}
         </FocusableContent>
@@ -89,17 +109,19 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
 
 const FocusableContent: React.FC<{
   isFocused: boolean;
+  focusScale: number;
   style?: StyleProp<ViewStyle>;
   focusedStyle?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
   children: React.ReactNode;
-}> = ({ isFocused, style, focusedStyle, children }) => {
+}> = ({ isFocused, focusScale, style, focusedStyle, accessibilityLabel, children }) => {
   const { rt } = useUnistyles();
-  const _themeName = rt.themeName;
+  void rt.themeName;
   const animatedStyle = useAnimatedStyle(() => {
     return {
       transform: [
         {
-          scale: withSpring(isFocused ? 1.05 : 1, {
+          scale: withSpring(isFocused ? focusScale : 1, {
             damping: 14,
             stiffness: 160,
             mass: 0.8,
@@ -108,7 +130,7 @@ const FocusableContent: React.FC<{
       ],
       zIndex: isFocused ? 10 : 1,
     };
-  }, [isFocused]);
+  }, [isFocused, focusScale]);
 
   const flattened = RNStyleSheet.flatten(style) as ViewStyle | undefined;
   const contentStyle = flattened
@@ -120,6 +142,7 @@ const FocusableContent: React.FC<{
 
   return (
     <Animated.View
+      accessibilityLabel={accessibilityLabel}
       style={[
         styles.container,
         contentStyle,

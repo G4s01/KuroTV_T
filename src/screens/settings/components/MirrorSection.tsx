@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { View, Text, TextInput } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import { SpatialNavigationView } from "react-tv-space-navigation";
-import { Globe, PencilSimple } from "phosphor-react-native";
+import { Globe, PencilSimple, CheckCircle } from "phosphor-react-native";
 import { TVFocusable } from "@/components";
 import { styles } from "../settings.styles";
 
@@ -16,6 +16,7 @@ export interface MirrorSectionProps {
   onSaveCustomDomain: (cleanDomain: string) => void;
   onRemoveCustomDomain: () => void;
   showFeedback: (msg: string) => void;
+  sourceNotice?: string | null;
 }
 
 export const MirrorSection: React.FC<MirrorSectionProps> = ({
@@ -26,8 +27,10 @@ export const MirrorSection: React.FC<MirrorSectionProps> = ({
   onSaveCustomDomain,
   onRemoveCustomDomain,
   showFeedback,
+  sourceNotice,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
   const [isEditing, setIsEditing] = useState(false);
   const [customDomainInput, setCustomDomainInput] = useState<string>(
     customDomain || "",
@@ -84,11 +87,9 @@ export const MirrorSection: React.FC<MirrorSectionProps> = ({
   };
 
   return (
-    <SpatialNavigationView direction="vertical" style={styles.cardSection}>
+    <SpatialNavigationView direction="vertical" style={styles.groupSubSection}>
       <View style={styles.cardHeader}>
-        <View style={styles.iconCircle}>
-          <Globe size={22} color={theme.colors.primary} weight="duotone" />
-        </View>
+        <Globe size={20} color={theme.colors.primary} weight="duotone" />
         <View style={styles.headerTexts}>
           <Text style={styles.sectionTitle}>MIRROR</Text>
           <Text style={styles.sectionSubtitle}>
@@ -104,23 +105,29 @@ export const MirrorSection: React.FC<MirrorSectionProps> = ({
             <TVFocusable
               key={item.tld}
               onSelect={() => onSelectTld(item.tld)}
-              style={[
-                styles.pillButton,
-                isSelected && styles.pillButtonActive,
-              ]}
+              style={styles.pillButton}
+              focusedStyle={styles.noOuterBorderFocused}
             >
               {({ isFocused }) => (
-                <View style={styles.pillContent}>
-                  {isSelected && <View style={styles.activeDot} />}
-                  <Text
-                    style={[
-                      styles.pillLabel,
-                      isSelected && styles.pillLabelActive,
-                      isFocused && styles.textFocused,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
+                <View
+                  style={[
+                    styles.pillButtonInner,
+                    isSelected && styles.pillButtonInnerActive,
+                    isFocused && styles.buttonInnerFocused,
+                  ]}
+                >
+                  <View style={styles.pillContent}>
+                    {isSelected && <View style={styles.activeDot} />}
+                    <Text
+                      style={[
+                        styles.pillLabel,
+                        isSelected && styles.pillLabelActive,
+                        isFocused && styles.textFocused,
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </View>
                 </View>
               )}
             </TVFocusable>
@@ -131,23 +138,31 @@ export const MirrorSection: React.FC<MirrorSectionProps> = ({
         <View style={styles.customSegmentedWrapper}>
           <TVFocusable
             onSelect={handleSelectCustomDomain}
-            style={[
-              styles.customPillSelect,
-              isCustomActive && styles.customPillActive,
-            ]}
+            style={styles.customPillSelect}
+            focusedStyle={styles.noOuterBorderFocused}
           >
             {({ isFocused }) => (
-              <View style={styles.pillContent}>
-                {isCustomActive && <View style={styles.activeDot} />}
-                <Text
-                  style={[
-                    styles.pillLabel,
-                    isCustomActive && styles.pillLabelActive,
-                    isFocused && styles.textFocused,
-                  ]}
-                >
-                  {customDomain ? customDomain.toUpperCase() : "CUSTOM"}
-                </Text>
+              <View
+                style={[
+                  styles.customPillSelectInner,
+                  isCustomActive && styles.customPillActive,
+                  isFocused && styles.buttonInnerFocused,
+                ]}
+              >
+                <View style={styles.pillContent}>
+                  {isCustomActive && <View style={styles.activeDot} />}
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="middle"
+                    style={[
+                      styles.pillLabel,
+                      isCustomActive && styles.pillLabelActive,
+                      isFocused && styles.textFocused,
+                    ]}
+                  >
+                    {customDomain ? customDomain.toUpperCase() : "CUSTOM"}
+                  </Text>
+                </View>
               </View>
             )}
           </TVFocusable>
@@ -156,24 +171,30 @@ export const MirrorSection: React.FC<MirrorSectionProps> = ({
             onSelect={() => {
               setIsEditing(true);
             }}
-            style={[
-              styles.customPillEdit,
-              isCustomActive && styles.customPillActive,
-            ]}
+            style={styles.customPillEdit}
+            focusedStyle={styles.noOuterBorderFocused}
           >
             {({ isFocused }) => (
-              <View style={styles.customEditContent}>
-                <PencilSimple
-                  size={16}
-                  weight={isFocused ? "bold" : "regular"}
-                  color={
-                    isFocused
-                      ? theme.colors.focusRing
-                      : isCustomActive
-                        ? theme.colors.primary
-                        : theme.colors.textMuted
-                  }
-                />
+              <View
+                style={[
+                  styles.customPillEditInner,
+                  isCustomActive && styles.customPillActive,
+                  isFocused && styles.buttonInnerFocused,
+                ]}
+              >
+                <View style={styles.customEditContent}>
+                  <PencilSimple
+                    size={15}
+                    weight={isFocused ? "bold" : "regular"}
+                    color={
+                      isFocused
+                        ? theme.colors.focusRing
+                        : isCustomActive
+                          ? theme.colors.primary
+                          : theme.colors.textMuted
+                    }
+                  />
+                </View>
               </View>
             )}
           </TVFocusable>
@@ -206,6 +227,13 @@ export const MirrorSection: React.FC<MirrorSectionProps> = ({
           </View>
         </View>
       )}
+
+      {sourceNotice ? (
+        <View style={styles.kuroSyncNoticeBox}>
+          <CheckCircle size={16} color={theme.colors.primary} weight="fill" />
+          <Text style={styles.kuroSyncNoticeText}>{sourceNotice}</Text>
+        </View>
+      ) : null}
     </SpatialNavigationView>
   );
 };

@@ -9,19 +9,27 @@ dist/
 web-build/
 expo-env.d.ts
 
-# Native
+# Native & Credentials
 credentials/
+secure-backups/
+*.enc
 *.orig.*
 *.jks
 *.p8
 *.p12
+*.pfx
 *.key
 *.mobileprovision
 *.keystore
+*.crt
+*.der
+google-services.json
+GoogleService-Info.plist
 
 # Android
 android/
 .gradle/
+.kotlin/
 build/
 local.properties
 *.apk
@@ -49,13 +57,31 @@ Thumbs.db
 
 # Local env files
 .env
+.env.*
 .env*.local
+!.env.example
+
+# Cloudflare Workers & Wrangler
+.wrangler/
+wrangler.log
+.dev.vars
+.dev.vars.*
 
 # TypeScript
 *.tsbuildinfo
 
+# Test & Coverage
+coverage/
+*.lcov
+.nyc_output/
+
 # Local reference directories
 .MiruAnime-main/
+
+# AI Agent Workspaces & Teamwork
+.agents/
+.claude/
+.gemini/
 
 # IDEs
 .idea/
@@ -63,5 +89,12 @@ Thumbs.db
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
-
-
+_kurosync_ref/
+_KuroTV_M_ref/
+_KuroTV_M_ref/
+_KuroTV_M_ref/
+_KuroTV_S_ref/
+_KuroTV_S_ref/
+_KuroTV_S_ref/
+_KuroTV_S_ref/
+_KuroTV_M_ref/

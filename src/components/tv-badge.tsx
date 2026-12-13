@@ -72,60 +72,61 @@ const styles = StyleSheet.create((theme) => ({
   },
   sizeMd: {
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
   },
   default: {
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceGlass,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderSubtle,
   },
   subtle: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceGlass,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderSubtle,
   },
   primary: {
-    backgroundColor: theme.colors.primary,
+    backgroundColor: theme.colors.primaryTint,
     borderWidth: 1,
     borderColor: theme.colors.primary,
   },
   secondary: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceGlassElevated,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderSubtle,
   },
   success: {
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceGlass,
     borderWidth: 1,
     borderColor: theme.colors.success,
   },
   warning: {
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceGlass,
     borderWidth: 1,
     borderColor: theme.colors.warning,
   },
   error: {
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceGlass,
     borderWidth: 1,
     borderColor: theme.colors.error,
   },
   textBase: {
+    fontFamily: theme.typography.fontFamily,
     fontWeight: 'bold',
     textTransform: 'uppercase',
   },
   textSm: {
-    fontSize: 10,
+    fontSize: 9.5,
     letterSpacing: 0.3,
   },
   textMd: {
-    fontSize: 12,
-    letterSpacing: 0.5,
+    fontSize: 11,
+    letterSpacing: 0.4,
   },
   textDefault: {
     color: theme.colors.text,
   },
   textPrimary: {
-    color: theme.colors.text,
+    color: theme.colors.primary,
   },
   text_default: {
     color: theme.colors.text,
@@ -134,7 +135,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.textSecondary,
   },
   text_primary: {
-    color: theme.colors.text,
+    color: theme.colors.primary,
   },
   text_secondary: {
     color: theme.colors.text,

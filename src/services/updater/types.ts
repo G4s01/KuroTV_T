@@ -2,10 +2,24 @@
  * KuroTV In-App OTA Updater Types & Contracts
  */
 
+export interface ManifestApkEntry {
+  url: string;
+  sha256?: string;
+  size?: number;
+}
+
+export interface SelectedApk {
+  url: string;
+  sha256?: string;
+  size?: number;
+  abi: string;
+}
+
 export interface UpdateManifest {
   version: string;
   versionCode: number;
   apkUrl: string;
+  apks?: Record<string, ManifestApkEntry | string>;
   releaseNotes: string;
   sha256: string;
   mandatory: boolean;
@@ -25,6 +39,7 @@ export interface UpdateCheckResult {
   currentVersion: string;
   currentVersionCode: number;
   manifest?: UpdateManifest;
+  selectedApk?: SelectedApk;
   error?: string;
 }
 

@@ -81,6 +81,8 @@ Miglioramenti UI
 
 ## [1.0.0] - 2026-12-13
 
+Remastered
+
 ## [1.0.0] - 2026-10-23
 
 ### Aggiunto

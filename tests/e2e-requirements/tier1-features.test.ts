@@ -90,9 +90,7 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       'index.tsx',
       'settings.styles.ts',
       'components/AppearanceSection.tsx',
-      'components/QualitySection.tsx',
       'components/MirrorSection.tsx',
-      'components/SearchSection.tsx',
       'components/RetentionSection.tsx',
       'components/StorageSection.tsx',
       'components/UpdaterSection.tsx',
@@ -175,22 +173,27 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       const homeContent = readHomeContent();
       const cardContent = fs.readFileSync(animeCardPath, 'utf8');
 
-      // Home passes width=190, height=280 to AnimeCard
+      // Home passes width=150, height=220 to AnimeCard
       assert.ok(
-        homeContent.includes('width={190}') && homeContent.includes('height={280}'),
-        'Home screen must render carousel cards with width={190} and height={280}',
+        homeContent.includes('width={150}') && homeContent.includes('height={220}'),
+        'Home screen must render carousel cards with width={150} and height={220}',
       );
 
       // Continue Watching card dimensions (16:9 widescreen format)
       assert.ok(
-        homeContent.includes('width: 250') && homeContent.includes('height: 145'),
-        'Continue watching card must define 250x145 dimensions (16:9 widescreen)',
+        homeContent.includes('width: 206') && homeContent.includes('height: 116'),
+        'Continue watching card must define 206x116 dimensions (16:9 widescreen)',
       );
 
-      // AnimeCard default dimensions (standard poster aspect ratio)
+      // AnimeCard default dimensions (compact TV poster aspect ratio)
       assert.ok(
-        cardContent.includes('width = 200') && cardContent.includes('height = 300'),
-        'AnimeCard must provide default dimensions width=200, height=300 (1:1.5 standard poster ratio)',
+        cardContent.includes('width = 155') && cardContent.includes('height = 230'),
+        'AnimeCard must provide default dimensions width=155, height=230 (compact TV poster ratio)',
+      );
+      assert.ok(
+        cardContent.includes('focusedStyle={styles.noOuterBorderFocused}') &&
+          !cardContent.includes('rgba('),
+        'AnimeCard must suppress duplicate outer focus ring and avoid hardcoded rgba literals',
       );
     });
 
@@ -222,8 +225,9 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       const focusableContent = fs.readFileSync(tvFocusablePath, 'utf8');
 
       assert.ok(
-        focusableContent.includes('scale: withSpring(isFocused ? 1.05 : 1'),
-        'TVFocusable must animate scale to 1.05 with spring physics on focus',
+        focusableContent.includes('focusScale = 1.05') &&
+          focusableContent.includes('scale: withSpring(isFocused ? focusScale : 1'),
+        'TVFocusable must support configurable focusScale (default 1.05) with spring physics on focus',
       );
       assert.ok(
         focusableContent.includes('borderColor: theme.colors.focusRing,'),
@@ -301,7 +305,7 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       assert.ok(layoutContent.includes('longDown: Directions.DOWN'), 'Mapping must include longDown');
       assert.ok(layoutContent.includes('longLeft: Directions.LEFT'), 'Mapping must include longLeft');
       assert.ok(layoutContent.includes('longRight: Directions.RIGHT'), 'Mapping must include longRight');
-      assert.ok(layoutContent.includes('longSelect: Directions.ENTER'), 'Mapping must include longSelect');
+      assert.ok(layoutContent.includes('longSelect: Directions.LONG_ENTER'), 'Mapping must include longSelect mapped to Directions.LONG_ENTER');
     });
 
     it('should process ACTION_DOWN (0) immediately and deduplicate ACTION_UP in src/app/_layout.tsx', () => {
@@ -323,15 +327,16 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       );
     });
 
-    it('should enforce single remote event listener source via useTVEventHandler in video player', () => {
+    it('should enforce single remote event listener source via DeviceEventEmitter onHWKeyEvent in video player', () => {
       assert.ok(fs.existsSync(playerPath), 'player/index.tsx must exist');
       const playerContent = fs.readFileSync(playerPath, 'utf8');
 
-      // Verify useTVEventHandler single registration
+      // Verify DeviceEventEmitter single registration without useTVEventHandler
       assert.ok(
-        playerContent.includes('useTVEventHandler((evt) => {') &&
-          playerContent.includes('handleRemoteKeyEvent(evt);'),
-        'Player must register remote key handling exclusively through useTVEventHandler',
+        !playerContent.includes('useTVEventHandler') &&
+          playerContent.includes("DeviceEventEmitter.addListener('onHWKeyEvent'") &&
+          playerContent.includes('handleRemoteKeyEvent('),
+        'Player must register remote key handling exclusively through DeviceEventEmitter onHWKeyEvent',
       );
 
       // Verify hardware back listener delegation to TVScreen root wrapper
@@ -401,7 +406,8 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
 
       // Verify drawer episodes strip wraps SpatialNavigationView with direction="horizontal"
       assert.ok(
-        playerContent.includes('<SpatialNavigationScrollView\n              horizontal') &&
+        playerContent.includes('<SpatialNavigationScrollView') &&
+          playerContent.includes('horizontal') &&
           playerContent.includes('<SpatialNavigationView direction="horizontal" style={styles.drawerEpisodesRow}>'),
         'Episodes drawer must wrap episode cards in horizontal SpatialNavigationView',
       );
@@ -430,8 +436,8 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
         'Hero play button label must be GUARDA ORA',
       );
       assert.ok(
-        homeContent.includes('minWidth: 190'),
-        'Hero play button must enforce minWidth: 190 per AGENTS.md rule 8',
+        homeContent.includes('minWidth: 148'),
+        'Hero play button must enforce minWidth: 148 per AGENTS.md rule 8',
       );
     });
 
@@ -689,7 +695,7 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       }
     });
 
-    it('should verify TVSidebar branding integrates official KuroTV tv-banner (tv-banner.png)', () => {
+    it('should verify official KuroTV tv-banner.png remains valid for Android TV launcher and TVSidebar integrates the top Profile Selector', () => {
       const bannerPath = path.resolve(process.cwd(), 'assets/images/tv-banner.png');
       assert.ok(fs.existsSync(bannerPath), 'Official tv-banner.png must exist in assets/images/');
 
@@ -697,27 +703,39 @@ describe('Tier 1: Feature Coverage (R1 - R5)', () => {
       const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
       assert.deepStrictEqual(bannerBuffer.subarray(0, 8), PNG_MAGIC);
 
-      // Verify tv-sidebar requires assets/images/tv-banner.png
+      const appJsonContent = fs.readFileSync(path.resolve(process.cwd(), 'app.json'), 'utf8');
+      assert.ok(
+        appJsonContent.includes('./assets/images/tv-banner.png'),
+        'app.json must continue referencing tv-banner.png for Android TV launcher',
+      );
+
+      // Verify TVSidebar replaces the static top logo with the interactive Profile Selector
       const sidebarContent = fs.readFileSync(tvSidebarPath, 'utf8');
       assert.ok(
-        sidebarContent.includes("require('../../assets/images/tv-banner.png')"),
-        'TVSidebar must embed the official KuroTV tv-banner.png drawable',
+        sidebarContent.includes('SyncManager.addSyncListener') &&
+          sidebarContent.includes('onProfilePress') &&
+          sidebarContent.includes('profileSection'),
+        'TVSidebar must subscribe to SyncManager and expose the interactive top Profile Selector',
       );
     });
 
-    it('should verify TVSidebar tv-banner dimensions and geometry in src/components/tv-sidebar.tsx', () => {
+    it('should verify TVSidebar top Profile Selector geometry and status indicator in src/components/tv-sidebar.tsx', () => {
       const sidebarContent = fs.readFileSync(tvSidebarPath, 'utf8');
 
-      // Verify brandRow height: 54
       assert.ok(
-        sidebarContent.includes('brandRow: {\n    height: 54,\n    alignItems: \'center\',\n    justifyContent: \'center\',\n    paddingHorizontal: 12,'),
-        'brandRow must have height: 54, alignItems center, justifyContent center, and paddingHorizontal: 12',
+        sidebarContent.includes('profileItem: {') &&
+          sidebarContent.includes('height: 48,') &&
+          sidebarContent.includes('paddingLeft: 9,') &&
+          sidebarContent.includes('marginHorizontal: 8,'),
+        'profileItem must have height 48, paddingLeft 9, and marginHorizontal 8 to center 34px avatar at 36px',
       );
 
-      // Verify brandBanner dimensions
       assert.ok(
-        sidebarContent.includes("brandBanner: {\n    width: '100%',\n    height: '100%',"),
-        'brandBanner must specify full width and height',
+        sidebarContent.includes('profileAvatar: {') &&
+          sidebarContent.includes('width: 34,') &&
+          sidebarContent.includes('height: 34,') &&
+          sidebarContent.includes('profileStatusDot'),
+        'TVSidebar must render a 34x34 circular profile avatar with status dot indicator',
       );
     });
   });

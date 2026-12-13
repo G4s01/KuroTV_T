@@ -326,11 +326,11 @@ describe('Tier 4: Real-World Application Scenarios', () => {
     const favContent = fs.readFileSync(favoritesPath, 'utf8');
 
     assert.ok(
-      favContent.includes('<Text style={styles.emptyTitle}>Nessun anime nei preferiti</Text>'),
+      favContent.includes('title="Nessun anime nei preferiti"'),
       'Favorites empty state must show "Nessun anime nei preferiti"',
     );
     assert.ok(
-      favContent.includes("onSelect={() => router.push('/')}"),
+      favContent.includes("onAction={() => router.push('/')}"),
       "Favorites empty CTA must route to root '/'",
     );
     assert.ok(
@@ -347,11 +347,11 @@ describe('Tier 4: Real-World Application Scenarios', () => {
     const histContent = fs.readFileSync(historyPath, 'utf8');
 
     assert.ok(
-      histContent.includes('<Text style={styles.emptyTitle}>Nessuna cronologia</Text>'),
+      histContent.includes('title="Nessuna cronologia"'),
       'History empty state must show "Nessuna cronologia"',
     );
     assert.ok(
-      histContent.includes("onSelect={() => router.push('/')}"),
+      histContent.includes("onAction={() => router.push('/')}"),
       "History empty CTA must route to root '/'",
     );
     assert.ok(

@@ -18,18 +18,31 @@ export function parseSearchPage(html: string, baseUrl: string): SearchResult {
   const items: AnimeItem[] = [];
   const seenIds = new Set<string>();
 
+  // Select only main catalog cards, strictly excluding sidebar widgets (.simple-film-list, .ranking, aside, etc.)
   const cardElements = $(
-    ".film-list > .item, .film-list .film-item, .items .item, .simple-film-list .item",
+    "#main .film-list > .item, .content .film-list > .item, .film-list > .item, #main .film-listnext > .item, .content .film-listnext > .item, .film-listnext > .item, .film-listnext .item, .film-list .film-item",
+  ).not(
+    ".simple-film-list .item, .ranking .item, aside .item, .sidebar .item, .widget.ranking .item, .widget.simple-film-list .item, .widget-body .simple-film-list .item",
   );
 
   cardElements.each((_, el) => {
     const $el = $(el);
-    const nameEl = $el.find("a.name, .title a, a").first();
+    let nameEl = $el.find("a.name, .title a, a.title, .name a").first();
+    if (nameEl.length === 0) {
+      nameEl = $el.find("a").not(".poster, .thumb").first();
+    }
+    if (nameEl.length === 0) {
+      nameEl = $el.find("a").first();
+    }
+
     const title =
       sanitizeText(nameEl.text()) ||
+      sanitizeText(nameEl.attr("title")) ||
       sanitizeText($el.find(".name, .title").text());
     const rawHref =
-      nameEl.attr("href") || $el.find("a").first().attr("href") || "";
+      nameEl.attr("href") ||
+      $el.find("a.poster, a.thumb, a").first().attr("href") ||
+      "";
     const link = resolveUrl(rawHref, baseUrl);
     const id = extractSlugFromUrl(link);
 
@@ -63,7 +76,9 @@ export function parseSearchPage(html: string, baseUrl: string): SearchResult {
   let totalPages = 1;
   let currentPage = 1;
 
-  const totalEl = $(".paging .total, .pagination .total, .total").first();
+  const totalEl = $(
+    ".paging .total, .pagination .total, .paging-wrapper .total, .total",
+  ).first();
   if (totalEl.length > 0) {
     const text = totalEl.text().trim();
     const match = text.match(/(?:di|\/)\s*(\d+)/i) || text.match(/(\d+)\s*$/);
@@ -83,13 +98,50 @@ export function parseSearchPage(html: string, baseUrl: string): SearchResult {
     });
   }
 
+  if (totalPages === 1) {
+    const maxPageMatch = html.match(
+      /paginationMaxPage\s*=\s*(?:parseInt\(\s*["'](\d+)["']\s*\)|(\d+))/i,
+    );
+    const rawMaxPage = maxPageMatch?.[1] ?? maxPageMatch?.[2];
+    if (rawMaxPage) {
+      const parsedMax = parseInt(rawMaxPage, 10);
+      if (!isNaN(parsedMax) && parsedMax > totalPages) {
+        totalPages = parsedMax;
+      }
+    }
+  }
+
   const activePageEl = $(
     ".pagination .active, .paging .active, .pagination .current",
   ).first();
   if (activePageEl.length > 0) {
     const parsedCurrent = parseInt(activePageEl.text().trim(), 10);
-    if (!isNaN(parsedCurrent)) {
+    if (!isNaN(parsedCurrent) && parsedCurrent > 0) {
       currentPage = parsedCurrent;
+    }
+  } else {
+    const pageInput = $("#page-input").first();
+    const rawPageInput =
+      pageInput.attr("value") || pageInput.attr("placeholder") || "";
+    const parsedInputPage = parseInt(rawPageInput.trim(), 10);
+    if (!isNaN(parsedInputPage) && parsedInputPage > 0) {
+      currentPage = parsedInputPage;
+    } else {
+      const prevHref = $("#go-previous-page").not(".disabled").attr("href") || "";
+      const prevMatch = prevHref.match(/[?&]page=(\d+)/i);
+      const nextHref = $("#go-next-page").not(".disabled").attr("href") || "";
+      const nextMatch = nextHref.match(/[?&]page=(\d+)/i);
+      if (prevMatch?.[1]) {
+        const prevNum = parseInt(prevMatch[1], 10);
+        if (!isNaN(prevNum) && prevNum >= 1) {
+          currentPage = prevNum + 1;
+        }
+      } else if (nextMatch?.[1]) {
+        const nextNum = parseInt(nextMatch[1], 10);
+        if (!isNaN(nextNum) && nextNum >= 2) {
+          currentPage = nextNum - 1;
+        }
+      }
     }
   }
 
@@ -108,11 +160,23 @@ export function buildFilterQuery(filter: SearchFilter): string {
     params.append("keyword", queryTerm.trim());
   }
 
-  if (filter.genre !== undefined && filter.genre !== "") {
-    params.append("genre", String(filter.genre));
-  }
-
-  if (filter.genreMode) {
+  // Multi-genre & single genre support
+  const rawGenres =
+    filter.genres ||
+    (Array.isArray(filter.genre)
+      ? filter.genre
+      : filter.genre !== undefined && filter.genre !== ""
+        ? [filter.genre]
+        : []);
+  const validGenres = rawGenres.filter((g) => g !== undefined && g !== "");
+  if (validGenres.length > 0) {
+    for (const g of validGenres) {
+      params.append("genre", String(g));
+    }
+    if (validGenres.length > 1 || filter.genreMode) {
+      params.append("genre_mode", filter.genreMode || "and");
+    }
+  } else if (filter.genreMode) {
     params.append("genre_mode", filter.genreMode);
   }
 
@@ -120,28 +184,131 @@ export function buildFilterQuery(filter: SearchFilter): string {
     params.append("year", String(filter.year));
   }
 
-  if (filter.order !== undefined && filter.order !== "") {
-    params.append("sort", String(filter.order));
+  // Sort / Order resolution with numeric & string aliases
+  const rawSort = filter.sort !== undefined && filter.sort !== "" ? filter.sort : filter.order;
+  if (rawSort !== undefined && rawSort !== "") {
+    let resolvedSort = String(rawSort);
+    switch (resolvedSort.toLowerCase()) {
+      case "recent":
+      case "recenti":
+      case "release_date":
+      case "release_date:desc":
+        resolvedSort = "5"; // AnimeWorld: Piu recenti (data uscita)
+        break;
+      case "latest":
+      case "post_date":
+      case "post_date:desc":
+      case "updated":
+        resolvedSort = "1"; // AnimeWorld: Ultime aggiunte
+        break;
+      case "popular":
+      case "views":
+      case "views:desc":
+        resolvedSort = "6"; // AnimeWorld: Piu visti
+        break;
+      case "rating":
+      case "vote":
+      case "vote:desc":
+        resolvedSort = "7"; // AnimeWorld: Meglio valutati
+        break;
+      case "az":
+      case "title:asc":
+        resolvedSort = "2"; // AnimeWorld: A-Z
+        break;
+      case "za":
+      case "title:desc":
+        resolvedSort = "3"; // AnimeWorld: Z-A
+        break;
+    }
+    params.append("sort", resolvedSort);
   }
 
+  // Status resolution
   if (filter.status !== undefined && filter.status !== "") {
-    params.append("status", String(filter.status));
+    let resolvedStatus = String(filter.status);
+    switch (resolvedStatus.toLowerCase()) {
+      case "ongoing":
+      case "airing":
+        resolvedStatus = "0"; // In corso
+        break;
+      case "completed":
+      case "finished":
+        resolvedStatus = "1"; // Finito
+        break;
+      case "upcoming":
+        resolvedStatus = "2"; // Non rilasciato
+        break;
+      case "dropped":
+        resolvedStatus = "3"; // Droppato
+        break;
+    }
+    params.append("status", resolvedStatus);
   }
 
   if (filter.season !== undefined && filter.season !== "") {
     params.append("season", String(filter.season));
   }
 
-  if (filter.type) {
-    params.append("type", String(filter.type));
+  // Type / Formato resolution (preserve legacy 'anime' value while aliasing 'tv'/'series' -> '0')
+  if (filter.type !== undefined && filter.type !== "") {
+    let resolvedType = String(filter.type);
+    switch (resolvedType.toLowerCase()) {
+      case "tv":
+      case "series":
+        resolvedType = "0"; // Serie TV
+        break;
+      case "movie":
+      case "movies":
+      case "film":
+        resolvedType = "4"; // Movie / Film
+        break;
+      case "ova":
+        resolvedType = "1"; // OVA
+        break;
+      case "ona":
+        resolvedType = "2"; // ONA
+        break;
+      case "special":
+      case "specials":
+        resolvedType = "3"; // Special
+        break;
+      case "music":
+        resolvedType = "5"; // Music
+        break;
+    }
+    params.append("type", resolvedType);
   }
 
+  // Audio / Dub resolution: '1' = Doppiato (ITA), '0' = Subbato (SUB)
   if (filter.dub !== undefined && filter.dub !== "") {
-    params.append("dub", String(filter.dub));
-  }
-
-  if (filter.audio) {
-    params.append("audio", String(filter.audio));
+    let resolvedDub = String(filter.dub);
+    switch (resolvedDub.toLowerCase()) {
+      case "dub":
+      case "dubbed":
+      case "ita":
+      case "1":
+        resolvedDub = "1";
+        break;
+      case "sub":
+      case "subbed":
+      case "jap":
+      case "0":
+        resolvedDub = "0";
+        break;
+    }
+    params.append("dub", resolvedDub);
+    if (filter.audio) {
+      params.append("audio", String(filter.audio));
+    }
+  } else if (filter.audio) {
+    const audioVal = String(filter.audio).toLowerCase();
+    if (audioVal === "ita" || audioVal === "dub") {
+      params.append("dub", "1");
+    } else if (audioVal === "jap" || audioVal === "sub") {
+      params.append("dub", "0");
+    } else {
+      params.append("audio", String(filter.audio));
+    }
   }
 
   if (filter.page && filter.page > 1) {

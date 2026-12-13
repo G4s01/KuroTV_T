@@ -5,6 +5,7 @@ import type {
   DirectVideoSource,
   Episode,
   EpisodeInfoApiResponse,
+  SchedulePageData,
   ScraperConfig,
   SearchFilter,
 } from "@/types";
@@ -12,10 +13,12 @@ import { HttpClient, defaultHttpClient } from "./http-client";
 import { scraperConfig } from "./config";
 import { parseHomePage } from "./parsers/home.parser";
 import { parseDetailPage } from "./parsers/detail.parser";
+import { parseSchedulePage } from "./parsers/schedule.parser";
 import { buildFilterQuery, parseSearchPage } from "./parsers/search.parser";
 import type { SearchResult } from "./parsers/search.parser";
 import { resolveVideoSource } from "./parsers/video.parser";
 import { resolveUrl } from "./utils";
+import { recordAnimeMalMapping } from "../mal/id-map-store";
 
 export class AnimeWorldScraperService {
   private httpClient: HttpClient;
@@ -79,7 +82,48 @@ export class AnimeWorldScraperService {
   }
 
   /**
-   * Searches anime by keyword or advanced filter options
+   * Fetches seasonal upcoming anime from /upcoming
+   */
+  public async getUpcoming(page = 1): Promise<AnimeItem[]> {
+    const result = await this.getUpcomingPage(page);
+    return result.items;
+  }
+
+  /**
+   * Fetches paginated upcoming anime results from /upcoming (items + pagination metadata)
+   */
+  public async getUpcomingPage(page = 1): Promise<SearchResult> {
+    try {
+      const endpoints = scraperConfig.getEndpoints();
+      const safePage = Math.max(1, Math.floor(page));
+      const url = `${endpoints.sitePrefixNoS}/upcoming${safePage > 1 ? `?page=${safePage}` : ""}`;
+      const html = await this.httpClient.getPage(url);
+      return parseSearchPage(html, endpoints.sitePrefixNoS);
+    } catch (error) {
+      console.warn("[AnimeWorldScraper] getUpcomingPage error:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Fetches weekly anime schedule/palinsesto from /schedule
+   */
+  public async getSchedule(): Promise<SchedulePageData> {
+    try {
+      const endpoints = scraperConfig.getEndpoints();
+      const url = endpoints.schedule || `${endpoints.sitePrefixNoS}/schedule`;
+      const html = await this.httpClient.getPage(url);
+      return parseSchedulePage(html, endpoints.sitePrefixNoS);
+    } catch (error) {
+      console.warn("[AnimeWorldScraper] getSchedule error:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Searches anime by keyword or advanced filter options.
+   * Always routes through `/filter?` because AnimeWorld's `/search?` endpoint
+   * hard-caps results at 40 items (1 page) without pagination.
    */
   public async searchAnime(
     filter: SearchFilter | string,
@@ -87,17 +131,21 @@ export class AnimeWorldScraperService {
   ): Promise<SearchResult> {
     try {
       const endpoints = scraperConfig.getEndpoints();
-      let url = "";
-
-      if (typeof filter === "string") {
-        url = `${endpoints.searchPageUrl}${encodeURIComponent(filter.trim())}`;
-      } else {
-        const queryParams = buildFilterQuery(filter);
-        url = `${endpoints.filter}${queryParams}`;
-      }
+      const normalizedFilter: SearchFilter =
+        typeof filter === "string" ? { query: filter.trim() } : filter;
+      const queryParams = buildFilterQuery(normalizedFilter);
+      const url = `${endpoints.filter}${queryParams}`;
 
       const html = await this.httpClient.getPage(url, undefined, signal);
-      return parseSearchPage(html, endpoints.sitePrefixNoS);
+      const result = parseSearchPage(html, endpoints.sitePrefixNoS);
+      if (
+        normalizedFilter.page &&
+        normalizedFilter.page > 1 &&
+        result.currentPage === 1
+      ) {
+        result.currentPage = normalizedFilter.page;
+      }
+      return result;
     } catch (error) {
       console.warn("[AnimeWorldScraper] searchAnime error:", error);
       throw error;
@@ -138,6 +186,13 @@ export class AnimeWorldScraperService {
         throw new Error(
           `[AnimeWorldScraper] Failed to parse anime detail from: ${targetUrl}`,
         );
+      }
+      if (typeof detail.malId === "number" && Number.isFinite(detail.malId) && detail.malId > 0) {
+        try {
+          recordAnimeMalMapping(detail);
+        } catch {
+          // Non-blocking passive mapping cache update
+        }
       }
       return detail;
     } catch (error) {

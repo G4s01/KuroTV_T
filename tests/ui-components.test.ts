@@ -46,6 +46,9 @@ describe('Unified TV UI Components & Design System Contracts', () => {
 
       assert.ok(content.includes("size === 'hero' && styles.titleHero"), 'ScreenHeader must support hero size');
       assert.ok(content.includes("size === 'subtitle' && styles.titleSubtitle"), 'ScreenHeader must support subtitle size');
+      assert.ok(content.includes('marginBottom: theme.spacing.md'), 'ScreenHeader must use compact spacing.md bottom margin');
+      assert.ok(content.includes('fontFamily: theme.typography.title.fontFamily'), 'ScreenHeader title must propagate fontFamily');
+      assert.ok(content.includes('letterSpacing: theme.typography.title.letterSpacing'), 'ScreenHeader title must propagate letterSpacing');
       assert.ok(content.includes('theme.typography.title.fontSize'), 'ScreenHeader default must bind to typography.title.fontSize');
       assert.ok(content.includes('theme.typography.hero.fontSize'), 'ScreenHeader hero must bind to typography.hero.fontSize');
       assert.ok(content.includes('theme.typography.subtitle.fontSize'), 'ScreenHeader subtitle must bind to typography.subtitle.fontSize');
@@ -70,12 +73,14 @@ describe('Unified TV UI Components & Design System Contracts', () => {
       const content = fs.readFileSync(badgePath, 'utf8');
 
       assert.ok(content.includes('theme.colors.primary'), 'TVBadge must use primary color token');
-      assert.ok(content.includes('theme.colors.surfaceSubtle'), 'TVBadge must use surfaceSubtle token');
-      assert.ok(content.includes('theme.colors.border'), 'TVBadge must use border token');
+      assert.ok(content.includes('theme.colors.primaryTint'), 'TVBadge must use primaryTint token');
+      assert.ok(content.includes('theme.colors.surfaceGlass'), 'TVBadge must use surfaceGlass token');
+      assert.ok(content.includes('theme.colors.borderSubtle'), 'TVBadge must use borderSubtle token');
       assert.ok(content.includes('theme.colors.success'), 'TVBadge must use success color token');
       assert.ok(content.includes('theme.colors.warning'), 'TVBadge must use warning color token');
       assert.ok(content.includes('theme.colors.error'), 'TVBadge must use error color token');
       assert.ok(!content.includes('rgba('), 'TVBadge must not contain hardcoded rgba color literals');
+      assert.ok(content.includes('fontFamily: theme.typography.fontFamily'), 'TVBadge text must propagate monospace fontFamily');
       assert.ok(content.includes("textTransform: 'uppercase'"), 'TVBadge text must enforce uppercase');
       assert.ok(content.includes('size === \'sm\' ? styles.sizeSm : styles.sizeMd'), 'TVBadge must support sm and md sizes');
       assert.ok(content.includes('text_success'), 'TVBadge must define text_success style');
@@ -92,7 +97,8 @@ describe('Unified TV UI Components & Design System Contracts', () => {
       assert.ok(content.includes('<TVFocusable'), 'TVButton must wrap TVFocusable for spatial navigation');
       assert.ok(content.includes('noOuterBorderFocused'), 'TVButton must suppress duplicate outer focus ring');
       assert.ok(content.includes('borderWidth: 2'), 'TVButton innerBase must have borderWidth: 2 for subpixel jitter prevention');
-      assert.ok(content.includes('minWidth: 160') || content.includes('minWidth: 190'), 'TVButton must enforce minWidth per Rule 8');
+      assert.ok(content.includes('minWidth: 160') && content.includes('minWidth: 136'), 'TVButton must enforce compact minWidth per Rule 8');
+      assert.ok(content.includes('fontFamily: theme.typography.fontFamily'), 'TVButton must propagate monospace fontFamily');
       assert.ok(content.includes('wrapperIcon'), 'TVButton must support compact wrapper for icon size');
       assert.ok(content.includes('sizeIcon'), 'TVButton must define sizeIcon style');
       assert.ok(content.includes('theme.colors.focusRing'), 'TVButton focused state must use theme.colors.focusRing');
@@ -107,6 +113,8 @@ describe('Unified TV UI Components & Design System Contracts', () => {
       const content = fs.readFileSync(emptyStatePath, 'utf8');
 
       assert.ok(content.includes('<TVButton'), 'TVEmptyState must render TVButton for CTA action');
+      assert.ok(content.includes('paddingVertical: 44'), 'TVEmptyState must use compact vertical padding');
+      assert.ok(content.includes('fontFamily: theme.typography.subtitle.fontFamily'), 'TVEmptyState title must propagate fontFamily');
       assert.ok(content.includes('fontSize: theme.typography.subtitle.fontSize'), 'TVEmptyState title must use subtitle typography');
       assert.ok(content.includes('color: theme.colors.textSecondary'), 'TVEmptyState subtitle must use textSecondary token');
       assert.ok(content.includes("textTransform: 'uppercase'"), 'TVEmptyState must enforce uppercase styling');
@@ -147,6 +155,8 @@ describe('Unified TV UI Components & Design System Contracts', () => {
         'components/DetailHeroPanel.tsx',
         'components/DetailEpisodesGrid.tsx',
         'components/DetailEpisodeCard.tsx',
+        'components/DetailCoverModal.tsx',
+        'helpers.ts',
         'index.tsx',
         'detail.styles.ts',
       ];
@@ -160,18 +170,26 @@ describe('Unified TV UI Components & Design System Contracts', () => {
       assert.ok(detailContent.includes('variant="success"'), 'DetailScreen must render success TVBadge for status');
       assert.ok(detailContent.includes('variant="subtle"'), 'DetailScreen must render subtle TVBadge for genres');
 
-      // Verify no hardcoded rgba in badge/panel styles
-      assert.ok(!detailContent.includes('backgroundColor: "rgba(245, 158, 11, 0.2)"'), 'scoreBadge must not use hardcoded rgba');
-      assert.ok(!detailContent.includes('backgroundColor: "rgba(16, 185, 129, 0.2)"'), 'statusBadge must not use hardcoded rgba');
-      assert.ok(!detailContent.includes('backgroundColor: "rgba(255, 255, 255, 0.1)"'), 'infoBadge must not use hardcoded rgba');
-      assert.ok(!detailContent.includes('backgroundColor: "rgba(255, 255, 255, 0.06)"'), 'episodeCardInner must not use hardcoded rgba');
+      // Verify no hardcoded rgba in badge/panel/card/backdrop styles
+      assert.ok(!detailContent.includes('rgba('), 'Detail screen modules must not use hardcoded rgba color literals');
+      assert.ok(detailContent.includes('theme.colors.scrimStart'), 'Detail screen must use theme.colors.scrim* tokens');
+      assert.ok(detailContent.includes('theme.colors.surfaceGlass'), 'Detail screen must use theme.colors.surfaceGlass token');
+      assert.ok(detailContent.includes('fontFamily: theme.typography.fontFamily'), 'Detail screen styles must propagate monospace fontFamily');
     });
 
-    it('should verify SearchScreen uses TVEmptyState for no results view', () => {
+    it('should verify SearchScreen, FavoritesScreen, and HistoryScreen use TVEmptyState', () => {
       const searchContent = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/search/index.tsx'), 'utf8');
+      const favContent = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/favorites/index.tsx'), 'utf8');
+      const histContent = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/history/index.tsx'), 'utf8');
 
       assert.ok(searchContent.includes('<TVEmptyState'), 'SearchScreen must render TVEmptyState component');
       assert.ok(searchContent.includes('title="Nessun risultato trovato"'), 'SearchScreen must pass title to TVEmptyState');
+
+      assert.ok(favContent.includes('<TVEmptyState'), 'FavoritesScreen must render TVEmptyState component');
+      assert.ok(favContent.includes('title="Nessun anime nei preferiti"'), 'FavoritesScreen must pass title to TVEmptyState');
+
+      assert.ok(histContent.includes('<TVEmptyState'), 'HistoryScreen must render TVEmptyState component');
+      assert.ok(histContent.includes('title="Nessuna cronologia"'), 'HistoryScreen must pass title to TVEmptyState');
     });
   });
 });

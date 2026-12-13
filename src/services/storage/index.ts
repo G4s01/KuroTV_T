@@ -1,6 +1,18 @@
 import { createMMKV } from 'react-native-mmkv';
-import type { AnimeItem, EpisodeMetadata } from '@/types';
+import type {
+  AnimeItem,
+  EpisodeMetadata,
+  AnimeHomePage,
+  SchedulePageData,
+  AniSkipSettings,
+  AniSkipMode,
+} from '@/types';
+import { DEFAULT_ANISKIP_SETTINGS } from '@/types';
 import { scraperConfig } from '../scraper/config';
+
+export type { AniSkipSettings, AniSkipMode };
+export { DEFAULT_ANISKIP_SETTINGS };
+
 
 export interface StorageAdapter {
   getString(key: string): string | undefined;
@@ -62,6 +74,7 @@ export const StorageKeys = {
   CUSTOM_THEME_COLORS: 'settings.customColors',
   CUSTOM_COLORS_OLED: 'settings.customColors.oled',
   CUSTOM_COLORS_LIGHT: 'settings.customColors.light',
+  CUSTOM_COLORS_CUSTOM: 'settings.customColors.custom',
   FAVORITES: 'user.favorites',
   WATCH_HISTORY: 'user.history',
   WATCH_PROGRESS_PREFIX: 'user.progress.',
@@ -72,23 +85,55 @@ export const StorageKeys = {
   UPDATE_MANIFEST_URL: 'settings.updateManifestUrl',
   THEME_FAMILY: 'settings.themeFamily',
   PIKACHU_MODE: 'settings.pikachuMode',
+  ORCHID_MODE: 'settings.orchidMode',
+  RAINBOW_MODE: 'settings.rainbowMode',
   CUSTOM_DOMAIN: 'settings.customDomain',
   KITSU_ANIME_MAPPING_PREFIX: 'kitsu.anime.',
   KITSU_EPISODES_PREFIX: 'kitsu.episodes.',
+  TMDB_BACKDROP_PREFIX: 'tmdb.backdrop.',
+  HOME_DATA: 'cache.homeData',
+  SCHEDULE_DATA: 'cache.scheduleData',
+  ANISKIP_SETTINGS: 'settings.aniSkipSettings',
+  SEARCH_HISTORY: 'user.searchHistory',
+  SYNC_SERVER_URL: 'sync.server_url',
+  SYNC_DEVICE_TOKEN: 'sync.device_token',
+  SYNC_DEVICE_ID: 'sync.device_id',
+  SYNC_PROFILE_ID: 'sync.profile_id',
+  SYNC_PROFILE_NAME: 'sync.profile_name',
+  SYNC_LAST_TIMESTAMP: 'sync.last_timestamp',
+  SYNC_LAST_TIME: 'sync.last_sync_time',
+  SYNC_PENDING_MUTATIONS: 'sync.pending_mutations',
+  SYNC_PENDING_DELETIONS: 'sync.pending_deletions',
+  SYNC_IS_ENABLED: 'sync.is_enabled',
+  SYNC_KNOWN_TOMBSTONES: 'sync.known_tombstones',
+  SYNC_SERVER_SUPPORTS_MAL_AUTH: 'sync.server_supports_mal_auth',
+  MAL_CLIENT_ID: 'mal.clientId',
+  MAL_AUTH_SESSION: 'mal.authSession',
+  MAL_SETTINGS: 'mal.settings',
+  MAL_ID_MAP: 'mal.idMap',
+  MAL_WATCHED_HIGHWATER: 'mal.watchedHighwater',
+  MAL_PENDING_UPDATES: 'mal.pendingUpdates',
+  MAL_LIST_CACHE: 'mal.listCache',
+  MAL_LAST_SYNC_TIME: 'mal.lastSyncTime',
+  MAL_IGNORED_ANIME_IDS: 'mal.ignoredAnimeIds',
 } as const;
 
 export type ThemeMode = 'oled' | 'light' | 'custom';
-export type ThemeFamily = 'default' | 'pikachu';
+export type ThemeFamily = 'default' | 'pikachu' | 'orchid' | 'rainbow' | 'custom';
 export type PikachuMode = 'dark' | 'light';
+export type OrchidMode = 'dark' | 'light';
+export type RainbowMode = 'dark' | 'light';
 export type EndingThreshold = 90 | 60 | 30 | 0;
 export type PreferredQuality = 'auto' | '1080p' | '720p' | '480p' | '360p';
-export type HistoryRetentionDays = 30 | 60 | 90 | 180 | 0;
-export type SearchMode = 'auto' | 'manual';
+export type HistoryRetentionDays = -1 | 0 | 30 | 60 | 90 | 180;
+export type VoiceLanguage = 'it-IT' | 'en-US';
 
 export interface AppSettings {
   themeMode: ThemeMode;
   themeFamily?: ThemeFamily;
   pikachuMode?: PikachuMode;
+  orchidMode?: OrchidMode;
+  rainbowMode?: RainbowMode;
   customColors?: Record<string, string>;
   endingThresholdSeconds: EndingThreshold;
   preferredQuality: PreferredQuality;
@@ -97,25 +142,32 @@ export interface AppSettings {
   autoplayNext: boolean;
   defaultServer: string;
   historyRetentionDays: HistoryRetentionDays;
-  searchMode: SearchMode;
-  searchDebounceMs: number;
-  searchMinChars: number;
+  searchHistoryRetentionDays?: HistoryRetentionDays;
+  aniSkipSettings?: AniSkipSettings;
+  voiceLanguage?: VoiceLanguage;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'oled',
   themeFamily: 'default',
   pikachuMode: 'dark',
+  orchidMode: 'dark',
+  rainbowMode: 'dark',
   endingThresholdSeconds: 90,
   preferredQuality: 'auto',
   tld: 'so',
   autoplayNext: true,
   defaultServer: '9',
   historyRetentionDays: 90,
-  searchMode: 'auto',
-  searchDebounceMs: 800,
-  searchMinChars: 3,
+  searchHistoryRetentionDays: 90,
+  aniSkipSettings: DEFAULT_ANISKIP_SETTINGS,
+  voiceLanguage: 'it-IT',
 };
+
+export interface SearchHistoryItem {
+  query: string;
+  timestamp: number;
+}
 
 export interface WatchProgressItem {
   animeId: string;
@@ -123,12 +175,14 @@ export interface WatchProgressItem {
   thumbnail: string;
   episodeId: string;
   episodeNumber: number;
-  totalEpisodes?: number;
+  totalEpisodes?: number | string;
   currentTime: number;
   duration: number;
   percentage: number;
   isCompleted: boolean;
   updatedAt: number;
+  dataId?: string;
+  serverId?: string;
 }
 
 export interface WatchHistoryItem {
@@ -142,6 +196,8 @@ export interface WatchHistoryItem {
   progressPercent: number;
   updatedAt: number;
   isCompleted?: boolean;
+  dataId?: string;
+  serverId?: string;
 }
 
 export interface ContinueWatchingItem {
@@ -150,11 +206,15 @@ export interface ContinueWatchingItem {
   thumbnail: string;
   episodeId: string;
   episodeNumber: number;
-  totalEpisodes?: number;
+  totalEpisodes?: number | string;
   position: number;
   duration: number;
   percentage: number;
   updatedAt: number;
+  dataId?: string;
+  serverId?: string;
+  isCaughtUp?: boolean;
+  lastCheckedAt?: number;
 }
 
 export interface SaveProgressPayload {
@@ -164,13 +224,213 @@ export interface SaveProgressPayload {
   thumbnail?: string;
   episodeId: string;
   episodeNumber: number;
-  totalEpisodes?: number;
+  totalEpisodes?: number | string;
   currentTime?: number;
   position?: number;
   duration: number;
+  dataId?: string;
+  serverId?: string;
+  nextEpisode?: {
+    id: string;
+    number: number;
+    dataId?: string;
+  };
+  isOngoing?: boolean;
+}
+
+export interface WatchHistoryDeleteTarget {
+  animeId: string;
+  episodeId?: string;
+  episodeNumber?: number;
+}
+
+function matchesHistoryTarget(
+  item: { animeId: string; episodeId?: string; episodeNumber?: number },
+  target: WatchHistoryDeleteTarget,
+): boolean {
+  if (!target.animeId || item.animeId !== target.animeId) return false;
+  if (target.episodeId && item.episodeId === target.episodeId) return true;
+  if (target.episodeNumber !== undefined && item.episodeNumber === target.episodeNumber) return true;
+  if (!target.episodeId && target.episodeNumber === undefined) return true;
+  return false;
+}
+
+function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
+  removedCount: number;
+  modified: boolean;
+} {
+  const validTargets = targets.filter((t) => Boolean(t?.animeId));
+  if (validTargets.length === 0) return { removedCount: 0, modified: false };
+
+  let modified = false;
+  let removedCount = 0;
+
+  // 1. Remove matching entries from watch history in a single pass
+  const rawHistory = AppStorage.getObject<WatchHistoryItem[]>(StorageKeys.WATCH_HISTORY);
+  if (Array.isArray(rawHistory)) {
+    const filtered = rawHistory.filter((item) => {
+      const isTarget = validTargets.some((target) => matchesHistoryTarget(item, target));
+      if (isTarget) {
+        AppStorage.recordSyncDeletion('watch_history', `${item.animeId}:${item.episodeNumber}`);
+        AppStorage.recordSyncDeletion('watch_progress', `${item.animeId}:${item.episodeNumber}`);
+      }
+      return !isTarget;
+    });
+    removedCount = rawHistory.length - filtered.length;
+    if (removedCount > 0) {
+      modified = true;
+      AppStorage.setObject(StorageKeys.WATCH_HISTORY, filtered);
+    }
+  }
+
+  // 2. Remove episode progress key(s)
+  const wildcardAnimeIds = new Set<string>();
+  for (const target of validTargets) {
+    if (target.episodeNumber !== undefined) {
+      AppStorage.recordSyncDeletion('watch_progress', `${target.animeId}:${target.episodeNumber}`);
+      AppStorage.recordSyncDeletion('watch_history', `${target.animeId}:${target.episodeNumber}`);
+      const progressKey = `${StorageKeys.WATCH_PROGRESS_PREFIX}${target.animeId}.${target.episodeNumber}`;
+      if (storage.contains(progressKey)) {
+        storage.remove(progressKey);
+        modified = true;
+      }
+    } else if (!target.episodeId) {
+      wildcardAnimeIds.add(target.animeId);
+    }
+  }
+
+  if (wildcardAnimeIds.size > 0) {
+    const allKeys = storage.getAllKeys();
+    const wildcardDeletions: { type: string; key: string }[] = [];
+    for (const k of allKeys) {
+      if (!k.startsWith(StorageKeys.WATCH_PROGRESS_PREFIX)) continue;
+      for (const animeId of wildcardAnimeIds) {
+        const prefix = `${StorageKeys.WATCH_PROGRESS_PREFIX}${animeId}.`;
+        if (k.startsWith(prefix)) {
+          const epNumStr = k.slice(prefix.length);
+          if (epNumStr) {
+            wildcardDeletions.push({
+              type: 'watch_progress',
+              key: `${animeId}:${epNumStr}`,
+            });
+            wildcardDeletions.push({
+              type: 'watch_history',
+              key: `${animeId}:${epNumStr}`,
+            });
+          }
+          storage.remove(k);
+          modified = true;
+          break;
+        }
+      }
+    }
+    if (wildcardDeletions.length > 0) {
+      AppStorage.recordSyncDeletions(wildcardDeletions);
+    }
+  }
+
+  // 3. Update or remove affected continue watching entries
+  const continueList = AppStorage.getContinueWatching();
+  if (continueList.length > 0) {
+    let continueModified = false;
+    let remainingHistoryCache: WatchHistoryItem[] | null = null;
+    const updatedContinue: ContinueWatchingItem[] = [];
+
+    for (const entry of continueList) {
+      const isAffected = validTargets.some((target) => matchesHistoryTarget(entry, target));
+      if (!isAffected) {
+        updatedContinue.push(entry);
+        continue;
+      }
+
+      continueModified = true;
+      if (remainingHistoryCache === null) {
+        remainingHistoryCache = AppStorage.getWatchHistory();
+      }
+      const latest = remainingHistoryCache.find((h) => h.animeId === entry.animeId);
+      if (latest) {
+        updatedContinue.push({
+          ...entry,
+          episodeId: latest.episodeId,
+          episodeNumber: latest.episodeNumber,
+          position: latest.position,
+          duration: latest.duration,
+          percentage: latest.progressPercent,
+          updatedAt: latest.updatedAt,
+          dataId: latest.dataId,
+          serverId: latest.serverId,
+          isCaughtUp: false,
+        });
+      } else {
+        AppStorage.recordSyncDeletion('continue_watching', entry.animeId);
+      }
+    }
+
+    if (continueModified) {
+      AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, updatedContinue);
+      modified = true;
+    }
+  }
+
+  if (modified) {
+    notifyStorageListeners(AppStorage.getSettings());
+  }
+
+  return { removedCount, modified };
+}
+
+export type StorageChangeListener = (settings: AppSettings) => void;
+const storageListeners = new Set<StorageChangeListener>();
+
+function notifyStorageListeners(settings: AppSettings): void {
+  for (const listener of storageListeners) {
+    try {
+      listener(settings);
+    } catch {
+      // Ignore listener errors safely
+    }
+  }
+}
+
+export type StorageMutationListener = (type: string, key?: string) => void;
+const mutationListeners = new Set<StorageMutationListener>();
+
+function notifyMutationListeners(type: string, key?: string): void {
+  for (const listener of mutationListeners) {
+    try {
+      listener(type, key);
+    } catch {
+      // Ignore listener errors safely
+    }
+  }
 }
 
 export const AppStorage = {
+  addStorageListener: (listener: StorageChangeListener): (() => void) => {
+    storageListeners.add(listener);
+    return () => {
+      storageListeners.delete(listener);
+    };
+  },
+
+  addSettingsListener: (listener: StorageChangeListener): (() => void) => {
+    return AppStorage.addStorageListener(listener);
+  },
+
+  addMutationListener: (listener: StorageMutationListener): (() => void) => {
+    mutationListeners.add(listener);
+    return () => {
+      mutationListeners.delete(listener);
+    };
+  },
+
+  notifyStorageChanged: (): void => {
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  isHistoryEnabled: (): boolean => {
+    return AppStorage.getHistoryRetentionDays() !== -1;
+  },
   getString: (key: string): string | undefined => {
     return storage.getString(key);
   },
@@ -215,6 +475,7 @@ export const AppStorage = {
 
   clearAll: (): void => {
     storage.clearAll();
+    notifyStorageListeners(AppStorage.getSettings());
   },
 
   // ----------------------------------------------------
@@ -227,21 +488,57 @@ export const AppStorage = {
       saved?.themeMode ||
       DEFAULT_SETTINGS.themeMode;
     const customColors = AppStorage.getCustomColors();
+    const aniSkipSettings = AppStorage.getAniSkipSettings();
 
     return {
       ...DEFAULT_SETTINGS,
       ...saved,
       themeMode,
+      aniSkipSettings,
       ...(Object.keys(customColors).length > 0 ? { customColors } : {}),
     };
   },
 
-  saveSettings: (partial: Partial<AppSettings>): AppSettings => {
+  saveSettings: (partial: Partial<AppSettings>, isRemoteSync = false): AppSettings => {
     const current = AppStorage.getSettings();
     const updated: AppSettings = {
       ...current,
       ...partial,
     };
+
+    let customDomainCleared = false;
+    if (partial.customDomain !== undefined) {
+      const cleanDomain = partial.customDomain
+        .trim()
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/+$/, '')
+        .toLowerCase();
+      if (cleanDomain) {
+        updated.customDomain = cleanDomain;
+        updated.tld = cleanDomain;
+        scraperConfig.setBaseUrl(`https://${cleanDomain}`);
+      } else {
+        delete updated.customDomain;
+        customDomainCleared = true;
+      }
+    }
+
+    if (partial.tld && (partial.customDomain === undefined || customDomainCleared)) {
+      const cleanTld = partial.tld.replace(/^\.+/, '').trim().toLowerCase();
+      if (cleanTld) {
+        delete updated.customDomain;
+        updated.tld = cleanTld;
+        scraperConfig.setTld(cleanTld);
+      }
+    } else if (customDomainCleared) {
+      const fallbackTld =
+        current.tld && current.tld !== current.customDomain
+          ? current.tld.replace(/^\.+/, '').trim().toLowerCase()
+          : DEFAULT_SETTINGS.tld;
+      updated.tld = fallbackTld || DEFAULT_SETTINGS.tld;
+      scraperConfig.setTld(updated.tld);
+    }
+
     AppStorage.setObject(StorageKeys.APP_SETTINGS, updated);
 
     if (partial.themeMode) {
@@ -250,16 +547,53 @@ export const AppStorage = {
     if (partial.customColors) {
       AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, partial.customColors);
     }
-    if (partial.tld) {
-      AppStorage.setTld(partial.tld);
-    }
     if (partial.historyRetentionDays !== undefined) {
       AppStorage.cleanupExpiredHistory(partial.historyRetentionDays);
     }
+    if (partial.searchHistoryRetentionDays !== undefined) {
+      AppStorage.cleanupExpiredSearchHistory(partial.searchHistoryRetentionDays);
+    }
+    if (partial.aniSkipSettings) {
+      AppStorage.saveAniSkipSettings(partial.aniSkipSettings, isRemoteSync);
+    }
+
+    if (!isRemoteSync) {
+      const sharedKeys = [
+        'endingThresholdSeconds',
+        'preferredQuality',
+        'autoplayNext',
+        'defaultServer',
+        'tld',
+        'customDomain',
+        'historyRetentionDays',
+        'searchHistoryRetentionDays',
+      ] as const;
+
+      const sharedMutation: Record<string, any> = {};
+      let hasShared = false;
+      for (const k of sharedKeys) {
+        if (partial[k] !== undefined) {
+          sharedMutation[k] = updated[k] ?? partial[k];
+          hasShared = true;
+        }
+      }
+      if (partial.tld && partial.customDomain === undefined) {
+        sharedMutation.customDomain = '';
+        hasShared = true;
+      }
+      if (hasShared) {
+        AppStorage.recordSyncMutation('sharedSettings', sharedMutation);
+      }
+    }
+
+    notifyStorageListeners(updated);
     return updated;
   },
 
-  getCustomColors: (themeMode: 'oled' | 'light' = 'oled'): Record<string, string> => {
+  getCustomColors: (themeMode: 'oled' | 'light' | 'custom' = 'oled'): Record<string, string> => {
+    if (themeMode === 'custom') {
+      return AppStorage.getObject<Record<string, string>>(StorageKeys.CUSTOM_COLORS_CUSTOM) || {};
+    }
     const key = themeMode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
     const direct = AppStorage.getObject<Record<string, string>>(key);
     if (direct && Object.keys(direct).length > 0) return direct;
@@ -270,16 +604,16 @@ export const AppStorage = {
   },
 
   setCustomColor: (
-    themeModeOrColorKey: 'oled' | 'light' | string,
+    themeModeOrColorKey: 'oled' | 'light' | 'custom' | string,
     colorKeyOrHex: string,
     maybeHex?: string,
   ): Record<string, string> => {
-    let mode: 'oled' | 'light' = 'oled';
+    let mode: 'oled' | 'light' | 'custom' = 'oled';
     let key: string;
     let hex: string;
 
     if (maybeHex !== undefined) {
-      mode = themeModeOrColorKey === 'light' ? 'light' : 'oled';
+      mode = (themeModeOrColorKey as 'oled' | 'light' | 'custom') || 'oled';
       key = colorKeyOrHex;
       hex = maybeHex;
     } else {
@@ -289,7 +623,12 @@ export const AppStorage = {
 
     const current = AppStorage.getCustomColors(mode);
     const updated = { ...current, [key]: hex };
-    const storageKey = mode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+    const storageKey =
+      mode === 'custom'
+        ? StorageKeys.CUSTOM_COLORS_CUSTOM
+        : mode === 'light'
+          ? StorageKeys.CUSTOM_COLORS_LIGHT
+          : StorageKeys.CUSTOM_COLORS_OLED;
     AppStorage.setObject(storageKey, updated);
     if (mode === 'oled') {
       AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, updated);
@@ -298,14 +637,14 @@ export const AppStorage = {
   },
 
   setCustomColors: (
-    themeModeOrColors: 'oled' | 'light' | Record<string, string>,
+    themeModeOrColors: 'oled' | 'light' | 'custom' | Record<string, string>,
     maybeColors?: Record<string, string>,
   ): Record<string, string> => {
-    let mode: 'oled' | 'light' = 'oled';
+    let mode: 'oled' | 'light' | 'custom' = 'oled';
     let colors: Record<string, string>;
 
     if (typeof themeModeOrColors === 'string') {
-      mode = themeModeOrColors === 'light' ? 'light' : 'oled';
+      mode = themeModeOrColors;
       colors = maybeColors || {};
     } else {
       colors = themeModeOrColors;
@@ -313,7 +652,12 @@ export const AppStorage = {
 
     const current = AppStorage.getCustomColors(mode);
     const updated = { ...current, ...colors };
-    const storageKey = mode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+    const storageKey =
+      mode === 'custom'
+        ? StorageKeys.CUSTOM_COLORS_CUSTOM
+        : mode === 'light'
+          ? StorageKeys.CUSTOM_COLORS_LIGHT
+          : StorageKeys.CUSTOM_COLORS_OLED;
     AppStorage.setObject(storageKey, updated);
     if (mode === 'oled') {
       AppStorage.setObject(StorageKeys.CUSTOM_THEME_COLORS, updated);
@@ -321,8 +665,13 @@ export const AppStorage = {
     return updated;
   },
 
-  resetCustomColors: (themeMode: 'oled' | 'light' = 'oled'): void => {
-    const storageKey = themeMode === 'light' ? StorageKeys.CUSTOM_COLORS_LIGHT : StorageKeys.CUSTOM_COLORS_OLED;
+  resetCustomColors: (themeMode: 'oled' | 'light' | 'custom' = 'oled'): void => {
+    const storageKey =
+      themeMode === 'custom'
+        ? StorageKeys.CUSTOM_COLORS_CUSTOM
+        : themeMode === 'light'
+          ? StorageKeys.CUSTOM_COLORS_LIGHT
+          : StorageKeys.CUSTOM_COLORS_OLED;
     AppStorage.remove(storageKey);
     if (themeMode === 'oled') {
       AppStorage.remove(StorageKeys.CUSTOM_THEME_COLORS);
@@ -340,7 +689,6 @@ export const AppStorage = {
 
   setHistoryRetentionDays: (days: HistoryRetentionDays): void => {
     AppStorage.saveSettings({ historyRetentionDays: days });
-    AppStorage.cleanupExpiredHistory(days);
   },
 
   getEndingThreshold: (): EndingThreshold => {
@@ -351,10 +699,18 @@ export const AppStorage = {
     AppStorage.saveSettings({ endingThresholdSeconds: threshold });
   },
 
+  /**
+   * @deprecated Quality selection was removed from TV UI; player always resolves the best stream.
+   * Kept for D1 / KuroSync schema compatibility.
+   */
   getPreferredQuality: (): PreferredQuality => {
     return AppStorage.getSettings().preferredQuality;
   },
 
+  /**
+   * @deprecated Quality selection was removed from TV UI; player always resolves the best stream.
+   * Kept for D1 / KuroSync schema compatibility.
+   */
   setPreferredQuality: (quality: PreferredQuality): void => {
     AppStorage.saveSettings({ preferredQuality: quality });
   },
@@ -369,10 +725,14 @@ export const AppStorage = {
     if (cleanTld) {
       scraperConfig.setTld(cleanTld);
       const settings = AppStorage.getSettings();
-      AppStorage.setObject(StorageKeys.APP_SETTINGS, {
+      const updated: AppSettings = {
         ...settings,
         tld: cleanTld,
-      });
+      };
+      delete updated.customDomain;
+      AppStorage.setObject(StorageKeys.APP_SETTINGS, updated);
+      AppStorage.recordSyncMutation('sharedSettings', { tld: cleanTld, customDomain: '' });
+      notifyStorageListeners(updated);
     }
   },
 
@@ -393,11 +753,17 @@ export const AppStorage = {
     if (cleanDomain) {
       scraperConfig.setBaseUrl(`https://${cleanDomain}`);
       const settings = AppStorage.getSettings();
-      AppStorage.setObject(StorageKeys.APP_SETTINGS, {
+      const updated: AppSettings = {
         ...settings,
         customDomain: cleanDomain,
         tld: cleanDomain,
+      };
+      AppStorage.setObject(StorageKeys.APP_SETTINGS, updated);
+      AppStorage.recordSyncMutation('sharedSettings', {
+        customDomain: cleanDomain,
+        tld: cleanDomain,
       });
+      notifyStorageListeners(updated);
     }
   },
 
@@ -410,6 +776,8 @@ export const AppStorage = {
       scraperConfig.setTld('so');
     }
     AppStorage.setObject(StorageKeys.APP_SETTINGS, updated);
+    AppStorage.recordSyncMutation('sharedSettings', { tld: updated.tld, customDomain: '' });
+    notifyStorageListeners(updated);
   },
 
   getThemeFamily: (): ThemeFamily => {
@@ -428,28 +796,76 @@ export const AppStorage = {
     AppStorage.saveSettings({ pikachuMode: mode });
   },
 
-  getSearchMode: (): SearchMode => {
-    return AppStorage.getSettings().searchMode ?? 'auto';
+  getOrchidMode: (): OrchidMode => {
+    return AppStorage.getSettings().orchidMode || 'dark';
   },
 
-  setSearchMode: (mode: SearchMode): void => {
-    AppStorage.saveSettings({ searchMode: mode });
+  setOrchidMode: (mode: OrchidMode): void => {
+    AppStorage.saveSettings({ orchidMode: mode });
   },
 
-  getSearchDebounceMs: (): number => {
-    return AppStorage.getSettings().searchDebounceMs ?? 800;
+  getRainbowMode: (): RainbowMode => {
+    return AppStorage.getSettings().rainbowMode || 'dark';
   },
 
-  setSearchDebounceMs: (ms: number): void => {
-    AppStorage.saveSettings({ searchDebounceMs: ms });
+  setRainbowMode: (mode: RainbowMode): void => {
+    AppStorage.saveSettings({ rainbowMode: mode });
   },
 
-  getSearchMinChars: (): number => {
-    return AppStorage.getSettings().searchMinChars ?? 3;
+  getVoiceLanguage: (): VoiceLanguage => {
+    const lang = AppStorage.getSettings().voiceLanguage;
+    return lang === 'en-US' ? 'en-US' : 'it-IT';
   },
 
-  setSearchMinChars: (chars: number): void => {
-    AppStorage.saveSettings({ searchMinChars: chars });
+  setVoiceLanguage: (voiceLanguage: VoiceLanguage): void => {
+    AppStorage.saveSettings({ voiceLanguage });
+  },
+
+  // ----------------------------------------------------
+  // AniSkip Settings
+  // ----------------------------------------------------
+  getAniSkipSettings: (): AniSkipSettings => {
+    const saved = AppStorage.getObject<Partial<AniSkipSettings>>(StorageKeys.ANISKIP_SETTINGS);
+    const merged: AniSkipSettings = {
+      ...DEFAULT_ANISKIP_SETTINGS,
+      ...saved,
+    };
+    if (
+      typeof merged.buttonDuration !== 'number' ||
+      !Number.isFinite(merged.buttonDuration) ||
+      merged.buttonDuration < 0
+    ) {
+      merged.buttonDuration = DEFAULT_ANISKIP_SETTINGS.buttonDuration;
+    }
+    return merged;
+  },
+
+  saveAniSkipSettings: (
+    partial: Partial<AniSkipSettings>,
+    isRemoteSync = false,
+  ): AniSkipSettings => {
+    const current = AppStorage.getAniSkipSettings();
+    const updated: AniSkipSettings = {
+      ...current,
+      ...partial,
+    };
+    if (
+      typeof updated.buttonDuration !== 'number' ||
+      !Number.isFinite(updated.buttonDuration) ||
+      updated.buttonDuration < 0
+    ) {
+      updated.buttonDuration = DEFAULT_ANISKIP_SETTINGS.buttonDuration;
+    }
+    AppStorage.setObject(StorageKeys.ANISKIP_SETTINGS, updated);
+    if (!isRemoteSync) {
+      AppStorage.recordSyncMutation('sharedSettings', { aniSkipSettings: updated });
+    }
+    notifyStorageListeners(AppStorage.getSettings());
+    return updated;
+  },
+
+  setAniSkipSettings: (partial: Partial<AniSkipSettings>): AniSkipSettings => {
+    return AppStorage.saveAniSkipSettings(partial);
   },
 
   // ----------------------------------------------------
@@ -473,10 +889,18 @@ export const AppStorage = {
     if (existingIndex >= 0) {
       favorites.splice(existingIndex, 1);
       AppStorage.setObject(StorageKeys.FAVORITES, favorites);
+      AppStorage.recordSyncDeletion('favorite', item.id);
+      notifyStorageListeners(AppStorage.getSettings());
       return false;
     } else {
-      favorites.unshift(item);
+      const withTimestamp: AnimeItem = {
+        ...item,
+        updatedAt: Date.now(),
+      };
+      favorites.unshift(withTimestamp);
       AppStorage.setObject(StorageKeys.FAVORITES, favorites);
+      AppStorage.recordSyncMutation('favorites', withTimestamp);
+      notifyStorageListeners(AppStorage.getSettings());
       return true;
     }
   },
@@ -485,6 +909,27 @@ export const AppStorage = {
     if (!animeId) return;
     const favorites = AppStorage.getFavorites().filter((fav) => fav.id !== animeId);
     AppStorage.setObject(StorageKeys.FAVORITES, favorites);
+    AppStorage.recordSyncDeletion('favorite', animeId);
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  removeFavorites: (animeIds: string[]): number => {
+    if (!Array.isArray(animeIds) || animeIds.length === 0) return 0;
+    const idSet = new Set(animeIds.filter(Boolean));
+    if (idSet.size === 0) return 0;
+    const favorites = AppStorage.getFavorites();
+    const remaining = favorites.filter((fav) => !idSet.has(fav.id));
+    const removed = favorites.length - remaining.length;
+    if (removed > 0) {
+      AppStorage.setObject(StorageKeys.FAVORITES, remaining);
+      const deletions = Array.from(idSet).map((id) => ({
+        type: 'favorite',
+        key: id,
+      }));
+      AppStorage.recordSyncDeletions(deletions);
+      notifyStorageListeners(AppStorage.getSettings());
+    }
+    return removed;
   },
 
   // ----------------------------------------------------
@@ -534,6 +979,7 @@ export const AppStorage = {
         const item = AppStorage.getObject<WatchProgressItem>(key);
         if (item && item.updatedAt && item.updatedAt < cutoffTime) {
           storage.remove(key);
+          removedCount++;
         }
       }
     }
@@ -541,52 +987,170 @@ export const AppStorage = {
     return removedCount;
   },
 
+  /**
+   * Prunes old episode-level progress items (`user.progress.*`) to avoid unbounded storage growth.
+   * - Never removes progress for anime currently in `Continue Watching`
+   * - Removes completed entries older than `retentionDays` (default 60)
+   * - If total progress keys still exceed `maxItems`, removes oldest completed entries (LRU)
+   */
+  pruneOldProgress: (maxItems = 200, retentionDays = 60): number => {
+    const continueWatching = AppStorage.getContinueWatching();
+    const activeAnimeIds = new Set(continueWatching.map((c) => c.animeId));
+
+    const cutoffTime = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    const allKeys = storage.getAllKeys();
+    const progressKeys = allKeys.filter((k) => k.startsWith(StorageKeys.WATCH_PROGRESS_PREFIX));
+
+    let removedCount = 0;
+    const remainingEntries: { key: string; item: WatchProgressItem }[] = [];
+
+    for (const key of progressKeys) {
+      const item = AppStorage.getObject<WatchProgressItem>(key);
+      if (!item) {
+        storage.remove(key);
+        removedCount++;
+        continue;
+      }
+
+      const isCurrentContinue = activeAnimeIds.has(item.animeId);
+      if (!isCurrentContinue && item.isCompleted && (item.updatedAt || 0) < cutoffTime) {
+        storage.remove(key);
+        removedCount++;
+        continue;
+      }
+
+      remainingEntries.push({ key, item });
+    }
+
+    if (remainingEntries.length > maxItems) {
+      const prunable = remainingEntries.filter((entry) => !activeAnimeIds.has(entry.item.animeId));
+      prunable.sort((a, b) => {
+        if (a.item.isCompleted && !b.item.isCompleted) return -1;
+        if (!a.item.isCompleted && b.item.isCompleted) return 1;
+        return (a.item.updatedAt || 0) - (b.item.updatedAt || 0);
+      });
+
+      const excess = remainingEntries.length - maxItems;
+      const toRemove = prunable.slice(0, excess);
+      for (const entry of toRemove) {
+        storage.remove(entry.key);
+        removedCount++;
+      }
+    }
+
+    return removedCount;
+  },
+
   getWatchHistory: (): WatchHistoryItem[] => {
-    AppStorage.cleanupExpiredHistory();
+    const retentionDays = AppStorage.getHistoryRetentionDays();
+    if (retentionDays === -1) return [];
     const data = AppStorage.getObject<unknown>(StorageKeys.WATCH_HISTORY);
-    return Array.isArray(data) ? (data as WatchHistoryItem[]) : [];
+    const history = Array.isArray(data) ? (data as WatchHistoryItem[]) : [];
+    if (retentionDays === 0) return history;
+    const cutoffTime = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    return history.filter((item) => (item.updatedAt || 0) >= cutoffTime);
   },
 
   getContinueWatching: (): ContinueWatchingItem[] => {
-    AppStorage.cleanupExpiredHistory();
+    const retentionDays = AppStorage.getHistoryRetentionDays();
+    if (retentionDays === -1) return [];
     const saved = AppStorage.getObject<unknown>(StorageKeys.CONTINUE_WATCHING);
-    if (Array.isArray(saved) && saved.length > 0) {
-      return saved as ContinueWatchingItem[];
+    const cutoffTime = retentionDays > 0 ? Date.now() - retentionDays * 24 * 60 * 60 * 1000 : 0;
+    if (Array.isArray(saved)) {
+      return retentionDays > 0
+        ? (saved as ContinueWatchingItem[]).filter((item) => (item.updatedAt || 0) >= cutoffTime)
+        : (saved as ContinueWatchingItem[]);
     }
-    // Fallback: derive from watch history deduplicated by animeId
-    const history = AppStorage.getWatchHistory();
-    const seen = new Set<string>();
-    const derived: ContinueWatchingItem[] = [];
-    for (const h of history) {
-      if (!seen.has(h.animeId)) {
-        seen.add(h.animeId);
-        derived.push({
-          animeId: h.animeId,
-          title: h.title,
-          thumbnail: h.thumbnail,
-          episodeId: h.episodeId,
-          episodeNumber: h.episodeNumber,
-          position: h.position,
-          duration: h.duration,
-          percentage: h.progressPercent,
-          updatedAt: h.updatedAt,
-        });
-      }
-    }
-    return derived;
+    return [];
   },
 
   removeContinueWatching: (animeId: string): void => {
     if (!animeId) return;
     const current = AppStorage.getContinueWatching().filter((c) => c.animeId !== animeId);
     AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, current);
+    AppStorage.recordSyncDeletion('continue_watching', animeId);
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  updateContinueWatchingEpisode: (
+    animeId: string,
+    newEpisode: { id: string; number: number; dataId?: string },
+    totalEpisodes?: number | string,
+  ): boolean => {
+    if (
+      !animeId ||
+      !newEpisode ||
+      typeof newEpisode.number !== 'number' ||
+      !Number.isFinite(newEpisode.number) ||
+      newEpisode.number < 0
+    ) {
+      return false;
+    }
+    const rawContinue = AppStorage.getObject<ContinueWatchingItem[]>(StorageKeys.CONTINUE_WATCHING);
+    if (!Array.isArray(rawContinue)) return false;
+
+    const targetIdx = rawContinue.findIndex((c) => c.animeId === animeId);
+    if (targetIdx === -1) return false;
+
+    const item = rawContinue[targetIdx];
+    if (newEpisode.number > item.episodeNumber) {
+      const updatedItem: ContinueWatchingItem = {
+        ...item,
+        episodeId: newEpisode.id,
+        episodeNumber: newEpisode.number,
+        dataId: newEpisode.dataId || item.dataId,
+        totalEpisodes: totalEpisodes ?? item.totalEpisodes,
+        position: 0,
+        duration: 0,
+        percentage: 0,
+        isCaughtUp: false,
+        updatedAt: Date.now(),
+        lastCheckedAt: Date.now(),
+      };
+      rawContinue.splice(targetIdx, 1);
+      rawContinue.unshift(updatedItem);
+      AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, rawContinue.slice(0, 50));
+      AppStorage.recordSyncMutation('continueWatching', updatedItem);
+      notifyStorageListeners(AppStorage.getSettings());
+      return true;
+    } else if (totalEpisodes !== undefined && item.totalEpisodes !== totalEpisodes) {
+      item.totalEpisodes = totalEpisodes;
+      item.lastCheckedAt = Date.now();
+      AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, rawContinue);
+      AppStorage.recordSyncMutation('continueWatching', item);
+      notifyStorageListeners(AppStorage.getSettings());
+      return true;
+    }
+    return false;
+  },
+
+  markContinueWatchingChecked: (animeId: string): void => {
+    if (!animeId) return;
+    const rawContinue = AppStorage.getObject<ContinueWatchingItem[]>(StorageKeys.CONTINUE_WATCHING);
+    if (!Array.isArray(rawContinue)) return;
+    const item = rawContinue.find((c) => c.animeId === animeId);
+    if (item) {
+      item.lastCheckedAt = Date.now();
+      AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, rawContinue);
+    }
   },
 
   getWatchProgress: (animeId: string, episodeNumber: number): WatchProgressItem | undefined => {
     if (!animeId) return undefined;
+    const retentionDays = AppStorage.getHistoryRetentionDays();
+    if (retentionDays === -1) return undefined;
+
     const progressKey = `${StorageKeys.WATCH_PROGRESS_PREFIX}${animeId}.${episodeNumber}`;
     const direct = AppStorage.getObject<WatchProgressItem>(progressKey);
-    if (direct) return direct;
+    if (direct) {
+      if (retentionDays > 0) {
+        const cutoffTime = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+        if ((direct.updatedAt || 0) < cutoffTime) {
+          return undefined;
+        }
+      }
+      return direct;
+    }
 
     // Fallback to searching watch history
     const history = AppStorage.getWatchHistory();
@@ -605,6 +1169,30 @@ export const AppStorage = {
         percentage: match.progressPercent,
         isCompleted: Boolean(match.isCompleted || match.progressPercent >= 90),
         updatedAt: match.updatedAt,
+        dataId: match.dataId,
+        serverId: match.serverId,
+      };
+    }
+
+    // Fallback to continue watching (e.g. synced from another device without direct progress key)
+    const cwMatch = AppStorage.getContinueWatching().find(
+      (c) => c.animeId === animeId && c.episodeNumber === episodeNumber,
+    );
+    if (cwMatch) {
+      return {
+        animeId: cwMatch.animeId,
+        animeTitle: cwMatch.title,
+        thumbnail: cwMatch.thumbnail,
+        episodeId: cwMatch.episodeId,
+        episodeNumber: cwMatch.episodeNumber,
+        totalEpisodes: cwMatch.totalEpisodes,
+        currentTime: cwMatch.position,
+        duration: cwMatch.duration,
+        percentage: cwMatch.percentage,
+        isCompleted: Boolean(cwMatch.percentage >= 90 || cwMatch.isCaughtUp),
+        updatedAt: cwMatch.updatedAt,
+        dataId: cwMatch.dataId,
+        serverId: cwMatch.serverId,
       };
     }
     return undefined;
@@ -624,8 +1212,10 @@ export const AppStorage = {
         currentTime: continueItem.position,
         duration: continueItem.duration,
         percentage: continueItem.percentage,
-        isCompleted: continueItem.percentage >= 90,
+        isCompleted: Boolean(continueItem.percentage >= 90 || continueItem.isCaughtUp),
         updatedAt: continueItem.updatedAt,
+        dataId: continueItem.dataId,
+        serverId: continueItem.serverId,
       };
     }
     const historyItem = AppStorage.getWatchHistory().find((h) => h.animeId === animeId);
@@ -641,6 +1231,8 @@ export const AppStorage = {
         percentage: historyItem.progressPercent,
         isCompleted: Boolean(historyItem.isCompleted || historyItem.progressPercent >= 90),
         updatedAt: historyItem.updatedAt,
+        dataId: historyItem.dataId,
+        serverId: historyItem.serverId,
       };
     }
     return undefined;
@@ -648,15 +1240,33 @@ export const AppStorage = {
 
   saveWatchProgress: (payload: SaveProgressPayload): WatchProgressItem | null => {
     if (!payload?.animeId) return null;
+    const retentionDays = AppStorage.getHistoryRetentionDays();
+    if (retentionDays === -1) {
+      return null;
+    }
 
     const currentTime = Math.max(0, payload.currentTime ?? payload.position ?? 0);
     const duration = Math.max(0, payload.duration || 0);
     const percentage = duration > 0 ? Math.min(100, Math.round((currentTime / duration) * 100)) : 0;
     const existing = AppStorage.getWatchProgress(payload.animeId, payload.episodeNumber);
-    const isCompleted = Boolean(existing?.isCompleted || percentage >= 90);
+    const rawEndingThreshold = AppStorage.getEndingThreshold();
+    const endingThreshold =
+      typeof rawEndingThreshold === 'number' && Number.isFinite(rawEndingThreshold)
+        ? rawEndingThreshold
+        : 90;
+    const isCompleted = Boolean(
+      existing?.isCompleted ||
+        percentage >= 90 ||
+        (endingThreshold > 0 &&
+          duration > 0 &&
+          duration - currentTime <= endingThreshold &&
+          currentTime > 30),
+    );
     const animeTitle = payload.animeTitle || payload.title || existing?.animeTitle || 'Anime';
     const thumbnail = payload.thumbnail || existing?.thumbnail || '';
     const updatedAt = Date.now();
+    const dataId = payload.dataId || existing?.dataId;
+    const serverId = payload.serverId || existing?.serverId;
 
     const progressItem: WatchProgressItem = {
       animeId: payload.animeId,
@@ -664,20 +1274,32 @@ export const AppStorage = {
       thumbnail,
       episodeId: payload.episodeId || existing?.episodeId || '',
       episodeNumber: payload.episodeNumber,
-      totalEpisodes: payload.totalEpisodes || existing?.totalEpisodes,
+      totalEpisodes: payload.totalEpisodes ?? existing?.totalEpisodes,
       currentTime,
       duration,
       percentage,
       isCompleted,
       updatedAt,
+      dataId,
+      serverId,
     };
 
     // 1. Save specific episode progress
     const progressKey = `${StorageKeys.WATCH_PROGRESS_PREFIX}${payload.animeId}.${payload.episodeNumber}`;
     AppStorage.setObject(progressKey, progressItem);
 
-    // 2. Update watch history (limit 100)
-    const history = AppStorage.getWatchHistory();
+    // 1b. Update compact MAL watched highwater register (local-only, immune to progress pruning)
+    if (
+      progressItem.isCompleted &&
+      Number.isInteger(progressItem.episodeNumber) &&
+      progressItem.episodeNumber > 0
+    ) {
+      AppStorage.recordMalWatchedHighwater(payload.animeId, progressItem.episodeNumber);
+    }
+
+    // 2. Update watch history (limit 100) - read directly without scanning disk keys
+    const rawHistory = AppStorage.getObject<WatchHistoryItem[]>(StorageKeys.WATCH_HISTORY);
+    const history = Array.isArray(rawHistory) ? rawHistory : [];
     const filteredHistory = history.filter(
       (h) => !(h.animeId === payload.animeId && h.episodeNumber === payload.episodeNumber),
     );
@@ -692,42 +1314,259 @@ export const AppStorage = {
       progressPercent: percentage,
       updatedAt,
       isCompleted,
+      dataId,
+      serverId,
     };
     filteredHistory.unshift(historyItem);
     AppStorage.setObject(StorageKeys.WATCH_HISTORY, filteredHistory.slice(0, 100));
 
     // 3. Update continue watching (deduplicated by animeId, limit 50)
-    const continueList = AppStorage.getContinueWatching().filter(
-      (c) => c.animeId !== payload.animeId,
-    );
-    const continueItem: ContinueWatchingItem = {
-      animeId: payload.animeId,
-      title: animeTitle,
-      thumbnail,
-      episodeId: payload.episodeId,
-      episodeNumber: payload.episodeNumber,
-      totalEpisodes: payload.totalEpisodes,
-      position: currentTime,
-      duration,
-      percentage,
-      updatedAt,
-    };
-    continueList.unshift(continueItem);
+    const rawContinue = AppStorage.getObject<ContinueWatchingItem[]>(StorageKeys.CONTINUE_WATCHING);
+    const continueList = Array.isArray(rawContinue)
+      ? rawContinue.filter((c) => c.animeId !== payload.animeId)
+      : [];
+
+    const totalStr = String(payload.totalEpisodes ?? existing?.totalEpisodes ?? '').trim();
+    const isOngoing = totalStr.includes('?') || Boolean(payload.isOngoing);
+
+    if (isCompleted) {
+      if (
+        payload.nextEpisode &&
+        typeof payload.nextEpisode.number === 'number' &&
+        Number.isFinite(payload.nextEpisode.number)
+      ) {
+        const nextContinueItem: ContinueWatchingItem = {
+          animeId: payload.animeId,
+          title: animeTitle,
+          thumbnail,
+          episodeId: payload.nextEpisode.id,
+          episodeNumber: payload.nextEpisode.number,
+          totalEpisodes: payload.totalEpisodes ?? existing?.totalEpisodes,
+          position: 0,
+          duration: 0,
+          percentage: 0,
+          updatedAt,
+          dataId: payload.nextEpisode.dataId,
+          serverId,
+          isCaughtUp: false,
+        };
+        continueList.unshift(nextContinueItem);
+      } else if (isOngoing) {
+        const caughtUpItem: ContinueWatchingItem = {
+          animeId: payload.animeId,
+          title: animeTitle,
+          thumbnail,
+          episodeId: payload.episodeId || existing?.episodeId || '',
+          episodeNumber: payload.episodeNumber,
+          totalEpisodes: payload.totalEpisodes ?? existing?.totalEpisodes,
+          position: currentTime,
+          duration,
+          percentage: 100,
+          updatedAt,
+          dataId,
+          serverId,
+          isCaughtUp: true,
+          lastCheckedAt: updatedAt,
+        };
+        continueList.unshift(caughtUpItem);
+      }
+    } else {
+      const continueItem: ContinueWatchingItem = {
+        animeId: payload.animeId,
+        title: animeTitle,
+        thumbnail,
+        episodeId: payload.episodeId,
+        episodeNumber: payload.episodeNumber,
+        totalEpisodes: payload.totalEpisodes ?? existing?.totalEpisodes,
+        position: currentTime,
+        duration,
+        percentage,
+        updatedAt,
+        dataId,
+        serverId,
+        isCaughtUp: false,
+      };
+      continueList.unshift(continueItem);
+    }
     AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, continueList.slice(0, 50));
 
+    AppStorage.recordSyncMutation('watchProgress', progressItem);
+    AppStorage.recordSyncMutation('watchHistory', historyItem);
+
+    const isConcluded = Boolean(isCompleted && !payload.nextEpisode && !isOngoing);
+    if (isConcluded) {
+      AppStorage.recordSyncDeletion('continue_watching', payload.animeId);
+    } else {
+      const currentCw = continueList.find((c) => c.animeId === payload.animeId);
+      if (currentCw) {
+        AppStorage.recordSyncMutation('continueWatching', currentCw);
+      }
+    }
+
+    notifyStorageListeners(AppStorage.getSettings());
     return progressItem;
   },
 
   clearWatchHistory: (): void => {
+    const rawHistory = AppStorage.getObject<WatchHistoryItem[]>(StorageKeys.WATCH_HISTORY) || [];
+    const continueList =
+      AppStorage.getObject<ContinueWatchingItem[]>(StorageKeys.CONTINUE_WATCHING) || [];
+    const deletions: { type: string; key: string }[] = [];
+    for (const item of rawHistory) {
+      deletions.push({ type: 'watch_history', key: `${item.animeId}:${item.episodeNumber}` });
+      deletions.push({ type: 'watch_progress', key: `${item.animeId}:${item.episodeNumber}` });
+    }
+    for (const c of continueList) {
+      deletions.push({ type: 'continue_watching', key: c.animeId });
+    }
+    if (deletions.length > 0) {
+      AppStorage.recordSyncDeletions(deletions);
+    }
     AppStorage.remove(StorageKeys.WATCH_HISTORY);
     AppStorage.remove(StorageKeys.CONTINUE_WATCHING);
-    // Remove all episode-level progress keys
     const allKeys = storage.getAllKeys();
     for (const key of allKeys) {
       if (key.startsWith(StorageKeys.WATCH_PROGRESS_PREFIX)) {
         storage.remove(key);
       }
     }
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  removeWatchHistoryItem: (
+    animeId: string,
+    episodeId?: string,
+    episodeNumber?: number,
+  ): boolean => {
+    if (!animeId) return false;
+    return removeWatchHistoryTargets([{ animeId, episodeId, episodeNumber }]).modified;
+  },
+
+  removeWatchHistoryItems: (targets: WatchHistoryDeleteTarget[]): number => {
+    if (!Array.isArray(targets) || targets.length === 0) return 0;
+    return removeWatchHistoryTargets(targets).removedCount;
+  },
+
+  // ----------------------------------------------------
+  // Search History
+  // ----------------------------------------------------
+  isSearchHistoryEnabled: (): boolean => {
+    return AppStorage.getSearchHistoryRetentionDays() !== -1;
+  },
+
+  getSearchHistoryRetentionDays: (): HistoryRetentionDays => {
+    return AppStorage.getSettings().searchHistoryRetentionDays ?? 90;
+  },
+
+  setSearchHistoryRetentionDays: (days: HistoryRetentionDays): void => {
+    AppStorage.saveSettings({ searchHistoryRetentionDays: days });
+  },
+
+  getSearchHistory: (): SearchHistoryItem[] => {
+    const retentionDays = AppStorage.getSearchHistoryRetentionDays();
+    if (retentionDays === -1) return [];
+    const data = AppStorage.getObject<unknown>(StorageKeys.SEARCH_HISTORY);
+    const history = Array.isArray(data)
+      ? (data as SearchHistoryItem[]).filter((item) => typeof item?.query === 'string')
+      : [];
+    if (history.length === 0) return [];
+
+    const cutoffTime = retentionDays > 0 ? Date.now() - retentionDays * 24 * 60 * 60 * 1000 : 0;
+    const validHistory =
+      retentionDays > 0 ? history.filter((item) => (item.timestamp || 0) >= cutoffTime) : history;
+
+    const result: SearchHistoryItem[] = [];
+    for (let i = 0; i < validHistory.length; i++) {
+      const item = validHistory[i];
+      const itemLower = item.query.trim().toLowerCase();
+      const hasMoreComplete = validHistory.some((other, j) => {
+        if (i === j) return false;
+        const otherLower = other.query.trim().toLowerCase();
+        return otherLower.startsWith(itemLower) && otherLower.length > itemLower.length;
+      });
+      if (!hasMoreComplete) {
+        result.push(item);
+      }
+    }
+    return result;
+  },
+
+  addSearchHistory: (query: string): void => {
+    if (!AppStorage.isSearchHistoryEnabled()) return;
+    const clean = query.trim();
+    if (!clean || clean.length < 2) return;
+
+    const cleanLower = clean.toLowerCase();
+    const current = AppStorage.getSearchHistory();
+    const prefixDeletions: { type: string; key: string }[] = [];
+    const filtered = current.filter((item) => {
+      const itemLower = item.query.trim().toLowerCase();
+      if (itemLower === cleanLower) return false;
+      if (cleanLower.startsWith(itemLower) && cleanLower.length > itemLower.length) {
+        prefixDeletions.push({ type: 'search_history', key: item.query.trim() });
+        return false;
+      }
+      return true;
+    });
+
+    if (prefixDeletions.length > 0) {
+      AppStorage.recordSyncDeletions(prefixDeletions);
+    }
+
+    const newItem: SearchHistoryItem = {
+      query: clean,
+      timestamp: Date.now(),
+    };
+    filtered.unshift(newItem);
+
+    AppStorage.setObject(StorageKeys.SEARCH_HISTORY, filtered.slice(0, 50));
+    AppStorage.recordSyncMutation('searchHistory', newItem);
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  removeSearchHistoryItem: (query: string): void => {
+    if (!query) return;
+    const clean = query.trim().toLowerCase();
+    const current = AppStorage.getSearchHistory();
+    const filtered = current.filter((item) => item.query.trim().toLowerCase() !== clean);
+    AppStorage.setObject(StorageKeys.SEARCH_HISTORY, filtered);
+    AppStorage.recordSyncDeletion('search_history', query.trim());
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  clearSearchHistory: (): void => {
+    const current = AppStorage.getSearchHistory();
+    const deletions = current.map((item) => ({
+      type: 'search_history',
+      key: item.query.trim(),
+    }));
+    if (deletions.length > 0) {
+      AppStorage.recordSyncDeletions(deletions);
+    }
+    AppStorage.remove(StorageKeys.SEARCH_HISTORY);
+    notifyStorageListeners(AppStorage.getSettings());
+  },
+
+  cleanupExpiredSearchHistory: (customRetentionDays?: number): number => {
+    const retentionDays =
+      customRetentionDays !== undefined
+        ? customRetentionDays
+        : AppStorage.getSearchHistoryRetentionDays();
+
+    if (retentionDays === -1) {
+      AppStorage.clearSearchHistory();
+      return 0;
+    }
+
+    const current = AppStorage.getSearchHistory();
+    const stored = AppStorage.getObject<SearchHistoryItem[]>(StorageKeys.SEARCH_HISTORY);
+    if (!Array.isArray(stored)) return 0;
+    const initialCount = stored.length;
+
+    if (current.length !== initialCount) {
+      AppStorage.setObject(StorageKeys.SEARCH_HISTORY, current);
+    }
+    return Math.max(0, initialCount - current.length);
   },
 
   // ----------------------------------------------------
@@ -765,6 +1604,714 @@ export const AppStorage = {
     return merged;
   },
 
+  // ----------------------------------------------------
+  // TMDB Backdrop Cache
+  // ----------------------------------------------------
+  getTmdbBackdrop: (lookupKey: string): string | null => {
+    if (!lookupKey) return null;
+    return AppStorage.getString(`${StorageKeys.TMDB_BACKDROP_PREFIX}${lookupKey}`) || null;
+  },
+
+  setTmdbBackdrop: (lookupKey: string, url: string): void => {
+    if (!lookupKey || !url) return;
+    AppStorage.setString(`${StorageKeys.TMDB_BACKDROP_PREFIX}${lookupKey}`, url);
+  },
+
+  // ----------------------------------------------------
+  // Home & Schedule Data Cache
+  // ----------------------------------------------------
+  getHomeData: (): AnimeHomePage | null => {
+    return AppStorage.getObject<AnimeHomePage>(StorageKeys.HOME_DATA);
+  },
+
+  saveHomeData: (data: AnimeHomePage): void => {
+    if (!data) return;
+    AppStorage.setObject(StorageKeys.HOME_DATA, data);
+  },
+
+  getScheduleData: (): SchedulePageData | null => {
+    return AppStorage.getObject<SchedulePageData>(StorageKeys.SCHEDULE_DATA);
+  },
+
+  saveScheduleData: (data: SchedulePageData): void => {
+    if (!data) return;
+    AppStorage.setObject(StorageKeys.SCHEDULE_DATA, data);
+  },
+
+  // ----------------------------------------------------
+  // Sync Bridge & Deletion Tombstones
+  // ----------------------------------------------------
+  recordSyncDeletions: (
+    items: { type: string; key: string; deletedAt?: number }[],
+  ): void => {
+    if (!Array.isArray(items) || items.length === 0) return;
+    try {
+      const now = Date.now();
+      const existing =
+        AppStorage.getObject<{ type: string; key: string; deletedAt: number }[]>(
+          StorageKeys.SYNC_PENDING_DELETIONS,
+        ) || [];
+
+      const map = new Map<string, { type: string; key: string; deletedAt: number }>();
+      for (const d of existing) {
+        map.set(`${d.type}:${d.key}`, d);
+      }
+      for (const item of items) {
+        if (!item?.type || !item?.key) continue;
+        map.set(`${item.type}:${item.key}`, {
+          type: item.type,
+          key: item.key,
+          deletedAt: item.deletedAt || now,
+        });
+      }
+      const updated = Array.from(map.values()).slice(-200);
+      AppStorage.setObject(StorageKeys.SYNC_PENDING_DELETIONS, updated);
+      AppStorage.recordKnownTombstones(items);
+
+      const pendingMutations =
+        AppStorage.getObject<Record<string, any>>(StorageKeys.SYNC_PENDING_MUTATIONS);
+      if (pendingMutations && typeof pendingMutations === 'object') {
+        let mutModified = false;
+        for (const item of items) {
+          if (item.type === 'favorite' && Array.isArray(pendingMutations.favorites)) {
+            const before = pendingMutations.favorites.length;
+            pendingMutations.favorites = pendingMutations.favorites.filter(
+              (f: any) => f.id !== item.key,
+            );
+            if (pendingMutations.favorites.length !== before) mutModified = true;
+          } else if (
+            item.type === 'continue_watching' &&
+            Array.isArray(pendingMutations.continueWatching)
+          ) {
+            const before = pendingMutations.continueWatching.length;
+            pendingMutations.continueWatching = pendingMutations.continueWatching.filter(
+              (c: any) => c.animeId !== item.key,
+            );
+            if (pendingMutations.continueWatching.length !== before) mutModified = true;
+          } else if (item.type === 'watch_history' || item.type === 'watch_progress') {
+            const [animeId, epStr] = item.key.split(':');
+            const epNum = epStr ? parseInt(epStr, 10) : undefined;
+            const targetProp = item.type === 'watch_history' ? 'watchHistory' : 'watchProgress';
+            if (Array.isArray(pendingMutations[targetProp])) {
+              const before = pendingMutations[targetProp].length;
+              pendingMutations[targetProp] = pendingMutations[targetProp].filter(
+                (p: any) => !(p.animeId === animeId && (epNum === undefined || p.episodeNumber === epNum)),
+              );
+              if (pendingMutations[targetProp].length !== before) mutModified = true;
+            }
+          } else if (
+            item.type === 'search_history' &&
+            Array.isArray(pendingMutations.searchHistory)
+          ) {
+            const before = pendingMutations.searchHistory.length;
+            pendingMutations.searchHistory = pendingMutations.searchHistory.filter(
+              (s: any) => (s.query || '').toLowerCase() !== item.key.toLowerCase(),
+            );
+            if (pendingMutations.searchHistory.length !== before) mutModified = true;
+          } else if (item.type === 'mal_auth' && pendingMutations.malAuth !== undefined) {
+            const delTime = item.deletedAt || now;
+            if (delTime >= (pendingMutations.malAuth?.updatedAt || 0)) {
+              delete pendingMutations.malAuth;
+              mutModified = true;
+            }
+          }
+        }
+        if (mutModified) {
+          AppStorage.setObject(StorageKeys.SYNC_PENDING_MUTATIONS, pendingMutations);
+        }
+      }
+
+      for (const item of items) {
+        if (item?.type) notifyMutationListeners(item.type, item.key);
+      }
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  recordSyncDeletion: (type: string, key: string, deletedAt = Date.now()): void => {
+    if (!type || !key) return;
+    AppStorage.recordSyncDeletions([{ type, key, deletedAt }]);
+  },
+
+  getPendingSyncDeletions: (): { type: string; key: string; deletedAt?: number }[] => {
+    const data = AppStorage.getObject<{ type: string; key: string; deletedAt?: number }[]>(
+      StorageKeys.SYNC_PENDING_DELETIONS,
+    );
+    return Array.isArray(data) ? data : [];
+  },
+
+  clearPendingSyncDeletions: (): void => {
+    AppStorage.remove(StorageKeys.SYNC_PENDING_DELETIONS);
+  },
+
+  removePendingSyncDeletions: (
+    processedDeletions: { type: string; key: string; deletedAt?: number }[],
+  ): void => {
+    if (!Array.isArray(processedDeletions) || processedDeletions.length === 0) return;
+    try {
+      const current = AppStorage.getPendingSyncDeletions();
+      if (current.length === 0) return;
+
+      const isMalAuthVariantKey = (k: string): boolean => {
+        const lower = (k || '').trim().toLowerCase();
+        return lower === 'default' || lower === 'malauth';
+      };
+
+      const remaining = current.filter((d) => {
+        const matched = processedDeletions.find((p) => {
+          if (p.type !== d.type) return false;
+          if (d.type === 'mal_auth' && isMalAuthVariantKey(d.key) && isMalAuthVariantKey(p.key)) {
+            return true;
+          }
+          return p.key === d.key;
+        });
+        if (!matched) return true;
+        if (typeof matched.deletedAt === 'number' && typeof d.deletedAt === 'number') {
+          return d.deletedAt > matched.deletedAt;
+        }
+        return false;
+      });
+
+      if (remaining.length === 0) {
+        AppStorage.remove(StorageKeys.SYNC_PENDING_DELETIONS);
+      } else {
+        AppStorage.setObject(StorageKeys.SYNC_PENDING_DELETIONS, remaining);
+      }
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  getKnownTombstones: (): { type: string; key: string; deletedAt: number }[] => {
+    const data = AppStorage.getObject<{ type: string; key: string; deletedAt: number }[]>(
+      StorageKeys.SYNC_KNOWN_TOMBSTONES,
+    );
+    return Array.isArray(data) ? data : [];
+  },
+
+  recordKnownTombstones: (
+    tombstones: { type: string; key: string; deletedAt?: number }[],
+  ): void => {
+    if (!Array.isArray(tombstones) || tombstones.length === 0) return;
+    try {
+      const current = AppStorage.getKnownTombstones();
+      const tombMap = new Map<string, number>();
+      for (const t of current) {
+        if (t?.type && t?.key) {
+          tombMap.set(`${t.type}:${t.key.toLowerCase()}`, t.deletedAt);
+        }
+      }
+      for (const t of tombstones) {
+        if (!t?.type || !t?.key) continue;
+        const time = t.deletedAt || Date.now();
+        const k = `${t.type}:${t.key.toLowerCase()}`;
+        const existing = tombMap.get(k);
+        tombMap.set(k, Math.max(existing || 0, time));
+      }
+      const updated = Array.from(tombMap.entries())
+        .map(([compoundKey, deletedAt]) => {
+          const colonIdx = compoundKey.indexOf(':');
+          return {
+            type: compoundKey.slice(0, colonIdx),
+            key: compoundKey.slice(colonIdx + 1),
+            deletedAt,
+          };
+        })
+        .sort((a, b) => b.deletedAt - a.deletedAt)
+        .slice(0, 500);
+
+      AppStorage.setObject(StorageKeys.SYNC_KNOWN_TOMBSTONES, updated);
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  removeKnownTombstone: (type: string, key: string): void => {
+    if (!type || !key) return;
+    try {
+      const current = AppStorage.getKnownTombstones();
+      if (current.length === 0) return;
+      const target = `${type}:${key.toLowerCase()}`;
+      const filtered = current.filter((t) => `${t.type}:${t.key.toLowerCase()}` !== target);
+      if (filtered.length === 0) {
+        AppStorage.remove(StorageKeys.SYNC_KNOWN_TOMBSTONES);
+      } else if (filtered.length !== current.length) {
+        AppStorage.setObject(StorageKeys.SYNC_KNOWN_TOMBSTONES, filtered);
+      }
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  clearKnownTombstones: (): void => {
+    AppStorage.remove(StorageKeys.SYNC_KNOWN_TOMBSTONES);
+  },
+
+  prunePendingMutationsAgainstTombstones: (
+    tombstones: { type: string; key: string; deletedAt?: number }[],
+  ): void => {
+    if (!Array.isArray(tombstones) || tombstones.length === 0) return;
+    try {
+      const current = AppStorage.getPendingSyncMutations();
+      if (Object.keys(current).length === 0) return;
+      const tombMap = new Map<string, number>();
+      for (const t of tombstones) {
+        if (t?.type && t?.key) {
+          tombMap.set(`${t.type}:${t.key.toLowerCase()}`, t.deletedAt || Date.now());
+        }
+      }
+
+      let changed = false;
+      if (Array.isArray(current.favorites)) {
+        const filtered = current.favorites.filter((f: any) => {
+          const t = tombMap.get(`favorite:${String(f.id).toLowerCase()}`);
+          return t === undefined || (f.updatedAt || 0) > t;
+        });
+        if (filtered.length !== current.favorites.length) {
+          changed = true;
+          if (filtered.length > 0) current.favorites = filtered;
+          else delete current.favorites;
+        }
+      }
+
+      if (Array.isArray(current.continueWatching)) {
+        const filtered = current.continueWatching.filter((c: any) => {
+          const t = tombMap.get(`continue_watching:${String(c.animeId).toLowerCase()}`);
+          return t === undefined || (c.updatedAt || 0) > t;
+        });
+        if (filtered.length !== current.continueWatching.length) {
+          changed = true;
+          if (filtered.length > 0) current.continueWatching = filtered;
+          else delete current.continueWatching;
+        }
+      }
+
+      if (Array.isArray(current.watchHistory)) {
+        const filtered = current.watchHistory.filter((h: any) => {
+          const t = tombMap.get(
+            `watch_history:${String(h.animeId).toLowerCase()}:${h.episodeNumber}`,
+          );
+          return t === undefined || (h.updatedAt || 0) > t;
+        });
+        if (filtered.length !== current.watchHistory.length) {
+          changed = true;
+          if (filtered.length > 0) current.watchHistory = filtered;
+          else delete current.watchHistory;
+        }
+      }
+
+      if (Array.isArray(current.watchProgress)) {
+        const filtered = current.watchProgress.filter((p: any) => {
+          const t = tombMap.get(
+            `watch_progress:${String(p.animeId).toLowerCase()}:${p.episodeNumber}`,
+          );
+          return t === undefined || (p.updatedAt || 0) > t;
+        });
+        if (filtered.length !== current.watchProgress.length) {
+          changed = true;
+          if (filtered.length > 0) current.watchProgress = filtered;
+          else delete current.watchProgress;
+        }
+      }
+
+      if (Array.isArray(current.searchHistory)) {
+        const filtered = current.searchHistory.filter((s: any) => {
+          const q = (s.query || '').trim().toLowerCase();
+          const t = tombMap.get(`search_history:${q}`);
+          return t === undefined || (s.timestamp || 0) > t;
+        });
+        if (filtered.length !== current.searchHistory.length) {
+          changed = true;
+          if (filtered.length > 0) current.searchHistory = filtered;
+          else delete current.searchHistory;
+        }
+      }
+
+      if (current.malAuth && typeof current.malAuth === 'object') {
+        const malTombs = [
+          tombMap.get('mal_auth:default'),
+          tombMap.get('mal_auth:malauth'),
+        ].filter((val): val is number => typeof val === 'number');
+        const t = malTombs.length > 0 ? Math.max(...malTombs) : undefined;
+        if (t !== undefined && (current.malAuth.updatedAt || 0) <= t) {
+          delete current.malAuth;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        if (Object.keys(current).length === 0) {
+          AppStorage.remove(StorageKeys.SYNC_PENDING_MUTATIONS);
+        } else {
+          AppStorage.setObject(StorageKeys.SYNC_PENDING_MUTATIONS, current);
+        }
+      }
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  getProfileLastSyncTimestamp: (profileId: string): number => {
+    if (!profileId) return AppStorage.getNumber(StorageKeys.SYNC_LAST_TIMESTAMP) || 0;
+    const profileSpecific = AppStorage.getNumber(`sync.last_timestamp.${profileId}`);
+    if (typeof profileSpecific === 'number' && profileSpecific >= 0) {
+      return profileSpecific;
+    }
+    return 0;
+  },
+
+  setProfileLastSyncTimestamp: (profileId: string, timestamp: number): void => {
+    if (profileId) {
+      AppStorage.setNumber(`sync.last_timestamp.${profileId}`, timestamp);
+    }
+    AppStorage.setNumber(StorageKeys.SYNC_LAST_TIMESTAMP, timestamp);
+  },
+
+  clearProfileLastSyncTimestamp: (profileId?: string): void => {
+    if (profileId) {
+      AppStorage.remove(`sync.last_timestamp.${profileId}`);
+    } else {
+      AppStorage.remove(StorageKeys.SYNC_LAST_TIMESTAMP);
+    }
+    AppStorage.setNumber(StorageKeys.SYNC_LAST_TIMESTAMP, 0);
+  },
+
+  recordSyncMutation: (
+    type:
+      | 'favorites'
+      | 'continueWatching'
+      | 'watchHistory'
+      | 'watchProgress'
+      | 'searchHistory'
+      | 'sharedSettings'
+      | 'malAuth',
+    item: any,
+  ): void => {
+    if (!type || !item) return;
+    try {
+      let tombType: string | null = null;
+      let tombKey: string | null = null;
+      if (type === 'favorites') {
+        tombType = 'favorite';
+        tombKey = String(item.id);
+      } else if (type === 'continueWatching') {
+        tombType = 'continue_watching';
+        tombKey = String(item.animeId);
+      } else if (type === 'watchHistory') {
+        tombType = 'watch_history';
+        tombKey = `${item.animeId}:${item.episodeNumber}`;
+      } else if (type === 'watchProgress') {
+        tombType = 'watch_progress';
+        tombKey = `${item.animeId}:${item.episodeNumber}`;
+      } else if (type === 'searchHistory') {
+        tombType = 'search_history';
+        tombKey = (item.query || '').trim();
+      } else if (type === 'malAuth') {
+        tombType = 'mal_auth';
+        tombKey = 'default';
+      }
+
+      if (tombType && tombKey) {
+        const hasExplicitTime =
+          typeof item.updatedAt === 'number' || typeof item.timestamp === 'number';
+        const itemTime =
+          typeof item.updatedAt === 'number'
+            ? item.updatedAt
+            : typeof item.timestamp === 'number'
+              ? item.timestamp
+              : Date.now();
+        const isMatchingTombKey = (typeCandidate: string, keyCandidate: string): boolean => {
+          if (typeCandidate !== tombType) return false;
+          const lowerCandidate = (keyCandidate || '').trim().toLowerCase();
+          if (tombType === 'mal_auth') {
+            return lowerCandidate === 'default' || lowerCandidate === 'malauth';
+          }
+          return lowerCandidate === tombKey!.toLowerCase();
+        };
+
+        const knownTombs = AppStorage.getKnownTombstones();
+        const matchingTombs = knownTombs.filter((t) => isMatchingTombKey(t.type, t.key));
+        const maxTombDeletedAt =
+          matchingTombs.length > 0
+            ? Math.max(...matchingTombs.map((t) => t.deletedAt || 0))
+            : undefined;
+
+        if (maxTombDeletedAt !== undefined && hasExplicitTime && itemTime <= maxTombDeletedAt) {
+          return;
+        }
+
+        if (matchingTombs.length > 0) {
+          if (tombType === 'mal_auth') {
+            AppStorage.removeKnownTombstone('mal_auth', 'default');
+            AppStorage.removeKnownTombstone('mal_auth', 'malAuth');
+          } else {
+            AppStorage.removeKnownTombstone(tombType, tombKey);
+          }
+        }
+
+        const existingDeletions = AppStorage.getObject<
+          { type: string; key: string; deletedAt: number }[]
+        >(StorageKeys.SYNC_PENDING_DELETIONS);
+        if (Array.isArray(existingDeletions) && existingDeletions.length > 0) {
+          const filteredTombstones = existingDeletions.filter(
+            (d) => !isMatchingTombKey(d.type, d.key),
+          );
+          if (filteredTombstones.length !== existingDeletions.length) {
+            AppStorage.setObject(StorageKeys.SYNC_PENDING_DELETIONS, filteredTombstones);
+          }
+        }
+      }
+
+      const pending =
+        AppStorage.getObject<Record<string, any>>(StorageKeys.SYNC_PENDING_MUTATIONS) || {};
+      if (type === 'sharedSettings') {
+        pending.sharedSettings = { ...(pending.sharedSettings || {}), ...item };
+      } else if (type === 'malAuth') {
+        pending.malAuth = item;
+      } else {
+        const list = Array.isArray(pending[type]) ? [...pending[type]] : [];
+        if (type === 'favorites') {
+          const idx = list.findIndex((x) => x.id === item.id);
+          if (idx >= 0) list[idx] = item;
+          else list.push(item);
+        } else if (type === 'continueWatching') {
+          const idx = list.findIndex((x) => x.animeId === item.animeId);
+          if (idx >= 0) list[idx] = item;
+          else list.push(item);
+        } else if (type === 'watchHistory' || type === 'watchProgress') {
+          const idx = list.findIndex(
+            (x) => x.animeId === item.animeId && x.episodeNumber === item.episodeNumber,
+          );
+          if (idx >= 0) list[idx] = item;
+          else list.push(item);
+        } else if (type === 'searchHistory') {
+          const idx = list.findIndex(
+            (x) => (x.query || '').toLowerCase() === (item.query || '').toLowerCase(),
+          );
+          if (idx >= 0) list[idx] = item;
+          else list.push(item);
+        }
+        pending[type] = list.slice(-100);
+      }
+      AppStorage.setObject(StorageKeys.SYNC_PENDING_MUTATIONS, pending);
+      notifyMutationListeners(type);
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  getPendingSyncMutations: (): Record<string, any> => {
+    const data = AppStorage.getObject<Record<string, any>>(StorageKeys.SYNC_PENDING_MUTATIONS);
+    return data && typeof data === 'object' ? data : {};
+  },
+
+  clearPendingSyncMutations: (): void => {
+    AppStorage.remove(StorageKeys.SYNC_PENDING_MUTATIONS);
+  },
+
+  removePendingSyncMutations: (processed: Record<string, any>): void => {
+    if (!processed || typeof processed !== 'object') return;
+    try {
+      const current = AppStorage.getPendingSyncMutations();
+      if (Object.keys(current).length === 0) return;
+
+      if (Array.isArray(processed.favorites) && Array.isArray(current.favorites)) {
+        const procMap = new Map(processed.favorites.map((f: any) => [f.id, f.updatedAt || 0]));
+        current.favorites = current.favorites.filter((f: any) => {
+          const procTime = procMap.get(f.id);
+          return procTime === undefined || (f.updatedAt || 0) > procTime;
+        });
+        if (current.favorites.length === 0) delete current.favorites;
+      }
+
+      if (Array.isArray(processed.continueWatching) && Array.isArray(current.continueWatching)) {
+        const procMap = new Map(
+          processed.continueWatching.map((c: any) => [c.animeId, c.updatedAt || 0]),
+        );
+        current.continueWatching = current.continueWatching.filter((c: any) => {
+          const procTime = procMap.get(c.animeId);
+          return procTime === undefined || (c.updatedAt || 0) > procTime;
+        });
+        if (current.continueWatching.length === 0) delete current.continueWatching;
+      }
+
+      if (Array.isArray(processed.watchHistory) && Array.isArray(current.watchHistory)) {
+        const procMap = new Map(
+          processed.watchHistory.map((h: any) => [
+            `${h.animeId}:${h.episodeNumber}`,
+            h.updatedAt || 0,
+          ]),
+        );
+        current.watchHistory = current.watchHistory.filter((h: any) => {
+          const procTime = procMap.get(`${h.animeId}:${h.episodeNumber}`);
+          return procTime === undefined || (h.updatedAt || 0) > procTime;
+        });
+        if (current.watchHistory.length === 0) delete current.watchHistory;
+      }
+
+      if (Array.isArray(processed.watchProgress) && Array.isArray(current.watchProgress)) {
+        const procMap = new Map(
+          processed.watchProgress.map((p: any) => [
+            `${p.animeId}:${p.episodeNumber}`,
+            p.updatedAt || 0,
+          ]),
+        );
+        current.watchProgress = current.watchProgress.filter((p: any) => {
+          const procTime = procMap.get(`${p.animeId}:${p.episodeNumber}`);
+          return procTime === undefined || (p.updatedAt || 0) > procTime;
+        });
+        if (current.watchProgress.length === 0) delete current.watchProgress;
+      }
+
+      if (Array.isArray(processed.searchHistory) && Array.isArray(current.searchHistory)) {
+        const procSet = new Set(
+          processed.searchHistory.map((s: any) => (s.query || '').toLowerCase()),
+        );
+        current.searchHistory = current.searchHistory.filter(
+          (s: any) => !procSet.has((s.query || '').toLowerCase()),
+        );
+        if (current.searchHistory.length === 0) delete current.searchHistory;
+      }
+
+      if (processed.sharedSettings && current.sharedSettings) {
+        for (const k of Object.keys(processed.sharedSettings)) {
+          delete current.sharedSettings[k];
+        }
+        if (Object.keys(current.sharedSettings).length === 0) {
+          delete current.sharedSettings;
+        }
+      }
+
+      if (processed.malAuth && current.malAuth) {
+        if ((current.malAuth.updatedAt || 0) <= (processed.malAuth.updatedAt || 0)) {
+          delete current.malAuth;
+        }
+      }
+
+      if (Object.keys(current).length === 0) {
+        AppStorage.remove(StorageKeys.SYNC_PENDING_MUTATIONS);
+      } else {
+        AppStorage.setObject(StorageKeys.SYNC_PENDING_MUTATIONS, current);
+      }
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  getAllWatchProgress: (): WatchProgressItem[] => {
+    const allKeys = storage.getAllKeys();
+    const items: WatchProgressItem[] = [];
+    for (const key of allKeys) {
+      if (key.startsWith(StorageKeys.WATCH_PROGRESS_PREFIX)) {
+        const item = AppStorage.getObject<WatchProgressItem>(key);
+        if (item && item.animeId) {
+          items.push(item);
+        }
+      }
+    }
+    return items;
+  },
+
+  // ----------------------------------------------------
+  // MAL Profile Scoping & Watched Highwater
+  // ----------------------------------------------------
+  getActiveMalScopeId: (): string => {
+    const token = AppStorage.getString(StorageKeys.SYNC_DEVICE_TOKEN)?.trim();
+    const serverUrl = (
+      AppStorage.getString(StorageKeys.SYNC_SERVER_URL) ||
+      AppStorage.getString('sync.server_url_backup')
+    )?.trim();
+    const profileId = AppStorage.getString(StorageKeys.SYNC_PROFILE_ID)?.trim();
+    if (token && serverUrl && profileId) {
+      return profileId;
+    }
+    return 'local';
+  },
+
+  getMalScopedStorageKey: (baseKey: string, scopeId?: string): string => {
+    const resolvedScope = (scopeId ?? AppStorage.getActiveMalScopeId()).trim() || 'local';
+    if (resolvedScope === 'local') {
+      return baseKey;
+    }
+    return `${baseKey}.p.${resolvedScope}`;
+  },
+
+  getSyncServerSupportsMalAuth: (serverUrl?: string): boolean => {
+    const normalized = (
+      serverUrl ||
+      AppStorage.getString(StorageKeys.SYNC_SERVER_URL) ||
+      AppStorage.getString('sync.server_url_backup') ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (!normalized) return false;
+    const raw = AppStorage.getObject<Record<string, boolean>>(
+      StorageKeys.SYNC_SERVER_SUPPORTS_MAL_AUTH,
+    );
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return Boolean(raw[normalized]);
+    }
+    return false;
+  },
+
+  setSyncServerSupportsMalAuth: (supported: boolean, serverUrl?: string): void => {
+    const normalized = (
+      serverUrl ||
+      AppStorage.getString(StorageKeys.SYNC_SERVER_URL) ||
+      AppStorage.getString('sync.server_url_backup') ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (!normalized) return;
+    const raw = AppStorage.getObject<Record<string, boolean>>(
+      StorageKeys.SYNC_SERVER_SUPPORTS_MAL_AUTH,
+    );
+    const next = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+    if (next[normalized] === supported) return;
+    next[normalized] = supported;
+    AppStorage.setObject(StorageKeys.SYNC_SERVER_SUPPORTS_MAL_AUTH, next);
+  },
+
+  getMalWatchedHighwater: (scopeId?: string): Record<string, number> => {
+    const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_WATCHED_HIGHWATER, scopeId);
+    const raw = AppStorage.getObject<Record<string, unknown>>(key);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return {};
+    }
+    const clean: Record<string, number> = {};
+    for (const [animeId, val] of Object.entries(raw)) {
+      if (animeId && typeof val === 'number' && Number.isInteger(val) && val > 0) {
+        clean[animeId] = val;
+      }
+    }
+    return clean;
+  },
+
+  getMalWatchedHighwaterForAnime: (animeId: string, scopeId?: string): number => {
+    if (!animeId) return 0;
+    const map = AppStorage.getMalWatchedHighwater(scopeId);
+    return map[animeId] || 0;
+  },
+
+  recordMalWatchedHighwater: (animeId: string, episodeNumber: number, scopeId?: string): void => {
+    if (!animeId || !Number.isInteger(episodeNumber) || episodeNumber <= 0) return;
+    const current = AppStorage.getMalWatchedHighwater(scopeId);
+    const prev = current[animeId] || 0;
+    if (episodeNumber > prev) {
+      current[animeId] = episodeNumber;
+      const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_WATCHED_HIGHWATER, scopeId);
+      AppStorage.setObject(key, current);
+    }
+  },
+
+  clearMalWatchedHighwater: (scopeId?: string): void => {
+    const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_WATCHED_HIGHWATER, scopeId);
+    AppStorage.remove(key);
+  },
+
   clearCache: (): void => {
     const allKeys = storage.getAllKeys();
     for (const key of allKeys) {
@@ -772,10 +2319,17 @@ export const AppStorage = {
         key.startsWith('cache.') ||
         key.startsWith('scraper.') ||
         key.startsWith(StorageKeys.KITSU_ANIME_MAPPING_PREFIX) ||
-        key.startsWith(StorageKeys.KITSU_EPISODES_PREFIX)
+        key.startsWith(StorageKeys.KITSU_EPISODES_PREFIX) ||
+        key.startsWith(StorageKeys.TMDB_BACKDROP_PREFIX)
       ) {
         storage.remove(key);
       }
     }
   },
 };
+
+export {
+  FOUR_HOURS_MS,
+  syncCaughtUpWithHomeList,
+  syncCaughtUpWithRemote,
+} from './continue-watching-sync';

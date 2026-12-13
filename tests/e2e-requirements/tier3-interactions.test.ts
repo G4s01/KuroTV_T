@@ -206,7 +206,8 @@ describe('Tier 3: Cross-Feature Interactions', () => {
     const favContent = fs.readFileSync(favoritesPath, 'utf8');
 
     assert.ok(
-      favContent.includes("onSelect={() => router.push('/')}"),
+      favContent.includes('<TVEmptyState') &&
+        favContent.includes("onAction={() => router.push('/')}"),
       "Favorites empty CTA must route to '/'",
     );
     assert.ok(

@@ -21,6 +21,97 @@ const SERVER_NAMES: Record<string, string> = {
   "25": "Streamlare",
 };
 
+const TRAILER_ATTRS = [
+  "data-video",
+  "data-trailer",
+  "data-youtube",
+  "data-src",
+  "href",
+] as const;
+
+/**
+ * Normalizes a raw trailer/embed URL to a canonical HTTPS URL when possible.
+ * Rejects empty strings, hash placeholders (`#`), and `javascript:` URIs.
+ */
+export function normalizeTrailerUrl(raw: string | undefined | null): string | undefined {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || trimmed.startsWith("#") || /^javascript:/i.test(trimmed)) {
+    return undefined;
+  }
+
+  let candidate = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  if (/^(?:www\.|m\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+
+  const embedMatch = candidate.match(
+    /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\/([a-zA-Z0-9_-]+)/i,
+  );
+  if (embedMatch?.[1]) {
+    return `https://www.youtube.com/watch?v=${embedMatch[1]}`;
+  }
+
+  if (!/^https?:\/\//i.test(candidate)) {
+    return undefined;
+  }
+
+  return candidate;
+}
+
+/**
+ * Extracts a validated trailer URL from detail page DOM nodes or Server 4 (YouTube).
+ */
+function extractTrailerUrl(
+  $: cheerio.CheerioAPI,
+  servers: VideoServer[],
+): string | undefined {
+  const iframeEls = $(
+    '.trailer iframe, #trailer iframe, .modal-trailer iframe, iframe[src*="youtube"], iframe[data-src*="youtube"], iframe[src*="youtu.be"], iframe[data-src*="youtu.be"]',
+  );
+  for (let i = 0; i < iframeEls.length; i++) {
+    const el = $(iframeEls[i]);
+    const normalized =
+      normalizeTrailerUrl(el.attr("src")) ?? normalizeTrailerUrl(el.attr("data-src"));
+    if (normalized) return normalized;
+  }
+
+  const triggerEls = $(
+    'a.trailer, a[href*="youtube.com"], a[href*="youtu.be"], .trailer a, [data-trailer], [data-youtube], [data-video*="youtube"], [data-video*="youtu.be"]',
+  );
+  for (let i = 0; i < triggerEls.length; i++) {
+    const el = $(triggerEls[i]);
+    for (const attr of TRAILER_ATTRS) {
+      const normalized = normalizeTrailerUrl(el.attr(attr));
+      if (normalized) return normalized;
+    }
+  }
+
+  const youtubeServer = servers.find((s) => s.id === "4" || /youtube/i.test(s.name));
+  if (youtubeServer?.episodes) {
+    for (const ep of youtubeServer.episodes) {
+      const candidate =
+        normalizeTrailerUrl(ep.videoUrl) ??
+        (ep.referer && /youtube\.com|youtu\.be/i.test(ep.referer)
+          ? normalizeTrailerUrl(ep.referer)
+          : undefined);
+      if (candidate) return candidate;
+    }
+  }
+
+  const server4Links = $('div.server[data-name="4"] a, .server[data-id="4"] a');
+  for (let i = 0; i < server4Links.length; i++) {
+    const el = $(server4Links[i]);
+    for (const attr of TRAILER_ATTRS) {
+      const candidate = normalizeTrailerUrl(el.attr(attr));
+      if (candidate && /youtube\.com|youtu\.be/i.test(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return undefined;
+}
+
 export function parseDetailPage(
   html: string,
   pageUrl: string,
@@ -111,8 +202,8 @@ export function parseDetailPage(
     });
   }
 
-  // Fallback: index-based mapping matching the Dart scraper if DT didn't populate category
-  if (!category && ddElements.length > 0) {
+  // Fallback: index-based mapping matching the Dart scraper if no DT elements were found
+  if (dtElements.length === 0 && ddElements.length > 0) {
     category = sanitizeText(ddElements.eq(0).text());
     audio = sanitizeText(ddElements.eq(1).text());
     releaseDate = sanitizeText(ddElements.eq(2).text());
@@ -189,9 +280,32 @@ export function parseDetailPage(
       }
     : undefined;
 
+  // Parse total episodes before episodes loop so `isFinal` is never marked true on ongoing '?' series
+  let totalEpisodes: number | string | undefined = undefined;
+  if (totalEpisodesStr) {
+    const clean = totalEpisodesStr.trim();
+    if (clean.includes("/")) {
+      const parts = clean.split("/").map((p) => p.trim());
+      if (parts.length >= 2) {
+        const totalPart = parts[1];
+        if (totalPart && totalPart.includes("?")) {
+          totalEpisodes = totalPart;
+        } else {
+          const num = parseInt(totalPart, 10);
+          totalEpisodes = !isNaN(num) ? num : undefined;
+        }
+      }
+    } else if (clean.includes("?")) {
+      totalEpisodes = clean;
+    } else {
+      const num = parseInt(clean, 10);
+      totalEpisodes = !isNaN(num) ? num : undefined;
+    }
+  }
+
   // 9. Servers and Episode List
   const servers: VideoServer[] = [];
-  const totalEpCount = parseInt(totalEpisodesStr, 10);
+  const totalEpCount = typeof totalEpisodes === "number" ? totalEpisodes : NaN;
 
   const serverContainers = $("div.server");
 
@@ -206,9 +320,13 @@ export function parseDetailPage(
     const serverEpisodes: Episode[] = [];
 
     $server.find("a").each((i, epEl) => {
+      const attribs = (epEl as any).attribs || {};
       const $ep = $(epEl);
       const epTitle = sanitizeText($ep.text());
       const epAttrNum =
+        attribs["data-episode-num"] ||
+        attribs["data-episode"] ||
+        attribs["data-num"] ||
         $ep.attr("data-episode-num") ||
         $ep.attr("data-episode") ||
         $ep.attr("data-num");
@@ -218,9 +336,9 @@ export function parseDetailPage(
         epNumber = match ? parseInt(match[0], 10) : i + 1;
       }
 
-      const dataId = $ep.attr("data-id") || "";
-      const commentEpId = $ep.attr("data-episode-id") || "";
-      const epHref = $ep.attr("href") || "";
+      const dataId = attribs["data-id"] || $ep.attr("data-id") || "";
+      const commentEpId = attribs["data-episode-id"] || $ep.attr("data-episode-id") || "";
+      const epHref = attribs["href"] || $ep.attr("href") || "";
       const epReferer = resolveUrl(epHref, baseUrl);
       const isFinal = !isNaN(totalEpCount) && totalEpCount === epNumber;
 
@@ -261,29 +379,36 @@ export function parseDetailPage(
     return 0;
   });
 
-  // Build unified primary episode list:
-  // Server 9 episodes take precedence, with servers array populated with all available servers for each episode
+  // Build unified primary episode list in O(E * S) using Map lookup
+  // Pre-index servers by episode number to eliminate O(E^2 * S) nested iterations on long series
+  const episodeServersMap = new Map<number, VideoServer[]>();
+  for (const s of servers) {
+    if (!s.episodes) continue;
+    for (const ep of s.episodes) {
+      let list = episodeServersMap.get(ep.number);
+      if (!list) {
+        list = [];
+        episodeServersMap.set(ep.number, list);
+      }
+      list.push({
+        id: s.id,
+        name: s.name,
+        canDownload: s.canDownload,
+        dataId: ep.dataId,
+        referer: ep.referer,
+      });
+    }
+  }
+
   const primaryServer = servers.find((s) => s.id === "9") || servers[0];
   const primaryEpisodes: Episode[] = [];
 
   if (primaryServer && primaryServer.episodes) {
     for (const ep of primaryServer.episodes) {
-      const allEpServers: VideoServer[] = [];
-      for (const s of servers) {
-        const matchingEp = s.episodes?.find((e) => e.number === ep.number);
-        if (matchingEp) {
-          allEpServers.push({
-            id: s.id,
-            name: s.name,
-            canDownload: s.canDownload,
-            dataId: matchingEp.dataId,
-            referer: matchingEp.referer,
-          });
-        }
-      }
+      const allEpServers = episodeServersMap.get(ep.number);
       primaryEpisodes.push({
         ...ep,
-        servers: allEpServers.length > 0 ? allEpServers : ep.servers,
+        servers: allEpServers && allEpServers.length > 0 ? allEpServers : ep.servers,
       });
     }
   }
@@ -324,8 +449,7 @@ export function parseDetailPage(
     releaseYear = parseInt(yearMatch[1], 10);
   }
 
-  // Parse total episodes
-  const totalEpisodes = !isNaN(totalEpCount) ? totalEpCount : undefined;
+  const trailerUrl = extractTrailerUrl($, servers);
 
   return {
     id: animeId,
@@ -350,6 +474,8 @@ export function parseDetailPage(
     views: views || undefined,
     totalEpisodes,
     nextEpisode,
+    trailer: trailerUrl,
+    trailerUrl,
     anilistId,
     anilistLink: anilistHref,
     malId,

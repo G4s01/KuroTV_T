@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Platform } from 'react-native';
+import { Platform, NativeModules } from 'react-native';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
@@ -10,9 +10,12 @@ import type {
   DownloadProgress,
   DownloadProgressCallback,
   UpdateCheckResult,
+  SelectedApk,
+  ManifestApkEntry,
 } from './types';
 
-export const DEFAULT_MANIFEST_URL = 'https://r2.kurotv.app/manifest.json';
+export const DEFAULT_MANIFEST_URL = 'https://kuro-tv.g4s01.workers.dev/tv/manifest.json';
+export const DEFAULT_OTA_TOKEN = '';
 
 /**
  * Compare two pre-release segments according to SemVer 2.0.0 specification:
@@ -144,10 +147,52 @@ export function validateManifest(data: unknown): UpdateManifest | null {
     return null;
   }
 
+  let apks: Record<string, ManifestApkEntry | string> | undefined = undefined;
+  if (raw.apks && typeof raw.apks === 'object' && !Array.isArray(raw.apks)) {
+    const sanitizedApks: Record<string, ManifestApkEntry | string> = {};
+    for (const [key, val] of Object.entries(raw.apks as Record<string, unknown>)) {
+      if (!val) continue;
+      const normalizedKey = key.trim().toLowerCase();
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (
+          trimmed.startsWith('http://') ||
+          trimmed.startsWith('https://') ||
+          trimmed.startsWith('file://')
+        ) {
+          sanitizedApks[normalizedKey] = trimmed;
+        }
+      } else if (typeof val === 'object' && val !== null) {
+        const entryObj = val as Record<string, unknown>;
+        if (typeof entryObj.url === 'string') {
+          const trimmedUrl = entryObj.url.trim();
+          if (
+            trimmedUrl.startsWith('http://') ||
+            trimmedUrl.startsWith('https://') ||
+            trimmedUrl.startsWith('file://')
+          ) {
+            sanitizedApks[normalizedKey] = {
+              url: trimmedUrl,
+              sha256: typeof entryObj.sha256 === 'string' ? entryObj.sha256.trim() : undefined,
+              size:
+                typeof entryObj.size === 'number' && entryObj.size > 0
+                  ? entryObj.size
+                  : undefined,
+            };
+          }
+        }
+      }
+    }
+    if (Object.keys(sanitizedApks).length > 0) {
+      apks = sanitizedApks;
+    }
+  }
+
   return {
     version: raw.version.trim(),
     versionCode,
     apkUrl,
+    apks,
     releaseNotes: typeof raw.releaseNotes === 'string' ? raw.releaseNotes.trim() : '',
     sha256: typeof raw.sha256 === 'string' ? raw.sha256.trim() : '',
     mandatory: Boolean(raw.mandatory),
@@ -156,6 +201,164 @@ export function validateManifest(data: unknown): UpdateManifest | null {
         ? raw.publishedAt.trim()
         : new Date().toISOString(),
   };
+}
+
+/**
+ * Detect CPU architectures supported by the current device in preference order.
+ * - Primary: Native KuroDeviceModule exposing Build.SUPPORTED_ABIS
+ * - Secondary: Platform.constants (supportedAbis, SUPPORTED_ABIS, or architecture heuristics)
+ * - Fallback: process.env.TEST_DEVICE_ABI for testing or empty list (falls back to universal)
+ */
+export function getDeviceSupportedAbis(): string[] {
+  // 1. KuroDeviceModule native module
+  try {
+    const kuroDevice = NativeModules?.KuroDeviceModule;
+    if (kuroDevice) {
+      if (Array.isArray(kuroDevice.supportedAbis) && kuroDevice.supportedAbis.length > 0) {
+        return kuroDevice.supportedAbis.map((a: string) => String(a).trim().toLowerCase());
+      }
+      const constants =
+        typeof kuroDevice.getConstants === 'function' ? kuroDevice.getConstants() : null;
+      if (
+        constants &&
+        Array.isArray(constants.supportedAbis) &&
+        constants.supportedAbis.length > 0
+      ) {
+        return constants.supportedAbis.map((a: string) => String(a).trim().toLowerCase());
+      }
+    }
+  } catch (err) {
+    console.warn('[UpdaterService] KuroDeviceModule read error:', err);
+  }
+
+  // 2. Platform.constants (Android engine / properties)
+  try {
+    const pc = (Platform.constants || {}) as Record<string, any>;
+    if (Array.isArray(pc.supportedAbis) && pc.supportedAbis.length > 0) {
+      return pc.supportedAbis.map((a: string) => String(a).trim().toLowerCase());
+    }
+    if (Array.isArray(pc.SUPPORTED_ABIS) && pc.SUPPORTED_ABIS.length > 0) {
+      return pc.SUPPORTED_ABIS.map((a: string) => String(a).trim().toLowerCase());
+    }
+    const arch = String(pc.cpuArchitecture || pc.arch || '').trim().toLowerCase();
+    if (arch === 'arm64' || arch === 'aarch64') {
+      return ['arm64-v8a', 'armeabi-v7a'];
+    }
+    if (arch === 'arm' || arch === 'armeabi' || arch === 'armv7' || arch === 'armv7l') {
+      return ['armeabi-v7a'];
+    }
+    if (arch === 'x86_64' || arch === 'x64' || arch === 'amd64') {
+      return ['x86_64'];
+    }
+    const fp = String(pc.Fingerprint || pc.Model || '').toLowerCase();
+    if (fp.includes('x86_64')) {
+      return ['x86_64', 'arm64-v8a', 'armeabi-v7a'];
+    }
+    if (fp.includes('x86')) {
+      return ['x86', 'armeabi-v7a'];
+    }
+  } catch {
+    // Ignore error
+  }
+
+  // 3. Testing environment overrides
+  if (typeof process !== 'undefined' && process.env?.TEST_DEVICE_ABI) {
+    return process.env.TEST_DEVICE_ABI.split(',')
+      .map((a: string) => a.trim().toLowerCase())
+      .filter(Boolean);
+  }
+
+  return [];
+}
+
+const ABI_ALIASES: Record<string, string> = {
+  aarch64: 'arm64-v8a',
+  arm64: 'arm64-v8a',
+  armv7: 'armeabi-v7a',
+  armv7l: 'armeabi-v7a',
+  arm: 'armeabi-v7a',
+  armeabi: 'armeabi-v7a',
+  x64: 'x86_64',
+  amd64: 'x86_64',
+};
+
+/**
+ * Select the optimal APK release asset for the current device:
+ * 1. Iterates device supported ABIs in preference order (e.g. arm64-v8a, armeabi-v7a, x86_64)
+ * 2. Matches against manifest.apks (with ABI aliases)
+ * 3. Falls back to 'universal' in manifest.apks
+ * 4. Falls back to manifest.apkUrl (fat universal APK for backward compatibility)
+ */
+export function selectApkForDevice(
+  manifest: UpdateManifest,
+  supportedAbis: string[] = getDeviceSupportedAbis()
+): SelectedApk {
+  const apks = manifest.apks;
+
+  const fallbackUniversal: SelectedApk = {
+    url: manifest.apkUrl,
+    sha256: manifest.sha256,
+    abi: 'universal',
+  };
+
+  if (!apks || typeof apks !== 'object' || Object.keys(apks).length === 0) {
+    return fallbackUniversal;
+  }
+
+  const normalizeEntry = (entry: any, fallbackAbi: string): SelectedApk | null => {
+    if (!entry) return null;
+    if (typeof entry === 'string') {
+      const url = entry.trim();
+      return url
+        ? {
+            url,
+            abi: fallbackAbi,
+            sha256: fallbackAbi === 'universal' ? manifest.sha256 : undefined,
+          }
+        : null;
+    }
+    if (typeof entry === 'object' && typeof entry.url === 'string') {
+      const url = entry.url.trim();
+      if (!url) return null;
+      return {
+        url,
+        sha256:
+          typeof entry.sha256 === 'string'
+            ? entry.sha256.trim()
+            : fallbackAbi === 'universal'
+            ? manifest.sha256
+            : undefined,
+        size: typeof entry.size === 'number' && entry.size > 0 ? entry.size : undefined,
+        abi: fallbackAbi,
+      };
+    }
+    return null;
+  };
+
+  // Match in order of device preference (including standard ABI aliases)
+  for (const rawAbi of supportedAbis) {
+    const abi = rawAbi.trim().toLowerCase();
+    const candidateKeys = [abi, ABI_ALIASES[abi]].filter(Boolean) as string[];
+    for (const key of candidateKeys) {
+      if (apks[key]) {
+        const selected = normalizeEntry(apks[key], key);
+        if (selected && selected.url) {
+          return selected;
+        }
+      }
+    }
+  }
+
+  // Fallback to 'universal' in apks map
+  if (apks['universal']) {
+    const selected = normalizeEntry(apks['universal'], 'universal');
+    if (selected && selected.url) {
+      return selected;
+    }
+  }
+
+  // Final fallback to manifest.apkUrl
+  return fallbackUniversal;
 }
 
 /**
@@ -219,7 +422,7 @@ export function getCurrentAppVersionCode(): number {
  * Resolve the active update manifest URL with precedence:
  * 1. Stored in AppStorage (settings)
  * 2. EXPO_PUBLIC_UPDATE_MANIFEST_URL from environment
- * 3. Default fallback URL (https://r2.kurotv.app/manifest.json)
+ * 3. Default fallback URL (https://kuro-tv.g4s01.workers.dev/tv/manifest.json)
  */
 export function getManifestUrl(): string {
   const storedUrl = AppStorage.getUpdateManifestUrl()?.trim();
@@ -233,6 +436,21 @@ export function getManifestUrl(): string {
   }
 
   return DEFAULT_MANIFEST_URL;
+}
+
+/**
+ * Resolve active OTA secret token if configured.
+ */
+export function getOtaToken(): string {
+  const envToken = (
+    process.env.EXPO_PUBLIC_OTA_TOKEN ||
+    process.env['EXPO_PUBLIC_KURO-TV_SECRET_TOKEN'] ||
+    process.env.EXPO_PUBLIC_KURO_TV_SECRET_TOKEN
+  )?.trim();
+  if (envToken) {
+    return envToken;
+  }
+  return '';
 }
 
 class UpdaterServiceImpl {
@@ -252,15 +470,35 @@ class UpdaterServiceImpl {
   async checkForUpdates(manifestUrlOverride?: string): Promise<UpdateCheckResult> {
     const currentVersion = getCurrentAppVersion();
     const currentVersionCode = getCurrentAppVersionCode();
-    const url = manifestUrlOverride || getManifestUrl();
+    let url = manifestUrlOverride || getManifestUrl();
+    if (!url || typeof url !== 'string') {
+      url = DEFAULT_MANIFEST_URL;
+    }
+    const token = getOtaToken();
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Cache-Control': 'no-cache',
+    };
+
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+      headers['X-OTA-Token'] = token;
+      if (!/[?&]token=/.test(url)) {
+        const separator = url.includes('?') ? '&' : '?';
+        url = `${url}${separator}token=${encodeURIComponent(token)}`;
+      }
+    }
+
+    if (!/[?&]_t=/.test(url)) {
+      const separator = url.includes('?') ? '&' : '?';
+      url = `${url}${separator}_t=${Date.now()}`;
+    }
 
     try {
       const response = await axios.get(url, {
         timeout: 8000,
-        headers: {
-          Accept: 'application/json',
-          'Cache-Control': 'no-cache',
-        },
+        headers,
       });
 
       const manifest = validateManifest(response.data);
@@ -274,12 +512,14 @@ class UpdaterServiceImpl {
       }
 
       const available = isUpdateAvailable(currentVersion, currentVersionCode, manifest);
+      const selectedApk = selectApkForDevice(manifest);
 
       return {
         isUpdateAvailable: available,
         currentVersion,
         currentVersionCode,
         manifest,
+        selectedApk,
       };
     } catch (error: any) {
       console.warn('[UpdaterService] Failed to check for updates:', error?.message || error);
@@ -299,13 +539,20 @@ class UpdaterServiceImpl {
     manifest: UpdateManifest,
     onProgress?: DownloadProgressCallback
   ): Promise<string> {
+    if (!manifest || typeof manifest !== 'object' || !manifest.version) {
+      throw new Error('Manifest di aggiornamento non valido o mancante');
+    }
+
     const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
     if (!cacheDir) {
       throw new Error('Directory cache non disponibile per il download');
     }
 
+    const selectedApk = selectApkForDevice(manifest);
+    const targetAbiSuffix =
+      selectedApk.abi && selectedApk.abi !== 'universal' ? `-${selectedApk.abi}` : '';
     const cleanCacheDir = cacheDir.endsWith('/') ? cacheDir : `${cacheDir}/`;
-    const filename = `kurotv-v${manifest.version}-${manifest.versionCode}.apk`;
+    const filename = `kurotv-v${manifest.version}-${manifest.versionCode}${targetAbiSuffix}.apk`;
     const targetUri = `${cleanCacheDir}${filename}`;
 
     try {
@@ -318,10 +565,27 @@ class UpdaterServiceImpl {
       console.warn('[UpdaterService] Warning cleaning existing file:', err);
     }
 
+    const token = getOtaToken();
+    const downloadHeaders: Record<string, string> = {};
+    let finalApkUrl = selectedApk.url || manifest.apkUrl;
+
+    if (!finalApkUrl || typeof finalApkUrl !== 'string') {
+      throw new Error('URL del pacchetto APK non disponibile o non valido');
+    }
+
+    if (token) {
+      downloadHeaders['Authorization'] = `Bearer ${token}`;
+      downloadHeaders['X-OTA-Token'] = token;
+      if (!/[?&]token=/.test(finalApkUrl)) {
+        const separator = finalApkUrl.includes('?') ? '&' : '?';
+        finalApkUrl = `${finalApkUrl}${separator}token=${encodeURIComponent(token)}`;
+      }
+    }
+
     const downloadResumable = FileSystem.createDownloadResumable(
-      manifest.apkUrl,
+      finalApkUrl,
       targetUri,
-      {},
+      { headers: downloadHeaders },
       (downloadProgress) => {
         if (onProgress) {
           const progress = calculateDownloadProgress(
@@ -342,7 +606,60 @@ class UpdaterServiceImpl {
       throw new Error('Download APK fallito');
     }
 
+    const expectedSha256 =
+      selectedApk.sha256 || (selectedApk.abi === 'universal' ? manifest.sha256 : undefined);
+    if (expectedSha256 && expectedSha256.trim()) {
+      const isChecksumValid = await this.verifyApkChecksum(result.uri, expectedSha256);
+      if (!isChecksumValid) {
+        try {
+          await FileSystem.deleteAsync(result.uri, { idempotent: true });
+        } catch {
+          // Ignore cleanup errors on failed APK
+        }
+        throw new Error(
+          'Validazione checksum SHA-256 fallita: il file scaricato è corrotto o incompleto'
+        );
+      }
+    }
+
     return result.uri;
+  }
+
+  /**
+   * Verify SHA-256 checksum of a downloaded APK via native streaming MessageDigest
+   * (KuroDeviceModule.computeFileSha256, 64 KB buffer) to avoid base64 OOM on Fire TV.
+   */
+  async verifyApkChecksum(fileUri: string, expectedSha256?: string): Promise<boolean> {
+    if (!expectedSha256 || !expectedSha256.trim()) {
+      return true;
+    }
+
+    if (!fileUri || !fileUri.trim()) {
+      return false;
+    }
+
+    const cleanExpected = expectedSha256.trim().toLowerCase();
+    const kuroDevice = NativeModules?.KuroDeviceModule as
+      | { computeFileSha256?: (uri: string) => Promise<string> }
+      | undefined;
+
+    if (!kuroDevice || typeof kuroDevice.computeFileSha256 !== 'function') {
+      console.warn(
+        '[UpdaterService] KuroDeviceModule.computeFileSha256 unavailable; skipping SHA-256 verification'
+      );
+      return true;
+    }
+
+    try {
+      const computedSha256 = await kuroDevice.computeFileSha256(fileUri);
+      if (typeof computedSha256 !== 'string' || !computedSha256.trim()) {
+        return false;
+      }
+      return computedSha256.trim().toLowerCase() === cleanExpected;
+    } catch (err) {
+      console.warn('[UpdaterService] Native SHA-256 verification failed:', err);
+      return false;
+    }
   }
 
   /**

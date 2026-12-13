@@ -60,6 +60,7 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
   const parseCardList = (elements: ReturnType<typeof $>): AnimeItem[] => {
     const items: AnimeItem[] = [];
     const seenTitles = new Set<string>();
+    const seenIds = new Set<string>();
 
     elements.each((_, el) => {
       const $el = $(el);
@@ -76,7 +77,6 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
         sanitizeText(nameEl.attr("title")) ||
         sanitizeText($el.find(".name, .title").text());
       if (!title || seenTitles.has(title)) return;
-      seenTitles.add(title);
 
       const rawHref =
         nameEl.attr("href") ||
@@ -84,6 +84,11 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
         "";
       const link = resolveUrl(rawHref, baseUrl);
       const id = extractSlugFromUrl(link);
+      const itemId = id || title;
+      if (seenIds.has(itemId)) return;
+
+      seenTitles.add(title);
+      seenIds.add(itemId);
       const thumbnail =
         $el.find("img").attr("data-src") ||
         $el.find("img").attr("data-lazy-src") ||
@@ -95,7 +100,7 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
       );
 
       items.push({
-        id: id || title,
+        id: itemId,
         title,
         thumbnail: thumbnail || "",
         link,

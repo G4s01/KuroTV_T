@@ -54,27 +54,32 @@ const styles = StyleSheet.create((theme) => ({
   container: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 80,
-    gap: 12,
+    paddingVertical: 44,
+    gap: theme.spacing.sm,
   },
   title: {
+    fontFamily: theme.typography.subtitle.fontFamily,
     fontSize: theme.typography.subtitle.fontSize,
     fontWeight: theme.typography.subtitle.fontWeight,
+    lineHeight: theme.typography.subtitle.lineHeight,
+    letterSpacing: theme.typography.subtitle.letterSpacing,
     color: theme.colors.text,
-    marginTop: theme.spacing.md,
+    marginTop: theme.spacing.sm,
     textTransform: 'uppercase',
     textAlign: 'center',
   },
   subtitle: {
+    fontFamily: theme.typography.body.fontFamily,
     fontSize: theme.typography.body.fontSize,
+    lineHeight: theme.typography.body.lineHeight,
+    letterSpacing: theme.typography.body.letterSpacing,
     color: theme.colors.textSecondary,
     textAlign: 'center',
-    maxWidth: 500,
-    lineHeight: 24,
+    maxWidth: 460,
     textTransform: 'uppercase',
   },
   actionButton: {
-    marginTop: theme.spacing.lg,
+    marginTop: theme.spacing.md,
   },
 }));
 

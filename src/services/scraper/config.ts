@@ -1,6 +1,7 @@
 import type { ScraperConfig } from '@/types';
 
 export const DEFAULT_TLD = 'so';
+export const CANDIDATE_TLDS = ['so', 'ac', 'tv'] as const;
 export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/119.0';
 export const DEFAULT_TIMEOUT_MS = 15000;
@@ -13,6 +14,15 @@ class ConfigManager {
 
   public getTld(): string {
     return this.tld;
+  }
+
+  public getCandidateTlds(): readonly string[] {
+    return CANDIDATE_TLDS;
+  }
+
+  public getAlternativeTlds(currentTld = this.tld): string[] {
+    const normalized = currentTld.replace(/^\.+/, '').trim().toLowerCase();
+    return CANDIDATE_TLDS.filter((candidate) => candidate !== normalized);
   }
 
   public setTld(newTld: string): void {
@@ -96,6 +106,7 @@ class ConfigManager {
       music: `${withSlash}music?page=`,
       filter: `${withSlash}filter?`,
       upcoming: `${withSlash}upcoming/`,
+      schedule: `${withSlash}schedule`,
       hostname: this.getHostname(),
     };
   }

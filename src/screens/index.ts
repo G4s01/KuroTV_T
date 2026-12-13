@@ -3,5 +3,8 @@ export * from './detail';
 export * from './player';
 export * from './settings';
 export * from './search';
+export * from './schedule';
+export * from './upcoming';
 export * from './favorites';
 export * from './history';
+export * from './mal';

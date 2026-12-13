@@ -57,30 +57,36 @@ describe('Tier 2: Boundary & Corner Cases (R1 - R5)', () => {
       assert.ok(fs.existsSync(homePath), 'home/index.tsx must exist');
       const homeContent = readHomeContent();
 
-      // Verify each carousel section is strictly guarded by array length > 0
-      assert.ok(
-        homeContent.includes('homeData.all?.length > 0 && (\n          <CarouselRow'),
-        'Novita della Settimana must be guarded with homeData.all?.length > 0',
-      );
-      assert.ok(
-        homeContent.includes('homeData.subITA?.length > 0 && (\n          <CarouselRow'),
-        'Sub ITA must be guarded with homeData.subITA?.length > 0',
-      );
-      assert.ok(
-        homeContent.includes('homeData.dubbed?.length > 0 && (\n          <CarouselRow'),
-        'Doppiati must be guarded with homeData.dubbed?.length > 0',
-      );
-      assert.ok(
-        homeContent.includes('homeData.ongoing?.length > 0 && (\n          <CarouselRow'),
-        'Ongoing must be guarded with homeData.ongoing?.length > 0',
-      );
-      assert.ok(
-        homeContent.includes('topAnimeList.length > 0 && (\n          <CarouselRow'),
-        'Top Anime must be guarded with topAnimeList.length > 0',
-      );
+      // Verify each Mobile-aligned carousel section is strictly guarded by array length > 0
       assert.ok(
         homeContent.includes('continueWatching.length > 0 && (\n          <ContinueWatchingRow'),
         'Continue Watching must be guarded with continueWatching.length > 0',
+      );
+      assert.ok(
+        homeContent.includes('homeData.all?.length > 0 && (\n          <CarouselRow'),
+        'Ultimi Episodi Usciti must be guarded with homeData.all?.length > 0',
+      );
+      assert.ok(
+        homeContent.includes('homeData.trending?.length > 0 && (\n          <CarouselRow'),
+        'Tendenze must be guarded with homeData.trending?.length > 0',
+      );
+      assert.ok(
+        homeContent.includes('homeData.ongoing?.length > 0 && (\n          <CarouselRow'),
+        'Anime in Corso must be guarded with homeData.ongoing?.length > 0',
+      );
+      assert.ok(
+        homeContent.includes('homeData.upcoming?.length > 0 && (\n          <CarouselRow'),
+        'Prossime Uscite must be guarded with homeData.upcoming?.length > 0',
+      );
+      assert.ok(
+        homeContent.includes('homeData.newAdded?.length > 0 && (\n          <CarouselRow'),
+        'Nuove Aggiunte must be guarded with homeData.newAdded?.length > 0',
+      );
+      assert.ok(
+        !homeContent.includes('homeData.subITA') &&
+          !homeContent.includes('homeData.dubbed') &&
+          !homeContent.includes('topAnimeList'),
+        'HomeScreen must mirror Mobile Home by omitting Sub ITA, Doppiati, and Top Anime carousels',
       );
     });
 
@@ -174,9 +180,9 @@ describe('Tier 2: Boundary & Corner Cases (R1 - R5)', () => {
 
       // Verify Favorites empty CTA
       assert.ok(
-        favContent.includes("<TVFocusable\n              autoFocus\n              onSelect={() => router.push('/')}") ||
-          favContent.includes("onSelect={() => router.push('/')}"),
-        "Favorites empty state must have autoFocus TVFocusable routing to '/'",
+        favContent.includes('<TVEmptyState') &&
+          favContent.includes("onAction={() => router.push('/')}"),
+        "Favorites empty state must use TVEmptyState routing to '/'",
       );
       assert.ok(
         favContent.includes('Esplora Catalogo'),
@@ -189,9 +195,9 @@ describe('Tier 2: Boundary & Corner Cases (R1 - R5)', () => {
 
       // Verify History empty CTA
       assert.ok(
-        histContent.includes("<TVFocusable\n              autoFocus\n              onSelect={() => router.push('/')}") ||
-          histContent.includes("onSelect={() => router.push('/')}"),
-        "History empty state must have autoFocus TVFocusable routing to '/'",
+        histContent.includes('<TVEmptyState') &&
+          histContent.includes("onAction={() => router.push('/')}"),
+        "History empty state must use TVEmptyState routing to '/'",
       );
       assert.ok(
         histContent.includes('Esplora Catalogo'),
@@ -231,19 +237,20 @@ describe('Tier 2: Boundary & Corner Cases (R1 - R5)', () => {
       );
     });
 
-    it('should structure 2D search grid boundary edge transitions with chunkSize = 4 in src/screens/search/index.tsx', () => {
+    it('should structure 2D search grid boundary edge transitions with responsive alignInGrid in src/screens/search/', () => {
       const searchContent = readSearchContent();
 
       assert.ok(
-        searchContent.includes('const chunkSize = 4;'),
-        'Search grid must chunk items into rows of 4 columns',
+        searchContent.includes('chunkSearchRows(items, numColumns)'),
+        'Search grid must chunk items into responsive 2D rows',
       );
       assert.ok(
-        searchContent.includes('<SpatialNavigationView direction="vertical" style={styles.resultsGrid}>'),
-        'Results grid must be a vertical SpatialNavigationView',
+        searchContent.includes('<SpatialNavigationView direction="vertical" alignInGrid style={styles.resultsGrid}>'),
+        'Results grid must be a vertical SpatialNavigationView with alignInGrid',
       );
       assert.ok(
-        searchContent.includes('direction="horizontal"\n                    style={styles.resultsRow}'),
+        searchContent.includes('direction="horizontal"') &&
+          searchContent.includes('style={styles.resultsRow}'),
         'Results row must be a horizontal SpatialNavigationView',
       );
     });
@@ -297,7 +304,7 @@ describe('Tier 2: Boundary & Corner Cases (R1 - R5)', () => {
       assert.strictEqual(detail.title, 'Anime Prossima Uscita 2027');
       assert.strictEqual(detail.episodes.length, 0);
       assert.strictEqual(detail.status, 'In arrivo');
-      assert.strictEqual(detail.totalEpisodes, undefined);
+      assert.strictEqual(detail.totalEpisodes, '?');
     });
 
     it('should handle anime with missing optional metadata (no studio, no score, no release year) cleanly', () => {
@@ -531,16 +538,16 @@ describe('Tier 2: Boundary & Corner Cases (R1 - R5)', () => {
       assert.strictEqual(width, height, 'Master icon must be perfectly square');
     });
 
-    it('should verify sidebar collapsed (76px) and expanded (260px) geometry tokens in src/components/tv-sidebar.tsx', () => {
+    it('should verify sidebar collapsed (72px) and expanded (216px) geometry tokens in src/components/tv-sidebar.tsx', () => {
       const sidebarContent = fs.readFileSync(tvSidebarPath, 'utf8');
 
       assert.ok(
-        sidebarContent.includes('const COLLAPSED_WIDTH = 76;'),
-        'COLLAPSED_WIDTH in tv-sidebar.tsx must be 76',
+        sidebarContent.includes('const COLLAPSED_WIDTH = 72;'),
+        'COLLAPSED_WIDTH in tv-sidebar.tsx must be 72',
       );
       assert.ok(
-        sidebarContent.includes('const EXPANDED_WIDTH = 260;'),
-        'EXPANDED_WIDTH in tv-sidebar.tsx must be 260',
+        sidebarContent.includes('const EXPANDED_WIDTH = 216;'),
+        'EXPANDED_WIDTH in tv-sidebar.tsx must be 216',
       );
     });
 

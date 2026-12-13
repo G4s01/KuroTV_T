@@ -92,6 +92,26 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
       content.includes('seekBadgeContainer'),
       'PlayerOSDControls must include seekBadgeContainer for seek increments',
     );
+
+    // Semantic scrims and chapter tokens without hardcoded rgba
+    assert.ok(!content.includes('rgba('), 'PlayerOSDControls must not contain hardcoded rgba literals');
+    assert.ok(
+      content.includes('theme.colors.scrimStart') &&
+        content.includes('theme.colors.scrimMid') &&
+        content.includes('theme.colors.scrimEnd'),
+      'PlayerOSDControls must use semantic scrim* tokens for header and bottom gradients',
+    );
+    assert.ok(
+      content.includes('theme.colors.chapterOpening') &&
+        content.includes('theme.colors.chapterRecap') &&
+        content.includes('theme.colors.chapterEnding') &&
+        content.includes('theme.colors.chapterPostCredits'),
+      'PlayerOSDControls must pass theme chapter* tokens to computeTimelineChapters',
+    );
+    assert.ok(
+      content.includes('theme.colors.textOnPrimary'),
+      'PlayerOSDControls Play/Pause icon must use theme.colors.textOnPrimary on primary background',
+    );
   });
 
   it('should verify PlayerEpisodesDrawer dynamic LRUD order, 16:9 preview inspector, and noOuterBorderFocused', () => {
@@ -111,10 +131,11 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
       'PlayerEpisodesDrawerProps interface must be exported',
     );
 
-    // Dynamic LRUD key per AGENTS.md rule 3
+    // Vertical container key (static per AGENTS.md rule 16 or batch key)
     assert.ok(
-      content.includes('key={`drawer-vertical-batch-${safeDrawerBatchIndex}`}'),
-      'PlayerEpisodesDrawer must use dynamic key reflecting safeDrawerBatchIndex to re-init LRUD tree',
+      content.includes('key="drawer-vertical-container"') ||
+        content.includes('key={`drawer-vertical-batch-${safeDrawerBatchIndex}`}'),
+      'PlayerEpisodesDrawer must use vertical container key',
     );
 
     // Horizontal SpatialNavigationView for drawer episodes row
@@ -165,10 +186,11 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
       'PlayerEpisodesDrawer must pass noOuterBorderFocused to TVFocusable episode cards',
     );
 
-    // 20-batching pagination support
+    // Continuous carousel replaces batch pagination per AGENTS.md rule 12
     assert.ok(
-      content.includes('getBatchRangeLabel'),
-      'PlayerEpisodesDrawer must use getBatchRangeLabel for 20-episode batch navigation',
+      content.includes('SpatialNavigationScrollView') &&
+        content.includes('export const CARD_SLOT = 196;'),
+      'PlayerEpisodesDrawer must export CARD_SLOT = 196 for continuous 184px card + 12px gap carousel',
     );
   });
 
@@ -307,7 +329,7 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
     );
   });
 
-  it('should verify player.styles.ts headroom formulas, 2px borders, and noOuterBorderFocused', () => {
+  it('should verify player.styles.ts headroom formulas, 2px borders, noOuterBorderFocused, and Step 8 960x540dp rework', () => {
     const stylesPath = path.resolve(
       process.cwd(),
       'src/screens/player/player.styles.ts',
@@ -315,14 +337,16 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
     const content = fs.readFileSync(stylesPath, 'utf8');
 
     // Headroom check per AGENTS.md rule 4: minHeight >= itemHeight * 1.05 + 6px
-    // drawerEpCard: height: 145 -> 145 * 1.05 + 6 = 158.25 -> drawerEpisodesRow minHeight must be >= 158.25
+    // drawerEpCard: height: 104 -> 104 * 1.05 + 6 = 115.2 -> drawerEpisodesRow minHeight must be >= 115.2
     const cardHeightMatch = content.match(/drawerEpCard:\s*\{[^}]*height:\s*(\d+)/s);
     assert.ok(cardHeightMatch, 'drawerEpCard must specify a numeric height');
     const cardHeight = parseInt(cardHeightMatch[1], 10);
+    assert.strictEqual(cardHeight, 104, 'drawerEpCard height must be 104 for 960x540dp rework');
 
     const rowMinHeightMatch = content.match(/drawerEpisodesRow:\s*\{[^}]*minHeight:\s*(\d+)/s);
     assert.ok(rowMinHeightMatch, 'drawerEpisodesRow must specify a numeric minHeight');
     const rowMinHeight = parseInt(rowMinHeightMatch[1], 10);
+    assert.strictEqual(rowMinHeight, 116, 'drawerEpisodesRow minHeight must be 116');
 
     const requiredMinHeight = cardHeight * 1.05 + 6;
     assert.ok(
@@ -330,10 +354,10 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
       `drawerEpisodesRow minHeight (${rowMinHeight}) must be >= required headroom (${requiredMinHeight}) for item height ${cardHeight}`,
     );
 
-    // ScrollView overflow visible
+    // ScrollView overflow visible and compact height
     assert.ok(
-      content.includes("drawerScrollView: {\n    height: 165,\n    overflow: 'visible',"),
-      'drawerScrollView must have overflow visible and height >= minHeight',
+      content.includes("drawerScrollView: {\n    height: 122,\n    overflow: 'visible',"),
+      'drawerScrollView must have height: 122 and overflow visible',
     );
 
     // noOuterBorderFocused definition
@@ -344,8 +368,8 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
 
     // Zero border on drawerEpCard to prevent box model jitter with noOuterBorderFocused
     assert.ok(
-      content.includes("drawerEpCard: {\n    width: 220,\n    height: 145,\n    borderWidth: 0,\n    borderColor: 'transparent',"),
-      'drawerEpCard must have borderWidth 0 on outer container',
+      content.includes("drawerEpCard: {\n    width: 184,\n    height: 104,\n    borderWidth: 0,\n    borderColor: 'transparent',"),
+      'drawerEpCard must be 184x104 with borderWidth 0 on outer container',
     );
 
     // 2px border on inner card
@@ -354,11 +378,136 @@ describe('Player Modular Components & TV Leanback Architecture', () => {
       'drawerEpInner must have constant borderWidth 2 to prevent sub-pixel jitter on focus',
     );
 
-    // Unistyles theme tokens check
+    // OSD, Drawer, Quick Controls & Modals 960x540dp rework dimensions
+    assert.ok(
+      /topHeaderGradient:\s*\{[^}]*height:\s*84/s.test(content),
+      'topHeaderGradient must compact to height: 84',
+    );
+    assert.ok(
+      /animeTitleText:\s*\{[^}]*fontSize:\s*20/s.test(content),
+      'animeTitleText base fontSize must be 20',
+    );
+    assert.ok(
+      /episodeSubtitleText:\s*\{[^}]*fontSize:\s*12/s.test(content),
+      'episodeSubtitleText fontSize must be 12',
+    );
+    assert.ok(
+      /playPauseButton:\s*\{[^}]*width:\s*44,\s*height:\s*44/s.test(content),
+      'playPauseButton must be 44x44',
+    );
+    assert.ok(
+      /iconButton:\s*\{[^}]*width:\s*36,\s*height:\s*36/s.test(content),
+      'iconButton must be 36x36',
+    );
+    assert.ok(
+      /drawerInner:\s*\{[^}]*minHeight:\s*315/s.test(content),
+      'drawerInner minHeight must be 315 (~58% viewport)',
+    );
+    assert.ok(
+      /drawerPreviewSection:\s*\{[^}]*height:\s*88/s.test(content),
+      'drawerPreviewSection height must be 88',
+    );
+    assert.ok(
+      /drawerPreviewThumbContainer:\s*\{[^}]*width:\s*152,\s*height:\s*86/s.test(content),
+      'drawerPreviewThumbContainer must be 152x86',
+    );
+    assert.ok(
+      /countdownModal:\s*\{[^}]*borderColor:\s*theme\.colors\.borderSubtle[^}]*padding:\s*24[^}]*minWidth:\s*380/s.test(content),
+      'countdownModal must have minWidth: 380, padding: 24, borderColor: borderSubtle',
+    );
+    assert.ok(
+      /smartEndingBanner:\s*\{[^}]*borderColor:\s*theme\.colors\.borderSubtle[^}]*padding:\s*16[^}]*maxWidth:\s*360/s.test(content),
+      'smartEndingBanner must have maxWidth: 360, padding: 16, borderColor: borderSubtle',
+    );
+    assert.ok(
+      /skipPromptPill:\s*\{[^}]*backgroundColor:\s*theme\.colors\.scrimStrong/s.test(content) &&
+        /skipPromptText:\s*\{[^}]*color:\s*theme\.colors\.text/s.test(content),
+      'skipPromptPill and skipPromptText must use semantic scrimStrong and theme.colors.text tokens',
+    );
+
+    // Monospace + CAPS LOCK compliance across player text styles
+    const textStyles = [
+      'bufferingText',
+      'errorTitle',
+      'errorSubtitle',
+      'seekBadgeText',
+      'seekChapterBadgeText',
+      'resumeToastText',
+      'animeTitleText',
+      'episodeSubtitleText',
+      'timeLabel',
+      'keyText',
+      'hintText',
+      'endingBannerTitle',
+      'endingBannerSubtitle',
+      'endingPlayNextText',
+      'endingDismissText',
+      'countdownTitle',
+      'countdownSubtitle',
+      'countdownPrimaryBtnText',
+      'countdownBtnText',
+      'drawerPreviewTitle',
+      'drawerPreviewSynopsis',
+      'drawerTitle',
+      'drawerEpNumber',
+      'drawerEpCurrentText',
+      'quickCloseHintText',
+      'quickBtnText',
+      'actionText',
+      'skipPromptText',
+    ];
+    for (const styleName of textStyles) {
+      const match = content.match(new RegExp(`  ${styleName}: \\{[\\s\\S]*?\\n  \\},`));
+      assert.ok(match, `Style ${styleName} must exist in player.styles.ts`);
+      assert.ok(
+        match[0].includes('fontFamily: theme.typography.fontFamily'),
+        `${styleName} must propagate fontFamily: theme.typography.fontFamily`,
+      );
+      assert.ok(
+        match[0].includes("textTransform: 'uppercase'"),
+        `${styleName} must enforce textTransform: 'uppercase'`,
+      );
+    }
+
+    // Unistyles theme tokens & zero hardcoded rgba/hex check across src/
     assert.ok(
       content.includes('backgroundColor: theme.colors.success'),
       'player.styles.ts must use theme.colors.success for resumeToast',
     );
+    assert.ok(!content.includes('rgba('), 'player.styles.ts must not contain hardcoded rgba literals');
+    assert.ok(!content.includes('#FFFFFF'), 'player.styles.ts must not contain hardcoded #FFFFFF');
+
+    const srcDir = path.resolve(process.cwd(), 'src');
+    const collectTsFiles = (dir: string): string[] => {
+      const files: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          files.push(...collectTsFiles(full));
+        } else if (/\.(ts|tsx)$/.test(entry.name)) {
+          files.push(full);
+        }
+      }
+      return files;
+    };
+    const unistylesPath = path.resolve(srcDir, 'theme/unistyles.ts');
+    const playerDir = path.resolve(srcDir, 'screens/player');
+    for (const file of collectTsFiles(srcDir)) {
+      if (file === unistylesPath) continue;
+      const src = fs.readFileSync(file, 'utf8');
+      assert.ok(
+        !src.includes('rgba('),
+        `Found disallowed hardcoded rgba( outside unistyles.ts in ${path.relative(process.cwd(), file)}`,
+      );
+      if (file.startsWith(playerDir)) {
+        const withoutShadowBlack = src.replace(/shadowColor:\s*'#000000'/g, '');
+        const hexMatches = withoutShadowBlack.match(/#[0-9A-Fa-f]{3,8}\b/g);
+        assert.ok(
+          !hexMatches,
+          `Found disallowed hex literal(s) ${hexMatches?.join(', ')} in ${path.relative(process.cwd(), file)}`,
+        );
+      }
+    }
   });
 
   it('should verify barrel exports from components/index.ts', () => {

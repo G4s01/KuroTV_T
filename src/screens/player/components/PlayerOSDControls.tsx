@@ -10,6 +10,7 @@ import {
   Rewind,
   ArrowLeft,
   ArrowDown,
+  ArrowCounterClockwise,
   SkipBack,
   SkipForward,
   Clock,
@@ -17,8 +18,13 @@ import {
 } from 'phosphor-react-native';
 import { SpatialNavigationView } from 'react-tv-space-navigation';
 import { TVFocusable } from '@/components';
-import type { Episode } from '@/types';
-import { formatTime } from '../helpers';
+import type { AniSkipResult, Episode } from '@/types';
+import {
+  formatTime,
+  computeTimelineChapters,
+  findChapterAtTime,
+  getAniSkipChapterBadge,
+} from '../helpers';
 import { styles } from '../player.styles';
 
 export interface PlayerOSDControlsProps {
@@ -37,15 +43,18 @@ export interface PlayerOSDControlsProps {
   nextEpisode?: Episode | null;
   seekAccumulator: number;
   resumeNotice: string | null;
+  aniSkipResults?: AniSkipResult[];
   playPauseScale: SharedValue<number>;
   playPauseOpacity: SharedValue<number>;
   onBack: () => void;
+  showBackButton?: boolean;
   onPlayPause: () => void;
   onSwitchEpisode: (ep: Episode) => void;
   onOpenEpisodesDrawer: () => void;
   onRewind?: () => void;
   onFastForward?: () => void;
   onOpenQuickControls?: () => void;
+  onRestart?: () => void;
 }
 
 export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
@@ -64,17 +73,75 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
   nextEpisode,
   seekAccumulator,
   resumeNotice,
+  aniSkipResults,
   playPauseScale,
   playPauseOpacity,
   onBack,
+  showBackButton = false,
   onPlayPause,
   onSwitchEpisode,
   onOpenEpisodesDrawer,
   onRewind,
   onFastForward,
   onOpenQuickControls,
+  onRestart,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
+
+  const topGradientColors = React.useMemo<[string, string, string]>(
+    () => [theme.colors.scrimEnd, theme.colors.scrimStart, 'transparent'],
+    [theme.colors.scrimEnd, theme.colors.scrimStart],
+  );
+  const bottomGradientColors = React.useMemo<[string, string, string]>(
+    () => ['transparent', theme.colors.scrimMid, theme.colors.scrimEnd],
+    [theme.colors.scrimMid, theme.colors.scrimEnd],
+  );
+
+  const chapters = React.useMemo(
+    () =>
+      computeTimelineChapters(
+        duration,
+        aniSkipResults,
+        theme.colors.primary,
+        theme.colors.surfaceSubtle,
+        {
+          chapterOpening: theme.colors.chapterOpening,
+          chapterRecap: theme.colors.chapterRecap,
+          chapterEnding: theme.colors.chapterEnding,
+          chapterPostCredits: theme.colors.chapterPostCredits,
+        },
+      ),
+    [
+      duration,
+      aniSkipResults,
+      theme.colors.primary,
+      theme.colors.surfaceSubtle,
+      theme.colors.chapterOpening,
+      theme.colors.chapterRecap,
+      theme.colors.chapterEnding,
+      theme.colors.chapterPostCredits,
+    ],
+  );
+
+  const hasChapters =
+    chapters.length > 1 || Boolean(aniSkipResults && aniSkipResults.length > 0);
+  const activeSeekChapter =
+    seekAccumulator !== 0 && chapters.length > 1
+      ? findChapterAtTime(displayTime, chapters)
+      : null;
+  const seekChapterBadge =
+    seekAccumulator !== 0 && hasChapters
+      ? activeSeekChapter
+        ? {
+            type: activeSeekChapter.type,
+            label: activeSeekChapter.label,
+            color: activeSeekChapter.playedColor,
+            borderColor: activeSeekChapter.playedColor,
+            bgColor: activeSeekChapter.unplayedColor,
+          }
+        : getAniSkipChapterBadge(displayTime, duration, aniSkipResults, theme.colors)
+      : null;
 
   const animatedPlayPauseStyle = useAnimatedStyle(() => ({
     transform: [{ scale: playPauseScale.value }],
@@ -87,9 +154,9 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
       <Animated.View style={[styles.centerPlayPausePop, animatedPlayPauseStyle]} pointerEvents="none">
         <View style={styles.centerPopCircle}>
           {paused ? (
-            <Pause size={48} color={theme.colors.text} weight="fill" />
+            <Pause size={36} color={theme.colors.text} weight="fill" />
           ) : (
-            <Play size={48} color={theme.colors.text} weight="fill" />
+            <Play size={36} color={theme.colors.text} weight="fill" />
           )}
         </View>
       </Animated.View>
@@ -98,14 +165,40 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
       {seekAccumulator !== 0 && (
         <View style={styles.seekBadgeContainer} pointerEvents="none">
           <View style={styles.seekBadge}>
-            {seekAccumulator > 0 ? (
-              <FastForward size={32} color={theme.colors.text} weight="fill" />
-            ) : (
-              <Rewind size={32} color={theme.colors.text} weight="fill" />
+            <View style={styles.seekBadgeMainRow}>
+              {seekAccumulator > 0 ? (
+                <FastForward size={24} color={theme.colors.text} weight="fill" />
+              ) : (
+                <Rewind size={24} color={theme.colors.text} weight="fill" />
+              )}
+              <Text style={styles.seekBadgeText}>
+                {seekAccumulator > 0 ? `+${seekAccumulator}s` : `${seekAccumulator}s`}
+              </Text>
+            </View>
+            {seekChapterBadge && (
+              <View
+                style={[
+                  styles.seekChapterBadge,
+                  seekChapterBadge.type === 'episode'
+                    ? styles.seekChapterBadgeDefault
+                    : {
+                        borderColor: seekChapterBadge.borderColor,
+                        backgroundColor: seekChapterBadge.bgColor,
+                      },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.seekChapterBadgeText,
+                    seekChapterBadge.type === 'episode'
+                      ? styles.seekChapterBadgeTextDefault
+                      : { color: seekChapterBadge.color },
+                  ]}
+                >
+                  {seekChapterBadge.label}
+                </Text>
+              </View>
             )}
-            <Text style={styles.seekBadgeText}>
-              {seekAccumulator > 0 ? `+${seekAccumulator}s` : `${seekAccumulator}s`}
-            </Text>
           </View>
         </View>
       )}
@@ -113,7 +206,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
       {/* Resume / Action Toast Notification */}
       {resumeNotice && (
         <View style={styles.resumeToast} pointerEvents="none">
-          <Clock size={20} color={theme.colors.text} weight="bold" />
+          <Clock size={18} color={theme.colors.text} weight="bold" />
           <Text style={styles.resumeToastText}>{resumeNotice}</Text>
         </View>
       )}
@@ -123,11 +216,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
         <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
           {/* Top Gradient Header */}
           <LinearGradient
-            colors={
-              theme.name === 'light'
-                ? ['rgba(255, 255, 255, 0.95)', 'rgba(255, 255, 255, 0.4)', 'transparent']
-                : ['rgba(0, 0, 0, 0.95)', 'rgba(0, 0, 0, 0.4)', 'transparent']
-            }
+            colors={topGradientColors}
             style={styles.topHeaderGradient}
           >
             <View style={styles.topHeaderContent}>
@@ -150,19 +239,56 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
 
           {/* Bottom Gradient Timeline & Unified TV Controls */}
           <LinearGradient
-            colors={
-              theme.name === 'light'
-                ? ['transparent', 'rgba(255, 255, 255, 0.65)', 'rgba(255, 255, 255, 0.98)']
-                : ['transparent', 'rgba(0, 0, 0, 0.65)', 'rgba(0, 0, 0, 0.98)']
-            }
+            colors={bottomGradientColors}
             style={styles.bottomTimelineGradient}
           >
             {/* Timeline Progress Bar */}
             <View style={styles.timelineRow}>
               <Text style={styles.timeLabel}>{formatTime(displayTime)}</Text>
-              <View style={styles.trackBackground}>
-                <View style={[styles.trackFilled, { width: `${progressPercent}%` }]} />
-              </View>
+              {chapters.length > 1 ? (
+                <View style={styles.trackChaptersRow}>
+                  {chapters.map((ch) => {
+                    const chLen = ch.endTime - ch.startTime;
+                    let fillPercent = 0;
+                    if (chLen > 0) {
+                      if (displayTime >= ch.endTime) {
+                        fillPercent = 100;
+                      } else if (displayTime > ch.startTime) {
+                        fillPercent = Math.min(
+                          100,
+                          Math.max(0, ((displayTime - ch.startTime) / chLen) * 100),
+                        );
+                      }
+                    }
+                    return (
+                      <View
+                        key={ch.id}
+                        style={[
+                          styles.chapterSegment,
+                          {
+                            flex: ch.flex,
+                            backgroundColor: ch.unplayedColor,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.chapterSegmentFill,
+                            {
+                              width: `${fillPercent}%`,
+                              backgroundColor: ch.playedColor,
+                            },
+                          ]}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : (
+                <View style={styles.trackBackground}>
+                  <View style={[styles.trackFilled, { width: `${progressPercent}%` }]} />
+                </View>
+              )}
               <Text style={styles.timeLabel}>
                 {formatTime(duration)} {displayRemaining > 0 ? `(-${formatTime(displayRemaining)})` : ''}
               </Text>
@@ -170,23 +296,45 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
 
             {/* Bottom Controls Row: Indietro a sinistra, Trasporto al centro, Apri cassetto a destra */}
             <SpatialNavigationView direction="horizontal" style={styles.bottomControlsRow}>
-              {/* Bottom Left: Indietro con la sola icona */}
+              {/* Bottom Left: Indietro opzionale e Riavvio puntata */}
               <View style={styles.bottomControlsLeft}>
-                <TVFocusable
-                  onSelect={onBack}
-                  style={styles.iconButton}
-                  focusedStyle={styles.iconButtonFocused}
-                >
-                  {({ isFocused }) => (
-                    <View style={styles.iconButtonInner}>
-                      <ArrowLeft
-                        size={22}
-                        color={isFocused ? theme.colors.focusRing : theme.colors.text}
-                        weight="bold"
-                      />
-                    </View>
-                  )}
-                </TVFocusable>
+                {showBackButton && onBack && (
+                  <TVFocusable
+                    onSelect={onBack}
+                    style={styles.iconButton}
+                    focusedStyle={styles.iconButtonFocused}
+                    accessibilityLabel="Indietro"
+                  >
+                    {({ isFocused }) => (
+                      <View style={styles.iconButtonInner}>
+                        <ArrowLeft
+                          size={18}
+                          color={isFocused ? theme.colors.focusRing : theme.colors.text}
+                          weight="bold"
+                        />
+                      </View>
+                    )}
+                  </TVFocusable>
+                )}
+
+                {onRestart && (
+                  <TVFocusable
+                    onSelect={onRestart}
+                    style={styles.iconButton}
+                    focusedStyle={styles.iconButtonFocused}
+                    accessibilityLabel="Riavvia episodio dall'inizio"
+                  >
+                    {({ isFocused }) => (
+                      <View style={styles.iconButtonInner}>
+                        <ArrowCounterClockwise
+                          size={18}
+                          color={isFocused ? theme.colors.focusRing : theme.colors.text}
+                          weight="bold"
+                        />
+                      </View>
+                    )}
+                  </TVFocusable>
+                )}
               </View>
 
               {/* Bottom Center: Precedente (se disp.), Rewind (-10s), Play/Pausa, FastForward (+10s), Successivo (se disp.) */}
@@ -200,7 +348,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                     {({ isFocused }) => (
                       <View style={styles.iconButtonInner}>
                         <SkipBack
-                          size={22}
+                          size={18}
                           color={isFocused ? theme.colors.focusRing : theme.colors.text}
                           weight="fill"
                         />
@@ -218,7 +366,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                     {({ isFocused }) => (
                       <View style={styles.iconButtonInner}>
                         <Rewind
-                          size={22}
+                          size={18}
                           color={isFocused ? theme.colors.focusRing : theme.colors.text}
                           weight="fill"
                         />
@@ -233,12 +381,20 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                   style={styles.playPauseButton}
                   focusedStyle={styles.playPauseButtonFocused}
                 >
-                  {() => (
+                  {({ isFocused }) => (
                     <View style={styles.playPauseInner}>
                       {paused ? (
-                        <Play size={26} color={theme.colors.text} weight="fill" />
+                        <Play
+                          size={22}
+                          color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
+                          weight="fill"
+                        />
                       ) : (
-                        <Pause size={26} color={theme.colors.text} weight="fill" />
+                        <Pause
+                          size={22}
+                          color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
+                          weight="fill"
+                        />
                       )}
                     </View>
                   )}
@@ -253,7 +409,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                     {({ isFocused }) => (
                       <View style={styles.iconButtonInner}>
                         <FastForward
-                          size={22}
+                          size={18}
                           color={isFocused ? theme.colors.focusRing : theme.colors.text}
                           weight="fill"
                         />
@@ -271,7 +427,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                     {({ isFocused }) => (
                       <View style={styles.iconButtonInner}>
                         <SkipForward
-                          size={22}
+                          size={18}
                           color={isFocused ? theme.colors.focusRing : theme.colors.text}
                           weight="fill"
                         />
@@ -292,7 +448,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                     {({ isFocused }) => (
                       <View style={styles.iconButtonInner}>
                         <Sliders
-                          size={22}
+                          size={18}
                           color={isFocused ? theme.colors.focusRing : theme.colors.text}
                           weight="bold"
                         />
@@ -311,7 +467,7 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
                   {({ isFocused }) => (
                     <View style={styles.iconButtonInner}>
                       <ArrowDown
-                        size={22}
+                        size={18}
                         color={isFocused ? theme.colors.focusRing : theme.colors.text}
                         weight="bold"
                       />

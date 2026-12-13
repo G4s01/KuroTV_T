@@ -1,32 +1,42 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, Text } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withTiming,
+  Easing,
+} from 'react-native-reanimated';
 import {
   ListBullets,
   ArrowUp,
   TelevisionSimple,
-  SkipBack,
-  SkipForward,
-  CheckCircle,
 } from 'phosphor-react-native';
 import {
+  SpatialNavigationRoot,
   SpatialNavigationScrollView,
   SpatialNavigationView,
+  SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
-import { TVBadge, TVFocusable } from '@/components';
-import { getBatchRangeLabel } from '@/screens/detail/helpers';
-import type { Episode } from '@/types';
+import { TVBadge } from '@/components';
+import type { Episode, EpisodeMetadata } from '@/types';
 import { styles } from '../player.styles';
+import { PlayerEpisodeCard } from './PlayerEpisodeCard';
+
+const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
+
+export const CARD_SLOT = 196; // 184 card width + 12 gap
 
 export interface PlayerEpisodesDrawerProps {
   visible: boolean;
+  isPrewarmed?: boolean;
   displayAnimeTitle: string;
   detailEpisodes: Episode[];
-  safeDrawerBatchIndex: number;
-  totalDrawerBatches: number;
-  visibleDrawerEpisodes: Episode[];
+  safeDrawerBatchIndex?: number;
+  totalDrawerBatches?: number;
+  visibleDrawerEpisodes?: Episode[];
   currentEpisodeNumber: number;
   activeDrawerEpisode: Episode | null;
   activeDrawerThumbnail: string;
@@ -35,16 +45,17 @@ export interface PlayerEpisodesDrawerProps {
   activeDrawerDuration?: string;
   activeDrawerAirdate?: string;
   watchProgressMap: Map<number, boolean>;
-  drawerMetadataMap: Record<number, any>;
+  drawerMetadataMap: Record<number, EpisodeMetadata>;
   seriesFallbackThumbnail?: string;
   onClose: () => void;
-  onSelectBatchIndex: (batchIndex: number) => void;
+  onSelectBatchIndex?: (batchIndex: number) => void;
   onFocusEpisode: (episode: Episode) => void;
   onSelectEpisode: (episode: Episode) => void;
 }
 
-export const PlayerEpisodesDrawer: React.FC<PlayerEpisodesDrawerProps> = ({
+export const PlayerEpisodesDrawer = React.memo<PlayerEpisodesDrawerProps>(({
   visible,
+  isPrewarmed = false,
   displayAnimeTitle,
   detailEpisodes,
   safeDrawerBatchIndex,
@@ -65,295 +76,293 @@ export const PlayerEpisodesDrawer: React.FC<PlayerEpisodesDrawerProps> = ({
   onFocusEpisode,
   onSelectEpisode,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
 
-  if (!visible) return null;
+  // Total continuous episodes
+  const allEpisodes = useMemo<Episode[]>(() => {
+    return detailEpisodes && detailEpisodes.length > 0
+      ? detailEpisodes
+      : (visibleDrawerEpisodes ?? []);
+  }, [detailEpisodes, visibleDrawerEpisodes]);
+
+  const targetEpNum = activeDrawerEpisode?.number ?? currentEpisodeNumber;
+
+  // Lazy Persistent Mount:
+  // Starts unmounted (null) until first open (visible === true) or background pre-warmed.
+  // Once opened/warmed, it remains persistently mounted in the React tree across subsequent closes and opens
+  // to eliminate the O(N^2) LRUD removeChildNode teardown loop for 1000+ episode series.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const [hasEverBeenVisible, setHasEverBeenVisible] = useState(visible || Boolean(isPrewarmed));
+  const [scrollDuration, setScrollDuration] = useState<number>(0);
+
+  const visibleRef = useRef(visible);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+
+  useEffect(() => {
+    if (isPrewarmed && !hasEverBeenVisible) {
+      setHasEverBeenVisible(true);
+    }
+  }, [isPrewarmed, hasEverBeenVisible]);
+
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setScrollDuration(0);
+      if (!hasEverBeenVisible) {
+        setHasEverBeenVisible(true);
+      }
+    }
+  }
+
+  // 1. Smooth, lightweight UI-thread entrance and exit animation (slide up / slide down + fade)
+  const translateY = useSharedValue(350);
+  const opacity = useSharedValue(0);
+
+  useEffect(() => {
+    if (visible) {
+      translateY.value = withTiming(0, {
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+      });
+      opacity.value = withTiming(1, { duration: 150 });
+    } else if (hasEverBeenVisible) {
+      translateY.value = withTiming(350, {
+        duration: 140,
+        easing: Easing.in(Easing.cubic),
+      });
+      opacity.value = withTiming(0, { duration: 130 }, (finished) => {
+        if (finished && !visibleRef.current) {
+          // Exit transition completed while drawer is inactive
+        }
+      });
+    }
+  }, [visible, hasEverBeenVisible, translateY, opacity]);
+
+  const animatedOverlayStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
+  const animatedDrawerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }],
+  }));
+
+  const currentCardRef = useRef<SpatialNavigationNodeRef | null>(null);
+
+  // Focus current playing episode card whenever the drawer opens or re-opens
+  useEffect(() => {
+    if (visible) {
+      currentCardRef.current?.focus?.();
+      const timer = setTimeout(() => {
+        currentCardRef.current?.focus?.();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [visible, currentEpisodeNumber]);
+
+  // 2. Initial instant scroll positioning on current episode (0ms at mount/open, 200ms after)
+  useEffect(() => {
+    if (visible) {
+      const timer = setTimeout(() => {
+        setScrollDuration(200);
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [visible]);
+
+  // Memoize episode cards array to prevent re-mapping 1000+ episodes on secondary state changes
+  const renderedEpisodeCards = useMemo(() => {
+    if (!hasEverBeenVisible) return [];
+    return allEpisodes.map((ep) => {
+      const isCurrent = ep.number === currentEpisodeNumber;
+
+      // Sliding window optimization:
+      // For massive catalogs (> 60 episodes), window full card rendering to +/- 30 episodes
+      // around target episode to avoid mounting 1000+ heavy React components at once.
+      // Outside the window, render zero-cost layout placeholder of identical CARD_SLOT geometry.
+      const isWithinRenderWindow =
+        allEpisodes.length <= 60 ||
+        isCurrent ||
+        Math.abs(ep.number - targetEpNum) <= 30;
+
+      const isWatched = Boolean(watchProgressMap.get(ep.number));
+      // Cover window restricted to +/- 4 episodes (zero bitmap decoding outside window)
+      const isWithinCoverWindow = Math.abs(ep.number - targetEpNum) <= 4;
+      const epThumb = isWithinCoverWindow
+        ? drawerMetadataMap[ep.number]?.thumbnail ||
+          ep.thumbnail ||
+          seriesFallbackThumbnail ||
+          null
+        : null;
+
+      return (
+        <PlayerEpisodeCard
+          key={ep.id || String(ep.number)}
+          episode={ep}
+          isCurrent={isCurrent}
+          cardRef={isCurrent ? currentCardRef : undefined}
+          isWatched={isWatched}
+          epThumb={epThumb}
+          isPlaceholder={!isWithinRenderWindow}
+          focusedStyle={styles.noOuterBorderFocused}
+          onFocus={onFocusEpisode}
+          onSelect={onSelectEpisode}
+        />
+      );
+    });
+  }, [
+    hasEverBeenVisible,
+    allEpisodes,
+    currentEpisodeNumber,
+    watchProgressMap,
+    targetEpNum,
+    drawerMetadataMap,
+    seriesFallbackThumbnail,
+    onFocusEpisode,
+    onSelectEpisode,
+  ]);
+
+  if (!hasEverBeenVisible && !visible) return null;
+
+  const previewThumb =
+    activeDrawerThumbnail ||
+    seriesFallbackThumbnail ||
+    '';
 
   return (
-    <View style={styles.drawerOverlay}>
-      <LinearGradient
-        colors={[
-          'transparent',
-          theme.colors.overlay,
-          theme.colors.background,
-        ]}
-        style={styles.drawerInner}
-      >
-        <SpatialNavigationView
-          direction="vertical"
-          key={`drawer-vertical-batch-${safeDrawerBatchIndex}`}
-          style={{ flex: 1 }}
+    <Animated.View
+      style={[styles.drawerOverlay, animatedOverlayStyle]}
+      pointerEvents={visible ? 'auto' : 'none'}
+    >
+      <SpatialNavigationRoot isActive={visible}>
+        <AnimatedLinearGradient
+          colors={[
+            'transparent',
+            theme.colors.scrimMid,
+            theme.colors.background,
+          ]}
+          style={[styles.drawerInner, animatedDrawerStyle]}
         >
-          <View style={styles.drawerHeader}>
-            <View style={styles.drawerTitleRow}>
-              <ListBullets size={26} color={theme.colors.primary} weight="bold" />
-              <Text
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                adjustsFontSizeToFit
-                minimumFontScale={0.65}
-                style={styles.drawerTitle}
-              >
-                Episodi • {displayAnimeTitle}
-                {totalDrawerBatches > 1
-                  ? ` (${getBatchRangeLabel(detailEpisodes, safeDrawerBatchIndex, 20)} di ${detailEpisodes.length})`
-                  : ''}
-              </Text>
-              {totalDrawerBatches > 1 && (
-                <TVBadge
-                  variant="primary"
-                  size="sm"
-                  label={`BATCH ${safeDrawerBatchIndex + 1}/${totalDrawerBatches}`}
-                />
-              )}
-            </View>
-
-            <TVFocusable
-              onSelect={onClose}
-              style={styles.drawerCloseIconBtn}
-              focusedStyle={styles.drawerCloseIconBtnFocused}
-            >
-              {({ isFocused }) => (
-                <View style={styles.iconButtonInner}>
-                  <ArrowUp
-                    size={20}
-                    color={isFocused ? theme.colors.focusRing : theme.colors.text}
-                    weight="bold"
-                  />
-                </View>
-              )}
-            </TVFocusable>
-          </View>
-
-          {/* Focused Episode Description & Preview Showcase Section */}
-          {activeDrawerEpisode && (
-            <View style={styles.drawerPreviewSection}>
-              <View style={styles.drawerPreviewThumbContainer}>
-                {activeDrawerThumbnail ? (
-                  <Image
-                    source={{ uri: activeDrawerThumbnail }}
-                    style={styles.drawerPreviewThumb}
-                    contentFit="cover"
-                    cachePolicy="disk"
-                  />
-                ) : (
-                  <View style={styles.drawerPreviewFallback}>
-                    <TelevisionSimple size={36} color={theme.colors.textMuted} />
-                  </View>
-                )}
-                <LinearGradient
-                  colors={['transparent', theme.colors.overlay]}
-                  style={styles.drawerPreviewGradient}
-                />
-              </View>
-
-              <View style={styles.drawerPreviewInfo}>
-                <View style={styles.drawerPreviewBadgesRow}>
-                  <TVBadge
-                    variant="primary"
-                    size="sm"
-                    label={`EPISODIO ${activeDrawerEpisode.number}`}
-                  />
-                  {activeDrawerDuration ? (
-                    <TVBadge
-                      variant="default"
-                      size="sm"
-                      label={activeDrawerDuration}
-                    />
-                  ) : null}
-                  {activeDrawerAirdate ? (
-                    <TVBadge
-                      variant="subtle"
-                      size="sm"
-                      label={activeDrawerAirdate}
-                    />
-                  ) : null}
-                  {activeDrawerEpisode.number === currentEpisodeNumber ? (
-                    <TVBadge
-                      variant="success"
-                      size="sm"
-                      label="IN RIPRODUZIONE"
-                    />
-                  ) : null}
-                </View>
-
+          <SpatialNavigationView
+            direction="vertical"
+            key="drawer-vertical-container"
+            style={{ flex: 1 }}
+          >
+            <View style={styles.drawerHeader}>
+              <View style={styles.drawerTitleRow}>
+                <ListBullets size={20} color={theme.colors.primary} weight="bold" />
                 <Text
                   numberOfLines={1}
                   ellipsizeMode="tail"
                   adjustsFontSizeToFit
-                  minimumFontScale={0.5}
-                  style={styles.drawerPreviewTitle}
+                  minimumFontScale={0.65}
+                  style={styles.drawerTitle}
                 >
-                  {activeDrawerTitle}
-                </Text>
-
-                <Text numberOfLines={2} style={styles.drawerPreviewSynopsis}>
-                  {activeDrawerSynopsis}
+                  Episodi • {displayAnimeTitle}
                 </Text>
               </View>
+
+              <View style={styles.drawerCloseIconBtn}>
+                <View style={styles.iconButtonInner}>
+                  <ArrowUp
+                    size={16}
+                    color={theme.colors.textMuted}
+                    weight="bold"
+                  />
+                </View>
+              </View>
             </View>
-          )}
 
-          <View style={{ flex: 1 }}>
-            <SpatialNavigationScrollView
-              horizontal
-              offsetFromStart={30}
-              style={styles.drawerScrollView}
-              contentContainerStyle={styles.drawerEpisodesStrip}
-            >
-              <SpatialNavigationView direction="horizontal" style={styles.drawerEpisodesRow}>
-              {/* Left batch card if not on the first batch */}
-              {safeDrawerBatchIndex > 0 && (
-                <TVFocusable
-                  key="drawer-batch-prev"
-                  onSelect={() => {
-                    onSelectBatchIndex(Math.max(0, safeDrawerBatchIndex - 1));
-                  }}
-                  style={styles.drawerEpCard}
-                  focusedStyle={styles.noOuterBorderFocused}
-                >
-                  {({ isFocused }) => (
-                    <View
-                      style={[
-                        styles.drawerEpInner,
-                        styles.drawerBatchCardInner,
-                        isFocused && styles.drawerEpInnerFocused,
-                      ]}
-                    >
-                      <SkipBack
-                        size={28}
-                        color={isFocused ? theme.colors.background : theme.colors.primary}
-                        weight="bold"
-                      />
-                      <Text
-                        style={[
-                          styles.drawerBatchCardText,
-                          isFocused && styles.drawerBatchCardTextFocused,
-                        ]}
-                      >
-                        PREV
-                      </Text>
-                      <Text
-                        style={[
-                          styles.drawerBatchCardSubText,
-                          isFocused && styles.drawerBatchCardTextFocused,
-                        ]}
-                      >
-                        {getBatchRangeLabel(detailEpisodes, safeDrawerBatchIndex - 1, 20)}
-                      </Text>
+            {/* Focused Episode Description & Preview Showcase Section */}
+            {activeDrawerEpisode && (
+              <View style={styles.drawerPreviewSection}>
+                <View style={styles.drawerPreviewThumbContainer}>
+                  {previewThumb ? (
+                    <Image
+                      source={{ uri: previewThumb }}
+                      style={styles.drawerPreviewThumb}
+                      contentFit="cover"
+                      cachePolicy="disk"
+                    />
+                  ) : (
+                    <View style={styles.drawerPreviewFallback}>
+                      <TelevisionSimple size={28} color={theme.colors.textMuted} />
                     </View>
                   )}
-                </TVFocusable>
-              )}
+                  <LinearGradient
+                    colors={['transparent', theme.colors.scrimStrong]}
+                    style={styles.drawerPreviewGradient}
+                  />
+                </View>
 
-              {visibleDrawerEpisodes.map((ep) => {
-                const isCurrent = ep.number === currentEpisodeNumber;
-                const isWatched = Boolean(watchProgressMap.get(ep.number));
-                const epThumb =
-                  drawerMetadataMap[ep.number]?.thumbnail ||
-                  ep.thumbnail ||
-                  seriesFallbackThumbnail;
+                <View style={styles.drawerPreviewInfo}>
+                  <View style={styles.drawerPreviewBadgesRow}>
+                    <TVBadge
+                      variant="primary"
+                      size="sm"
+                      label={`EPISODIO ${activeDrawerEpisode.number}`}
+                    />
+                    {activeDrawerDuration ? (
+                      <TVBadge
+                        variant="default"
+                        size="sm"
+                        label={activeDrawerDuration}
+                      />
+                    ) : null}
+                    {activeDrawerAirdate ? (
+                      <TVBadge
+                        variant="subtle"
+                        size="sm"
+                        label={activeDrawerAirdate}
+                      />
+                    ) : null}
+                    {activeDrawerEpisode.number === currentEpisodeNumber ? (
+                      <TVBadge
+                        variant="success"
+                        size="sm"
+                        label="IN RIPRODUZIONE"
+                      />
+                    ) : null}
+                  </View>
 
-                return (
-                  <TVFocusable
-                    key={ep.id || String(ep.number)}
-                    autoFocus={isCurrent}
-                    onFocus={() => {
-                      onFocusEpisode(ep);
-                    }}
-                    onSelect={() => onSelectEpisode(ep)}
-                    style={styles.drawerEpCard}
-                    focusedStyle={styles.noOuterBorderFocused}
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.5}
+                    style={styles.drawerPreviewTitle}
                   >
-                    {({ isFocused }) => (
-                      <View
-                        style={[
-                          styles.drawerEpInner,
-                          isCurrent && styles.drawerEpInnerActive,
-                          isFocused && styles.drawerEpInnerFocused,
-                        ]}
-                      >
-                        {epThumb ? (
-                          <Image
-                            source={{ uri: epThumb }}
-                            style={styles.drawerEpImage}
-                            contentFit="cover"
-                          />
-                        ) : (
-                          <View style={styles.drawerEpFallback}>
-                            <TelevisionSimple size={32} color={theme.colors.textMuted} />
-                          </View>
-                        )}
+                    {activeDrawerTitle}
+                  </Text>
 
-                        {isWatched && (
-                          <View style={styles.watchedBadge}>
-                            <CheckCircle size={14} color={theme.colors.success} weight="fill" />
-                          </View>
-                        )}
+                  <Text numberOfLines={2} style={styles.drawerPreviewSynopsis}>
+                    {activeDrawerSynopsis}
+                  </Text>
+                </View>
+              </View>
+            )}
 
-                        <LinearGradient
-                          colors={['transparent', theme.colors.overlay]}
-                          style={styles.drawerEpOverlay}
-                        >
-                          <Text numberOfLines={1} style={styles.drawerEpNumber}>Episodio {ep.number}</Text>
-                          {isCurrent && (
-                            <Text numberOfLines={1} style={styles.drawerEpCurrentText}>In riproduzione</Text>
-                          )}
-                        </LinearGradient>
-                      </View>
-                    )}
-                  </TVFocusable>
-                );
-              })}
-
-              {/* Right batch card if more episodes exist */}
-              {(safeDrawerBatchIndex + 1) * 20 < detailEpisodes.length && (
-                <TVFocusable
-                  key="drawer-batch-next"
-                  onSelect={() => {
-                    onSelectBatchIndex(Math.min(totalDrawerBatches - 1, safeDrawerBatchIndex + 1));
-                  }}
-                  style={styles.drawerEpCard}
-                  focusedStyle={styles.noOuterBorderFocused}
-                >
-                  {({ isFocused }) => (
-                    <View
-                      style={[
-                        styles.drawerEpInner,
-                        styles.drawerBatchCardInner,
-                        isFocused && styles.drawerEpInnerFocused,
-                      ]}
-                    >
-                      <SkipForward
-                        size={28}
-                        color={isFocused ? theme.colors.background : theme.colors.primary}
-                        weight="bold"
-                      />
-                      <Text
-                        style={[
-                          styles.drawerBatchCardText,
-                          isFocused && styles.drawerBatchCardTextFocused,
-                        ]}
-                      >
-                        NEXT
-                      </Text>
-                      <Text
-                        style={[
-                          styles.drawerBatchCardSubText,
-                          isFocused && styles.drawerBatchCardTextFocused,
-                        ]}
-                      >
-                        {getBatchRangeLabel(detailEpisodes, safeDrawerBatchIndex + 1, 20)}
-                      </Text>
-                    </View>
-                  )}
-                </TVFocusable>
-              )}
-            </SpatialNavigationView>
-          </SpatialNavigationScrollView>
-        </View>
-      </SpatialNavigationView>
-    </LinearGradient>
-  </View>
+            <View style={{ flex: 1 }}>
+              <SpatialNavigationScrollView
+                horizontal
+                offsetFromStart={30}
+                scrollDuration={scrollDuration}
+                style={styles.drawerScrollView}
+                contentContainerStyle={styles.drawerEpisodesStrip}
+              >
+                <SpatialNavigationView direction="horizontal" style={styles.drawerEpisodesRow}>
+                  {renderedEpisodeCards}
+                </SpatialNavigationView>
+              </SpatialNavigationScrollView>
+            </View>
+          </SpatialNavigationView>
+        </AnimatedLinearGradient>
+      </SpatialNavigationRoot>
+    </Animated.View>
   );
-};
+});
+
+PlayerEpisodesDrawer.displayName = 'PlayerEpisodesDrawer';

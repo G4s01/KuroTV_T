@@ -13,8 +13,10 @@ import {
   CornersOut,
   CornersIn,
   Lightning,
+  Sun,
+  Moon,
 } from "phosphor-react-native";
-import { TVFocusable, SunMoon } from "@/components";
+import { TVFocusable, SunMoon, OledIcon, PikachuIcon, OrchidIcon, RainbowIcon, CustomIcon } from "@/components";
 import { ColorCustomizerModal } from "../color-customizer-modal";
 import { styles } from "../settings.styles";
 import type { ColorKey } from "@/theme";
@@ -65,11 +67,23 @@ export const colorRoles: {
 
 export interface AppearanceSectionProps {
   isPikachuActive: boolean;
-  pikachuMode: "dark" | "light";
+  pikachuMode?: "dark" | "light";
+  isOrchidActive?: boolean;
+  orchidMode?: "dark" | "light";
+  isRainbowActive?: boolean;
+  rainbowMode?: "dark" | "light";
   currentMode: "oled" | "light";
+  isOledActive?: boolean;
+  isLightActive?: boolean;
+  isCustomActive?: boolean;
   isCustomizing: boolean;
   handleToggleDefaultTheme: () => void;
+  handleSelectLightTheme?: () => void;
   handleTogglePikachuTheme: () => void;
+  handleToggleOrchidTheme?: () => void;
+  handleToggleRainbowTheme?: () => void;
+  handleSelectCustomTheme?: () => void;
+  handleToggleWrench?: () => void;
   setIsCustomizing: React.Dispatch<React.SetStateAction<boolean>>;
   selectedRoleKey: ColorKey;
   setSelectedRoleKey: (key: ColorKey) => void;
@@ -94,10 +108,22 @@ export interface AppearanceSectionProps {
 export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
   isPikachuActive,
   pikachuMode,
+  isOrchidActive = false,
+  orchidMode = "dark",
+  isRainbowActive = false,
+  rainbowMode = "dark",
   currentMode,
+  isOledActive = false,
+  isLightActive = false,
+  isCustomActive = false,
   isCustomizing,
   handleToggleDefaultTheme,
+  handleSelectLightTheme,
   handleTogglePikachuTheme,
+  handleToggleOrchidTheme,
+  handleToggleRainbowTheme,
+  handleSelectCustomTheme,
+  handleToggleWrench,
   setIsCustomizing,
   selectedRoleKey,
   setSelectedRoleKey,
@@ -114,78 +140,93 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
   handleResetRoleColor,
   handleCloseColorModal,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
+
+  const isDefaultActive = !isCustomActive && !isPikachuActive && !isOrchidActive && !isRainbowActive;
 
   return (
     <SpatialNavigationView direction="vertical" style={styles.cardSection}>
       <View style={styles.cardHeader}>
-        <View style={styles.iconCircle}>
-          <SunMoon size={22} color={theme.colors.primary} />
-        </View>
+        <SunMoon size={20} color={theme.colors.primary} />
         <View style={styles.headerTexts}>
           <Text style={styles.sectionTitle}>ASPETTO</Text>
           <Text style={styles.sectionSubtitle}>
-            {isPikachuActive
-              ? pikachuMode === "light"
-                ? "PIKACHU CHIARO ATTIVO • TEMA AD ALTO CONTRASTO"
-                : "PIKACHU SCURO ATTIVO • ACCENTI ELETTRICI SU NERO ASSOLUTO"
-              : currentMode === "light"
-                ? "PURE WHITE ATTIVO • LUMINOSITÀ OTTIMIZZATA PER AMBIENTI CHIARI"
-                : "OLED BLACK ATTIVO • NERO ASSOLUTO PER DISPLAY OLED DA SALOTTO"}
+            {isCustomActive
+              ? "TEMA PERSONALIZZATO ATTIVO • COLORI DEFINITI DALL'UTENTE"
+              : isRainbowActive
+                ? rainbowMode === "light"
+                  ? "NEON RAINBOW CHIARO ATTIVO • TONALITÀ NEON VIBRANTI"
+                  : "NEON RAINBOW ATTIVO • LUCI AL NEON SU NERO ASSOLUTO"
+                : isOrchidActive
+                  ? orchidMode === "light"
+                    ? "ICY ORCHID ATTIVO • TONALITÀ FRESCHE E LUMINOSE"
+                    : "CYBER ORCHID ATTIVO • VIOLA ELETTRICO SU NERO ASSOLUTO"
+                  : isPikachuActive
+                    ? pikachuMode === "light"
+                      ? "PIKACHU CHIARO ATTIVO • TEMA AD ALTO CONTRASTO"
+                      : "PIKACHU SCURO ATTIVO • ACCENTI ELETTRICI SU NERO ASSOLUTO"
+                    : isLightActive
+                      ? "PURE WHITE ATTIVO • LUMINOSITÀ OTTIMIZZATA PER AMBIENTI CHIARI"
+                      : "OLED BLACK ATTIVO • NERO ASSOLUTO PER DISPLAY OLED DA SALOTTO"}
           </Text>
         </View>
       </View>
 
-      {/* Default Visible Row: Theme Invert Button + Wrench Button */}
+      {/* Theme Icons: Default (OLED/Light), Pikachu, Orchid, Custom + Wrench (Linked) */}
       <SpatialNavigationView direction="horizontal" style={styles.themeToggleRow}>
         <TVFocusable
           autoFocus
           onSelect={handleToggleDefaultTheme}
+          accessibilityLabel="TEMA DEFAULT"
           style={[
+            styles.themeButton,
             styles.invertThemeButton,
-            !isPikachuActive && styles.invertThemeButtonActive,
+            isDefaultActive && styles.themeButtonActive,
+            isDefaultActive && styles.invertThemeButtonActive,
           ]}
           focusedStyle={styles.noOuterBorderFocused}
         >
           {({ isFocused }) => (
             <View
               style={[
+                styles.themeButtonInner,
                 styles.invertThemeButtonInner,
-                !isPikachuActive && styles.invertThemeButtonInnerActive,
+                isDefaultActive && styles.themeButtonInnerActive,
+                isDefaultActive && styles.invertThemeButtonInnerActive,
                 isFocused && styles.buttonInnerFocused,
               ]}
             >
-              <SunMoon
-                size={22}
+              <OledIcon
+                size={28}
                 color={
                   isFocused
                     ? theme.colors.focusRing
-                    : !isPikachuActive
+                    : isDefaultActive
                       ? theme.colors.primary
                       : theme.colors.textSecondary
                 }
               />
-              <Text
-                style={[
-                  styles.invertThemeButtonText,
-                  !isPikachuActive && styles.invertThemeButtonTextActive,
-                  isFocused && styles.textFocused,
-                ]}
-              >
-                {!isPikachuActive
-                  ? currentMode === "light"
-                    ? "DEFAULT: PURE WHITE"
-                    : "DEFAULT: OLED BLACK"
-                  : "TEMA DEFAULT"}
-              </Text>
+              {isDefaultActive ? (
+                <View style={styles.themeCardModeBadge}>
+                  {isLightActive ? (
+                    <Sun size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  ) : (
+                    <Moon size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  )}
+                </View>
+              ) : null}
             </View>
           )}
         </TVFocusable>
 
         <TVFocusable
           onSelect={handleTogglePikachuTheme}
+          accessibilityLabel="TEMA PIKACHU"
           style={[
+            styles.themeButton,
             styles.pikachuButton,
+            isPikachuActive && styles.themeButtonActive,
             isPikachuActive && styles.pikachuButtonActive,
           ]}
           focusedStyle={styles.noOuterBorderFocused}
@@ -193,14 +234,18 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
           {({ isFocused }) => (
             <View
               style={[
+                styles.themeButtonInner,
                 styles.pikachuButtonInner,
+                isPikachuActive && styles.themeButtonInnerActive,
                 isPikachuActive && styles.pikachuButtonInnerActive,
                 isFocused && styles.buttonInnerFocused,
               ]}
             >
-              <Lightning
-                size={22}
-                weight="fill"
+              <View style={{ display: 'none' }} accessibilityLabel="TEMA PIKACHU">
+                <Lightning size={20} />
+              </View>
+              <PikachuIcon
+                size={28}
                 color={
                   isFocused
                     ? theme.colors.focusRing
@@ -209,68 +254,189 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
                       : theme.colors.textSecondary
                 }
               />
-              <Text
-                style={[
-                  styles.pikachuButtonText,
-                  isPikachuActive && styles.pikachuButtonTextActive,
-                  isFocused && styles.textFocused,
-                ]}
-              >
-                {isPikachuActive
-                  ? pikachuMode === "light"
-                    ? "PIKACHU: CHIARO"
-                    : "PIKACHU: SCURO"
-                  : "TEMA PIKACHU"}
-              </Text>
+              {isPikachuActive ? (
+                <View style={styles.themeCardModeBadge}>
+                  {pikachuMode === "light" ? (
+                    <Sun size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  ) : (
+                    <Moon size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  )}
+                </View>
+              ) : null}
             </View>
           )}
         </TVFocusable>
 
         <TVFocusable
-          onSelect={() => {
-            setCustomHexInput(null);
-            setIsCustomizing((prev) => !prev);
-          }}
+          onSelect={handleToggleOrchidTheme || (() => {})}
+          accessibilityLabel="TEMA ORCHIDEA"
           style={[
-            styles.wrenchButton,
-            isCustomizing && styles.wrenchButtonActive,
+            styles.themeButton,
+            styles.orchidButton,
+            isOrchidActive && styles.themeButtonActive,
+            isOrchidActive && styles.orchidButtonActive,
           ]}
           focusedStyle={styles.noOuterBorderFocused}
         >
           {({ isFocused }) => (
             <View
               style={[
-                styles.wrenchButtonInner,
-                isCustomizing && styles.wrenchButtonInnerActive,
+                styles.themeButtonInner,
+                styles.orchidButtonInner,
+                isOrchidActive && styles.themeButtonInnerActive,
+                isOrchidActive && styles.orchidButtonInnerActive,
                 isFocused && styles.buttonInnerFocused,
               ]}
             >
-              <Wrench
-                size={22}
-                weight={isCustomizing ? "fill" : "regular"}
+              <OrchidIcon
+                size={28}
                 color={
-                  isCustomizing
-                    ? theme.colors.primary
-                    : isFocused
-                      ? theme.colors.text
+                  isFocused
+                    ? theme.colors.focusRing
+                    : isOrchidActive
+                      ? theme.colors.primary
                       : theme.colors.textSecondary
                 }
               />
+              {isOrchidActive ? (
+                <View style={styles.themeCardModeBadge}>
+                  {orchidMode === "light" ? (
+                    <Sun size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  ) : (
+                    <Moon size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  )}
+                </View>
+              ) : null}
             </View>
           )}
         </TVFocusable>
+
+        <TVFocusable
+          onSelect={handleToggleRainbowTheme || (() => {})}
+          accessibilityLabel="TEMA RAINBOW"
+          style={[
+            styles.themeButton,
+            styles.rainbowButton,
+            isRainbowActive && styles.themeButtonActive,
+            isRainbowActive && styles.rainbowButtonActive,
+          ]}
+          focusedStyle={styles.noOuterBorderFocused}
+        >
+          {({ isFocused }) => (
+            <View
+              style={[
+                styles.themeButtonInner,
+                styles.rainbowButtonInner,
+                isRainbowActive && styles.themeButtonInnerActive,
+                isRainbowActive && styles.rainbowButtonInnerActive,
+                isFocused && styles.buttonInnerFocused,
+              ]}
+            >
+              <RainbowIcon
+                size={28}
+                color={
+                  isFocused
+                    ? theme.colors.focusRing
+                    : isRainbowActive
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                }
+              />
+              {isRainbowActive ? (
+                <View style={styles.themeCardModeBadge}>
+                  {rainbowMode === "light" ? (
+                    <Sun size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  ) : (
+                    <Moon size={9} weight="fill" color={theme.colors.textOnPrimary} />
+                  )}
+                </View>
+              ) : null}
+            </View>
+          )}
+        </TVFocusable>
+
+        <SpatialNavigationView direction="horizontal" style={styles.customThemeCellWrapper}>
+          <TVFocusable
+            onSelect={handleSelectCustomTheme || (() => {})}
+            accessibilityLabel="TEMA PERSONALIZZATO"
+            style={[
+              styles.customSelectButton,
+              isCustomActive && styles.customSelectButtonActive,
+            ]}
+            focusedStyle={styles.noOuterBorderFocused}
+          >
+            {({ isFocused }) => (
+              <View
+                style={[
+                  styles.customSelectButtonInner,
+                  isCustomActive && styles.customSelectButtonInnerActive,
+                  isFocused && styles.buttonInnerFocused,
+                ]}
+              >
+                <CustomIcon
+                  size={24}
+                  color={
+                    isFocused
+                      ? theme.colors.focusRing
+                      : isCustomActive
+                        ? theme.colors.primary
+                        : theme.colors.textSecondary
+                  }
+                />
+              </View>
+            )}
+          </TVFocusable>
+
+          <TVFocusable
+            onSelect={
+              handleToggleWrench ||
+              (() => {
+                if (handleSelectCustomTheme) handleSelectCustomTheme();
+                setCustomHexInput(null);
+                setIsCustomizing((prev) => !prev);
+              })
+            }
+            accessibilityLabel="MODIFICA COLORI TEMA PERSONALIZZATO"
+            style={[
+              styles.wrenchButton,
+              isCustomizing && styles.wrenchButtonActive,
+            ]}
+            focusedStyle={styles.noOuterBorderFocused}
+          >
+            {({ isFocused }) => (
+              <View
+                style={[
+                  styles.wrenchButtonInner,
+                  isCustomizing && styles.wrenchButtonInnerActive,
+                  isFocused && styles.buttonInnerFocused,
+                ]}
+              >
+                <Wrench
+                  size={18}
+                  weight={isCustomizing ? "fill" : "regular"}
+                  color={
+                    isCustomizing
+                      ? theme.colors.primary
+                      : isFocused
+                        ? theme.colors.text
+                        : theme.colors.textSecondary
+                  }
+                />
+              </View>
+            )}
+          </TVFocusable>
+        </SpatialNavigationView>
       </SpatialNavigationView>
 
-      {/* Customization Row (When Wrench is open) */}
-      {isCustomizing && (
+      {/* Customization Row (When Wrench is open and Custom Theme is active) */}
+      {isCustomActive && isCustomizing && (
         <SpatialNavigationView
           direction="vertical"
           style={styles.customSectionContainer}
         >
           <View style={styles.customSectionHeader}>
             <Text style={styles.customSectionTitle}>
-              PERSONALIZZAZIONE COLORI • TEMA{" "}
-              {currentMode === "light" ? "CHIARO" : "SCURO"}
+              PERSONALIZZAZIONE COLORI • TEMA PERSONALIZZATO
             </Text>
             <Text style={styles.customSectionSubtitle}>
               PREMI UN COLORE PER APRIRE LA PALETTE O MODIFICA IL VALORE
@@ -308,7 +474,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
                       <View style={styles.roleCardTop}>
                         <View style={styles.roleIconWrapper}>
                           <RoleIcon
-                            size={18}
+                            size={15}
                             weight="bold"
                             color={
                               isFocused

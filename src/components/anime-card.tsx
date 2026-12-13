@@ -1,17 +1,22 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleProp, ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import type { SpatialNavigationNodeRef } from "react-tv-space-navigation";
 import { TVFocusable } from "./tv-focusable";
 import { AnimeItem } from "@/types";
+
+const CARD_GRADIENT_LOCATIONS: [number, number, number] = [0.3, 0.65, 1.0];
 
 interface AnimeCardProps {
   item: AnimeItem;
   onSelect: (item: AnimeItem) => void;
+  onLongSelect?: (item: AnimeItem) => void;
   onFocus?: (item: AnimeItem) => void;
   onBlur?: () => void;
   autoFocus?: boolean;
+  focusRef?: React.RefObject<SpatialNavigationNodeRef | null>;
   style?: StyleProp<ViewStyle>;
   width?: number;
   height?: number;
@@ -35,42 +40,58 @@ const formatBadge = (badge?: string): string | undefined => {
     .trim();
 };
 
-export const AnimeCard: React.FC<AnimeCardProps> = ({
+export const AnimeCard: React.FC<AnimeCardProps> = React.memo(({
   item,
   onSelect,
+  onLongSelect,
   onFocus,
   onBlur,
   autoFocus,
+  focusRef,
   style,
-  width = 200,
-  height = 300,
+  width = 155,
+  height = 230,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
 
-  // Determine audio / episode badge
-  const lowerAudio = (item.audio || "").toLowerCase();
-  const lowerTitle = (item.title || "").toLowerCase();
-  const isDub =
-    lowerAudio.includes("ita") ||
-    lowerTitle.includes("(ita)") ||
-    lowerTitle.includes(" ita");
-  const isSub = lowerAudio.includes("sub") || lowerTitle.includes("sub");
-  const formattedEpisodeBadge = formatBadge(item.badge);
-  const audioBadge =
-    formattedEpisodeBadge || (isDub ? "DUB ITA" : isSub ? "SUB ITA" : undefined);
+  const idleGradientColors = useMemo<[string, string, string]>(
+    () => ["transparent", theme.colors.scrimStart, theme.colors.scrimStrong],
+    [theme.colors.scrimStart, theme.colors.scrimStrong],
+  );
+  const focusedGradientColors = useMemo<[string, string, string]>(
+    () => ["transparent", theme.colors.scrimMid, theme.colors.scrimEnd],
+    [theme.colors.scrimMid, theme.colors.scrimEnd],
+  );
 
-  // Status badge
-  const isOngoing =
-    item.status?.toLowerCase().includes("ongoing") ||
-    item.status?.toLowerCase().includes("corso");
+  // Determine audio / episode badge & ongoing status
+  const { audioBadge, isDub, isOngoing } = useMemo(() => {
+    const lowerAudio = (item.audio || "").toLowerCase();
+    const lowerTitle = (item.title || "").toLowerCase();
+    const isD =
+      lowerAudio.includes("ita") ||
+      lowerTitle.includes("(ita)") ||
+      lowerTitle.includes(" ita");
+    const isS = lowerAudio.includes("sub") || lowerTitle.includes("sub");
+    const formattedEpisodeBadge = formatBadge(item.badge);
+    const aBadge =
+      formattedEpisodeBadge || (isD ? "DUB ITA" : isS ? "SUB ITA" : undefined);
+    const ongoing =
+      item.status?.toLowerCase().includes("ongoing") ||
+      item.status?.toLowerCase().includes("corso");
+    return { audioBadge: aBadge, isDub: isD, isOngoing: Boolean(ongoing) };
+  }, [item.audio, item.title, item.badge, item.status]);
 
   return (
     <TVFocusable
       onSelect={() => onSelect(item)}
+      onLongSelect={onLongSelect ? () => onLongSelect(item) : undefined}
       onFocus={() => onFocus?.(item)}
       onBlur={onBlur}
       autoFocus={autoFocus}
+      focusRef={focusRef}
       style={[styles.cardContainer, { width, height }, style]}
+      focusedStyle={styles.noOuterBorderFocused}
     >
       {({ isFocused }) => (
         <View
@@ -83,7 +104,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
             source={{ uri: item.thumbnail }}
             style={styles.image}
             contentFit="cover"
-            cachePolicy="disk"
+            cachePolicy="memory-disk" // cachePolicy="disk"
             transition={300}
           />
 
@@ -106,7 +127,10 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
                   <Text
                     numberOfLines={1}
                     ellipsizeMode="tail"
-                    style={styles.audioBadgeText}
+                    style={[
+                      styles.audioBadgeText,
+                      isDub && styles.audioBadgeTextDub,
+                    ]}
                   >
                     {audioBadge}
                   </Text>
@@ -124,16 +148,8 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
 
           {/* Gradient & Title Overlay at Bottom */}
           <LinearGradient
-            colors={
-              theme.name === "light"
-                ? isFocused
-                  ? ["transparent", "rgba(255, 255, 255, 0.75)", "rgba(255, 255, 255, 0.98)"]
-                  : ["transparent", "rgba(255, 255, 255, 0.5)", "rgba(255, 255, 255, 0.92)"]
-                : isFocused
-                  ? ["transparent", "rgba(0, 0, 0, 0.5)", "rgba(0, 0, 0, 0.98)"]
-                  : ["transparent", "rgba(0, 0, 0, 0.3)", "rgba(0, 0, 0, 0.88)"]
-            }
-            locations={[0.3, 0.65, 1.0]}
+            colors={isFocused ? focusedGradientColors : idleGradientColors}
+            locations={CARD_GRADIENT_LOCATIONS}
             style={styles.gradientOverlay}
           >
             <Text
@@ -152,11 +168,21 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({
       )}
     </TVFocusable>
   );
-};
+});
+
+AnimeCard.displayName = "AnimeCard";
 
 const styles = StyleSheet.create((theme) => ({
   cardContainer: {
     borderRadius: theme.radius.md,
+    borderWidth: 0,
+    borderColor: "transparent",
+  },
+  noOuterBorderFocused: {
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    shadowOpacity: 0,
+    elevation: 0,
   },
   innerContainer: {
     flex: 1,
@@ -166,16 +192,24 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 2,
     borderColor: "transparent",
   },
-  innerContainerFocused: {},
+  innerContainerFocused: {
+    backgroundColor: theme.colors.focusCard,
+    borderColor: theme.colors.focusRing,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 4,
+    elevation: 4,
+  },
   image: {
     width: "100%",
     height: "100%",
   },
   topBadgesRow: {
     position: "absolute",
-    top: 8,
-    left: 8,
-    right: 8,
+    top: 6,
+    left: 6,
+    right: 6,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -190,58 +224,64 @@ const styles = StyleSheet.create((theme) => ({
   },
   rankBadge: {
     backgroundColor: theme.colors.primary,
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: theme.radius.xs,
     flexShrink: 0,
   },
   rankBadgeText: {
-    color: theme.colors.text,
-    fontSize: 10,
+    fontFamily: theme.typography.fontFamily,
+    color: theme.colors.textOnPrimary,
+    fontSize: 9,
     fontWeight: "bold",
     textTransform: "uppercase",
   },
   audioBadge: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     paddingVertical: 2,
-    borderRadius: 4,
-    maxWidth: 110,
+    borderRadius: theme.radius.xs,
+    maxWidth: 96,
     flexShrink: 1,
   },
   audioBadgeDub: {
     backgroundColor: theme.colors.primary,
   },
   audioBadgeSub: {
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surfaceGlassElevated,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderSubtle,
   },
   audioBadgeText: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.text,
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: "bold",
     letterSpacing: 0.3,
     textTransform: "uppercase",
   },
+  audioBadgeTextDub: {
+    color: theme.colors.textOnPrimary,
+  },
   statusBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    backgroundColor: theme.colors.surfaceSubtle,
+    gap: 3,
+    backgroundColor: theme.colors.surfaceGlassElevated,
     borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: 6,
+    borderColor: theme.colors.borderSubtle,
+    paddingHorizontal: 5,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: theme.radius.xs,
     flexShrink: 0,
   },
   ongoingDot: {
-    width: 6,
-    height: 6,
+    width: 5,
+    height: 5,
     borderRadius: 3,
     backgroundColor: theme.colors.success,
   },
   statusBadgeText: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.text,
     fontSize: 9,
     fontWeight: "700",
@@ -254,14 +294,16 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     height: "60%",
     justifyContent: "flex-end",
-    padding: 10,
+    padding: 8,
   },
   title: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.text,
-    fontSize: 15,
+    fontSize: 11.5,
     fontWeight: "600",
-    lineHeight: 20,
-    textShadowColor: theme.name === 'light' ? 'transparent' : 'rgba(0, 0, 0, 0.9)',
+    lineHeight: 15,
+    letterSpacing: 0.1,
+    textShadowColor: theme.colors.scrimStrong,
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
     textTransform: "uppercase",
@@ -271,9 +313,10 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: "bold",
   },
   genreText: {
+    fontFamily: theme.typography.fontFamily,
     color: theme.colors.textSecondary,
-    fontSize: 12,
-    marginTop: 4,
+    fontSize: 9.5,
+    marginTop: 2,
     textTransform: "uppercase",
   },
 }));

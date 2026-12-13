@@ -27,7 +27,8 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
   onDismissBanner,
   onCancelCountdown,
 }) => {
-  const { theme } = useUnistyles();
+  const { theme, rt } = useUnistyles();
+  void rt.themeName;
 
   return (
     <>
@@ -35,7 +36,7 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
       {showSmartEndingBanner && nextEpisode && (
         <View style={styles.smartEndingBanner}>
           <View style={styles.endingBannerHeader}>
-            <FastForward size={24} color={theme.colors.primary} weight="duotone" />
+            <FastForward size={20} color={theme.colors.primary} weight="duotone" />
             <View style={styles.endingBannerTexts}>
               <Text style={styles.endingBannerTitle}>Prossimo Episodio: Ep. {nextEpisode.number}</Text>
               <Text style={styles.endingBannerSubtitle}>
@@ -52,7 +53,11 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
             >
               {({ isFocused }) => (
                 <View style={styles.actionInner}>
-                  <Play size={18} color={theme.colors.text} weight="fill" />
+                  <Play
+                    size={16}
+                    color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
+                    weight="fill"
+                  />
                   <Text style={[styles.endingPlayNextText, isFocused && styles.textFocused]}>
                     Riproduci Ora
                   </Text>
@@ -66,7 +71,7 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
             >
               {({ isFocused }) => (
                 <View style={styles.actionInner}>
-                  <X size={18} color={isFocused ? theme.colors.text : theme.colors.textSecondary} />
+                  <X size={16} color={isFocused ? theme.colors.text : theme.colors.textSecondary} />
                   <Text style={[styles.endingDismissText, isFocused && styles.textFocused]}>
                     Rimani qui (Post-credits)
                   </Text>
@@ -80,7 +85,7 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
       {/* Video End 10-Second Auto Countdown */}
       {autoCountdown !== null && nextEpisode && (
         <View style={styles.countdownModal}>
-          <Sparkle size={48} color={theme.colors.primary} weight="duotone" />
+          <Sparkle size={36} color={theme.colors.primary} weight="duotone" />
           <Text style={styles.countdownTitle}>Episodio Completato</Text>
           <Text style={styles.countdownSubtitle}>
             Prossimo episodio (Ep. {nextEpisode.number}) tra {autoCountdown} secondi...
@@ -94,8 +99,12 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
             >
               {({ isFocused }) => (
                 <View style={styles.actionInner}>
-                  <Play size={20} color={theme.colors.text} weight="fill" />
-                  <Text style={[styles.countdownBtnText, isFocused && styles.textFocused]}>
+                  <Play
+                    size={16}
+                    color={isFocused ? theme.colors.text : theme.colors.textOnPrimary}
+                    weight="fill"
+                  />
+                  <Text style={[styles.countdownPrimaryBtnText, isFocused && styles.textFocused]}>
                     Riproduci Subito
                   </Text>
                 </View>
@@ -108,7 +117,7 @@ export const PlayerEndingModal: React.FC<PlayerEndingModalProps> = ({
             >
               {({ isFocused }) => (
                 <View style={styles.actionInner}>
-                  <X size={20} color={theme.colors.text} />
+                  <X size={16} color={isFocused ? theme.colors.text : theme.colors.textSecondary} />
                   <Text style={[styles.countdownBtnText, isFocused && styles.textFocused]}>
                     Annulla
                   </Text>

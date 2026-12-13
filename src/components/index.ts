@@ -8,3 +8,8 @@ export * from './header';
 export * from './tv-sidebar';
 export * from './update-modal';
 export * from './sun-moon';
+export * from './theme-icons';
+export * from './exit-modal';
+export * from './tv-confirm-modal';
+export * from './qr-code-svg';
+export * from './skeleton';

@@ -58,7 +58,11 @@ describe('Release Pipeline & Compilation Data Contract', () => {
       'build-release.sh must clean previous APKs to prevent stale artifact publishing'
     );
 
-    // 5. Must handle clean working tree and duplicate git tags safely (Option 0 support)
+    // 5. Must stage all local source changes, handle clean working tree and duplicate git tags safely (Option 0 support)
+    assert.ok(
+      scriptContent.includes('git add -A'),
+      'build-release.sh must stage all local source changes (git add -A) before committing'
+    );
     assert.ok(
       scriptContent.includes('git diff --staged --quiet'),
       'build-release.sh must check for staged changes before committing'
@@ -66,6 +70,25 @@ describe('Release Pipeline & Compilation Data Contract', () => {
     assert.ok(
       scriptContent.includes('git rev-parse "${TAG_NAME}"'),
       'build-release.sh must check if tag already exists before tagging'
+    );
+    assert.ok(
+      scriptContent.includes('git push origin "${CURRENT_BRANCH}" --progress') &&
+        !scriptContent.includes('git push origin HEAD --progress || true'),
+      'build-release.sh must push the active branch to origin without swallowing failures'
+    );
+    assert.ok(
+      scriptContent.includes('--skip-build') && scriptContent.includes('SKIP_BUILD=1'),
+      'build-release.sh must support --skip-build to reuse existing APKs'
+    );
+    assert.ok(
+      scriptContent.includes('COMMIT_CONFIRM') && scriptContent.includes('COMMIT_CONFIRM="${COMMIT_CONFIRM:-y}"'),
+      'build-release.sh must prompt explicitly for local commit with default y'
+    );
+    assert.ok(
+      scriptContent.includes('gh release delete "${TAG_NAME}" --yes') &&
+        scriptContent.includes('gh release edit "${TAG_NAME}"') &&
+        scriptContent.includes('gh release delete-asset "${TAG_NAME}"'),
+      'build-release.sh must refresh existing GitHub release date/notes and prune obsolete build assets'
     );
 
     // 6. Must pass parameters safely to node for changelog updates without bash parameter expansion conflicts
