@@ -10,34 +10,24 @@ import { animeSearchQueryOptions, useAnimeSearch, AppStorage, stopNativeVoiceLis
 import { useDpadPrefetch } from '@/hooks';
 import type { AnimeItem } from '@/types';
 import type { SearchResult } from '@/services/scraper/parsers/search.parser';
-import { computeLocalAutocompleteSuggestions, resolvePrintableHardwareKey } from './helpers';
+import {
+  computeLocalAutocompleteSuggestions,
+  HARDWARE_NAVIGATION_KEYS,
+  isHardwareNavigationKey,
+  resolvePrintableHardwareKey,
+} from './helpers';
 import { styles } from './search.styles';
 import { useVoiceDictation } from './use-voice-dictation';
 import {
-  SearchVirtualKeyboard,
-  SearchSuggestions,
-  SearchResultsGrid,
-  SearchResultsSkeleton,
-  SearchHistoryChips,
-  SearchVoiceOverlay,
-  SearchVoiceAlternatives,
-  type SearchHistoryConfirmModal,
-  type PaginationFocusTarget,
+  SearchVirtualKeyboard, SearchSuggestions, SearchResultsGrid, SearchResultsSkeleton,
+  SearchHistoryChips, SearchVoiceOverlay, SearchVoiceAlternatives,
+  type SearchHistoryConfirmModal, type PaginationFocusTarget,
 } from './components';
-
-const HARDWARE_NAVIGATION_KEYS = [
-  'up', 'down', 'left', 'right', 'select', 'enter',
-  'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight', 'dpadCenter',
-  'longUp', 'longDown', 'longLeft', 'longRight', 'longSelect',
-  'playPause', 'play', 'pause', 'next', 'previous', 'rewind',
-  'fastForward', 'stop', 'menu', 'info', 'channelUp', 'channelDown',
-  'back', 'escape', 'tab', 'volumeUp', 'volumeDown', 'volumeMute', 'mute',
-];
 
 export const SearchScreen: React.FC = () => {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { voiceTrigger } = useLocalSearchParams<{ voiceTrigger?: string }>();
+  const { voiceTrigger, externalQuery, externalTrigger } = useLocalSearchParams<{ voiceTrigger?: string; externalQuery?: string; externalTrigger?: string }>();
   const { theme, rt } = useUnistyles();
   void rt.themeName;
 
@@ -72,8 +62,14 @@ export const SearchScreen: React.FC = () => {
     handleExecuteSearch(top);
   }, [handleExecuteSearch]);
 
-  const voice = useVoiceDictation({ voiceTrigger, onVoiceSearchSuccess: handleVoiceSuccess });
+  const voice = useVoiceDictation({ voiceTrigger, externalQuery, externalTrigger, onVoiceSearchSuccess: handleVoiceSuccess });
   const { setVoiceAlternatives } = voice;
+
+  const handleChangeQuery = useCallback((nextQuery: string) => {
+    setVoiceAlternatives([]);
+    setQuery(nextQuery);
+    if (nextQuery.trim().length === 0) { setActiveSearchQuery(''); setPage(1); }
+  }, [setVoiceAlternatives]);
 
   const handleSelectAlternative = useCallback((alt: string) => {
     setQuery(alt);
@@ -107,14 +103,25 @@ export const SearchScreen: React.FC = () => {
     setVoiceAlternatives([]); setFocusedAnime(null); setHistoryConfirmModal(null);
   }, [setVoiceAlternatives]);
 
-  const executeRef = useRef(handleExecuteSearch);
-  const startVoiceRef = useRef(voice.startVoiceDictation);
-  const overlayVisibleRef = useRef(voice.isVoiceOverlayVisible);
+  const hwStateRef = useRef({
+    execute: handleExecuteSearch,
+    startVoice: voice.startVoiceDictation,
+    retryVoice: voice.retryNativeDictation,
+    overlayVisible: voice.isVoiceOverlayVisible,
+    listeningState: voice.voiceListeningState,
+    systemInputActive: false,
+  });
   useEffect(() => {
-    executeRef.current = handleExecuteSearch;
-    startVoiceRef.current = voice.startVoiceDictation;
-    overlayVisibleRef.current = voice.isVoiceOverlayVisible;
-  }, [handleExecuteSearch, voice.startVoiceDictation, voice.isVoiceOverlayVisible]);
+    Object.assign(hwStateRef.current, {
+      execute: handleExecuteSearch,
+      startVoice: voice.startVoiceDictation,
+      retryVoice: voice.retryNativeDictation,
+      overlayVisible: voice.isVoiceOverlayVisible,
+      listeningState: voice.voiceListeningState,
+    });
+  }, [handleExecuteSearch, voice.startVoiceDictation, voice.retryNativeDictation, voice.isVoiceOverlayVisible, voice.voiceListeningState]);
+
+  const handleSystemInputActiveChange = useCallback((active: boolean) => { hwStateRef.current.systemInputActive = active; }, []);
 
   // Hardware & Physical Keyboard + Remote shortcuts (Mic/Search, Play=Space, Rew=Backspace, FF=Search)
   useEffect(() => {
@@ -122,7 +129,7 @@ export const SearchScreen: React.FC = () => {
     const navigationKeys = HARDWARE_NAVIGATION_KEYS;
     if (Platform.OS === 'web') {
       const handleWebKeyDown = (e: KeyboardEvent) => {
-        if (e.ctrlKey || e.metaKey || e.altKey || overlayVisibleRef.current) return;
+        if (e.ctrlKey || e.metaKey || e.altKey || hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive) return;
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab', 'Escape'].includes(e.key)) return;
         if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault?.(); handleBackspace(); return; }
         const resolved = resolvePrintableHardwareKey('', e.key, e.code);
@@ -137,24 +144,20 @@ export const SearchScreen: React.FC = () => {
       if (!event?.eventType) return;
       const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
       const eventType = String(event.eventType);
-      const lowerType = eventType.toLowerCase();
       if (action === 0) activeDownKeys.add(eventType);
       else if (action === 1 && activeDownKeys.has(eventType)) { activeDownKeys.delete(eventType); return; }
 
       if (eventType === 'voiceSearch') {
-        if (overlayVisibleRef.current) void stopNativeVoiceListening();
-        else void startVoiceRef.current();
+        if (hwStateRef.current.overlayVisible) {
+          void (hwStateRef.current.listeningState === 'error' ? hwStateRef.current.retryVoice() : stopNativeVoiceListening());
+        } else void hwStateRef.current.startVoice();
         return;
       }
-      if (overlayVisibleRef.current) return;
+      if (hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive) return;
       if (eventType === 'playPause') { handleKeyPress(' '); return; }
       if (eventType === 'rewind') { handleBackspace(); return; }
-      if (eventType === 'fastForward') { executeRef.current(); return; }
-      if (navigationKeys.includes(eventType) || navigationKeys.some((k) => k.toLowerCase() === lowerType)) return;
-      if (typeof event.key === 'string') {
-        const lk = event.key.toLowerCase();
-        if (lk.startsWith('arrow') || lk === 'enter' || lk === 'escape' || lk === 'tab' || lk === 'back') return;
-      }
+      if (eventType === 'fastForward') { hwStateRef.current.execute(); return; }
+      if (isHardwareNavigationKey(eventType, event.key, navigationKeys)) return;
       const resolved = resolvePrintableHardwareKey(eventType, event.key, event.code);
       if (resolved?.action === 'backspace') handleBackspace();
       else if (resolved?.action === 'space') handleKeyPress(' ');
@@ -206,17 +209,12 @@ export const SearchScreen: React.FC = () => {
         <SpatialNavigationView direction="vertical" style={styles.keyboardColumn}>
           <View style={isResultsFocused ? styles.keyboardColumnDimmed : styles.keyboardColumnInner}>
             <SearchVirtualKeyboard
-              query={query}
-              isFetching={isFetching}
-              isVoiceAvailable={voice.isVoiceAvailable}
-              voiceLanguage={voice.voiceLanguage}
-              onKeyPress={handleKeyPress}
-              onBackspace={handleBackspace}
-              onClear={handleClear}
-              onExecuteSearch={handleExecuteSearch}
-              onStartVoice={() => void voice.startVoiceDictation()}
-              onToggleVoiceLanguage={voice.toggleVoiceLanguage}
-              onFocusKeyboard={handleFocusKeyboard}
+              query={query} isFetching={isFetching}
+              isVoiceAvailable={voice.isVoiceAvailable} voiceLanguage={voice.voiceLanguage}
+              onKeyPress={handleKeyPress} onChangeQuery={handleChangeQuery}
+              onBackspace={handleBackspace} onClear={handleClear} onExecuteSearch={handleExecuteSearch}
+              onStartVoice={() => void voice.startVoiceDictation()} onToggleVoiceLanguage={voice.toggleVoiceLanguage}
+              onSystemInputActiveChange={handleSystemInputActiveChange} onFocusKeyboard={handleFocusKeyboard}
             />
           </View>
         </SpatialNavigationView>
@@ -326,16 +324,11 @@ export const SearchScreen: React.FC = () => {
       </SpatialNavigationView>
 
       <SearchVoiceOverlay
-        visible={voice.isVoiceOverlayVisible}
-        listeningState={voice.voiceListeningState}
-        language={voice.voiceLanguage}
-        partialTranscript={voice.voicePartial}
-        rmsLevel={voice.voiceRms}
-        errorMessage={voice.voiceError}
-        onStopAndSearch={voice.stopAndSearchVoice}
-        onRetry={() => void voice.startVoiceDictation()}
-        onSwitchLanguage={voice.switchOverlayLanguage}
-        onCancel={voice.cancelVoiceOverlay}
+        visible={voice.isVoiceOverlayVisible} listeningState={voice.voiceListeningState}
+        language={voice.voiceLanguage} partialTranscript={voice.voicePartial}
+        rmsLevel={voice.voiceRms} errorMessage={voice.voiceError}
+        onStopAndSearch={voice.stopAndSearchVoice} onRetry={() => void voice.retryNativeDictation()}
+        onSwitchLanguage={voice.switchOverlayLanguage} onCancel={voice.cancelVoiceOverlay}
       />
     </TVScreen>
   );

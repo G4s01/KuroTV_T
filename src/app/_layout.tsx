@@ -35,6 +35,8 @@ import {
   SyncManager,
   MalAuthService,
   MalSyncService,
+  consumePendingSearchQuery,
+  subscribeExternalSearchQueries,
   scraperConfig,
   type UpdateManifest,
 } from '@/services';
@@ -82,6 +84,7 @@ const subscribers: SpatialCallback[] = [];
 const activeDownKeys = new Set<string>();
 let activeRoutePathname = '/';
 let globalVoiceSearchHandler: (() => void) | null = null;
+let lastGlobalVoiceTriggerAt = 0;
 
 if (Platform.OS !== 'web') {
   const hwKeyGlobal = globalThis as typeof globalThis & {
@@ -93,6 +96,20 @@ if (Platform.OS !== 'web') {
     const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
     const eventType = event.eventType;
 
+    if (eventType === 'voiceSearch') {
+      const now = Date.now();
+      if (now - lastGlobalVoiceTriggerAt < 250) return;
+      lastGlobalVoiceTriggerAt = now;
+      const cleanPath = (activeRoutePathname || '/').replace(/\/$/, '') || '/';
+      if (cleanPath === '/player' || cleanPath.startsWith('/player/')) {
+        return;
+      }
+      if (cleanPath !== '/search' && !cleanPath.startsWith('/search/')) {
+        globalVoiceSearchHandler?.();
+      }
+      return;
+    }
+
     // Deduplicate: If ACTION_DOWN (0) is emitted, handle it and mark as active so ACTION_UP (1) is ignored.
     // In react-native-tvos default on Android TV, only ACTION_UP (1) is emitted, which will be handled normally.
     if (action === 0) {
@@ -102,17 +119,6 @@ if (Platform.OS !== 'web') {
         activeDownKeys.delete(eventType);
         return;
       }
-    }
-
-    if (eventType === 'voiceSearch') {
-      const cleanPath = (activeRoutePathname || '/').replace(/\/$/, '') || '/';
-      if (cleanPath === '/player' || cleanPath.startsWith('/player/')) {
-        return;
-      }
-      if (cleanPath !== '/search' && !cleanPath.startsWith('/search/')) {
-        globalVoiceSearchHandler?.();
-      }
-      return;
     }
 
     const dir = nativeKeyMapping[eventType];
@@ -174,8 +180,34 @@ export default function RootLayout() {
         params: { voiceTrigger: String(Date.now()) },
       } as any);
     };
+
+    const routeExternalQuery = (externalQuery: string) => {
+      const cleanPath = (activeRoutePathname || '/').replace(/\/$/, '') || '/';
+      if (cleanPath === '/search' || cleanPath.startsWith('/search/')) {
+        return;
+      }
+      router.replace({
+        pathname: '/search',
+        params: {
+          externalQuery,
+          externalTrigger: String(Date.now()),
+        },
+      } as any);
+    };
+
+    void consumePendingSearchQuery().then((pending) => {
+      if (pending) {
+        routeExternalQuery(pending);
+      }
+    });
+    const unsubExternal = subscribeExternalSearchQueries((incoming) => {
+      void consumePendingSearchQuery();
+      routeExternalQuery(incoming);
+    });
+
     return () => {
       globalVoiceSearchHandler = null;
+      unsubExternal();
     };
   }, [router]);
 

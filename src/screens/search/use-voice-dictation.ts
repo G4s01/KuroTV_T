@@ -3,23 +3,37 @@ import {
   AppStorage,
   cancelNativeVoiceListening,
   checkVoiceSearchSupport,
+  consumePendingSearchQuery,
+  getInitialVoiceSupportSync,
   runVoiceDictationWithFallback,
+  startNativeSpeechFallback,
   stopNativeVoiceListening,
+  subscribeExternalSearchQueries,
   subscribeVoiceSearchEvents,
+  type VoiceDictationOutcome,
   type VoiceLanguage,
   type VoiceListeningState,
+  type VoiceSupportStatus,
 } from '@/services';
 
 export interface UseVoiceDictationOptions {
   voiceTrigger?: string;
+  externalQuery?: string;
+  externalTrigger?: string;
   onVoiceSearchSuccess: (primaryQuery: string, alternatives: string[]) => void;
 }
 
+const INTENT_ABORT_FALLBACK_THRESHOLD_MS = 650;
+
 export function useVoiceDictation({
   voiceTrigger,
+  externalQuery,
+  externalTrigger,
   onVoiceSearchSuccess,
 }: UseVoiceDictationOptions) {
-  const [isVoiceAvailable, setIsVoiceAvailable] = useState(false);
+  const [isVoiceAvailable, setIsVoiceAvailable] = useState(
+    () => getInitialVoiceSupportSync().available,
+  );
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(() =>
     AppStorage.getVoiceLanguage(),
   );
@@ -32,9 +46,11 @@ export function useVoiceDictation({
   const [voiceRms, setVoiceRms] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
+  const supportRef = useRef<VoiceSupportStatus | null>(null);
   const voiceBusyRef = useRef(false);
   const lastVoiceTriggerAtRef = useRef(0);
   const lastRouteTriggerRef = useRef<string | undefined>(undefined);
+  const lastExternalTriggerRef = useRef<string | undefined>(undefined);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSuccessRef = useRef(onVoiceSearchSuccess);
 
@@ -50,6 +66,32 @@ export function useVoiceDictation({
       noticeTimerRef.current = null;
     }, 4000);
   }, []);
+
+  const applyDictationOutcome = useCallback(
+    (outcome: VoiceDictationOutcome) => {
+      if (outcome.mode === 'intent') {
+        if (outcome.status === 'success' && outcome.transcripts.length > 0) {
+          const [top, ...rest] = outcome.transcripts;
+          const alts = rest.slice(0, 3);
+          setVoiceAlternatives(alts);
+          onSuccessRef.current(top, alts);
+        }
+        return;
+      }
+      if (outcome.mode === 'native') {
+        setVoiceError(null);
+        setVoicePartial('');
+        setVoiceRms(0);
+        setVoiceListeningState('starting');
+        setIsVoiceOverlayVisible(true);
+        return;
+      }
+      if (outcome.mode === 'none') {
+        showVoiceNotice(outcome.reason);
+      }
+    },
+    [showVoiceNotice],
+  );
 
   const toggleVoiceLanguage = useCallback(() => {
     setVoiceLanguage((prev) => {
@@ -79,28 +121,58 @@ export function useVoiceDictation({
       const targetLang = overrideLang ?? voiceLanguage;
 
       try {
+        const startedAt = Date.now();
         const outcome = await runVoiceDictationWithFallback({ language: targetLang });
-        if (outcome.mode === 'intent') {
-          if (outcome.status === 'success' && outcome.transcripts.length > 0) {
-            const [top, ...rest] = outcome.transcripts;
-            const alts = rest.slice(0, 3);
-            setVoiceAlternatives(alts);
-            onSuccessRef.current(top, alts);
+        if (outcome.mode === 'intent' && outcome.status === 'canceled') {
+          const elapsedMs = Date.now() - startedAt;
+          const currentSupport = supportRef.current ?? getInitialVoiceSupportSync();
+          if (
+            elapsedMs < INTENT_ABORT_FALLBACK_THRESHOLD_MS &&
+            currentSupport.recognizerSupported
+          ) {
+            const fallbackOutcome = await startNativeSpeechFallback({ language: targetLang });
+            applyDictationOutcome(fallbackOutcome);
+          } else {
+            showVoiceNotice('Dettatura vocale annullata');
           }
-        } else if (outcome.mode === 'native') {
+          return;
+        }
+        applyDictationOutcome(outcome);
+      } finally {
+        voiceBusyRef.current = false;
+      }
+    },
+    [voiceLanguage, applyDictationOutcome, showVoiceNotice],
+  );
+
+  const retryNativeDictation = useCallback(
+    async (overrideLang?: VoiceLanguage) => {
+      const targetLang = overrideLang ?? voiceLanguage;
+      const currentSupport = supportRef.current ?? getInitialVoiceSupportSync();
+      if (!currentSupport.recognizerSupported) {
+        setIsVoiceOverlayVisible(false);
+        await startVoiceDictation(targetLang);
+        return;
+      }
+      if (voiceBusyRef.current) return;
+      voiceBusyRef.current = true;
+      try {
+        const outcome = await startNativeSpeechFallback({ language: targetLang });
+        if (outcome.mode === 'native') {
           setVoiceError(null);
           setVoicePartial('');
           setVoiceRms(0);
           setVoiceListeningState('starting');
           setIsVoiceOverlayVisible(true);
         } else if (outcome.mode === 'none') {
-          showVoiceNotice(outcome.reason);
+          setVoiceListeningState('error');
+          setVoiceError(outcome.reason);
         }
       } finally {
         voiceBusyRef.current = false;
       }
     },
-    [voiceLanguage, showVoiceNotice],
+    [voiceLanguage, startVoiceDictation],
   );
 
   const stopAndSearchVoice = useCallback(() => {
@@ -121,13 +193,16 @@ export function useVoiceDictation({
     const next: VoiceLanguage = voiceLanguage === 'it-IT' ? 'en-US' : 'it-IT';
     setVoiceLanguage(next);
     AppStorage.setVoiceLanguage(next);
-    void cancelNativeVoiceListening().then(() => startVoiceDictation(next));
-  }, [voiceLanguage, startVoiceDictation]);
+    void cancelNativeVoiceListening().then(() => retryNativeDictation(next));
+  }, [voiceLanguage, retryNativeDictation]);
 
   useEffect(() => {
     let mounted = true;
     checkVoiceSearchSupport().then((support) => {
-      if (mounted) setIsVoiceAvailable(support.available);
+      if (mounted) {
+        supportRef.current = support;
+        setIsVoiceAvailable(support.available);
+      }
     });
     return () => {
       mounted = false;
@@ -146,6 +221,9 @@ export function useVoiceDictation({
         setVoicePartial(ev.results[0]);
       } else if (ev.type === 'speechEnd') {
         setVoiceListeningState('processing');
+      } else if (ev.type === 'cancelled') {
+        setIsVoiceOverlayVisible(false);
+        setVoiceListeningState('idle');
       } else if (ev.type === 'result') {
         setIsVoiceOverlayVisible(false);
         setVoiceListeningState('idle');
@@ -174,6 +252,32 @@ export function useVoiceDictation({
     return () => clearTimeout(timer);
   }, [voiceTrigger, startVoiceDictation]);
 
+  useEffect(() => {
+    const applyExternalQuery = (raw: string) => {
+      const clean = raw.trim();
+      if (!clean) return;
+      setIsVoiceOverlayVisible(false);
+      setVoiceAlternatives([]);
+      onSuccessRef.current(clean, []);
+    };
+
+    if (externalQuery) {
+      const triggerKey = `${externalTrigger || ''}:${externalQuery}`;
+      if (triggerKey !== lastExternalTriggerRef.current) {
+        lastExternalTriggerRef.current = triggerKey;
+        applyExternalQuery(externalQuery);
+      }
+    }
+
+    void consumePendingSearchQuery().then((pending) => {
+      if (pending) applyExternalQuery(pending);
+    });
+    return subscribeExternalSearchQueries((incoming) => {
+      void consumePendingSearchQuery();
+      applyExternalQuery(incoming);
+    });
+  }, [externalQuery, externalTrigger]);
+
   return {
     isVoiceAvailable,
     voiceLanguage,
@@ -187,6 +291,7 @@ export function useVoiceDictation({
     voiceError,
     toggleVoiceLanguage,
     startVoiceDictation,
+    retryNativeDictation,
     stopAndSearchVoice,
     cancelVoiceOverlay,
     switchOverlayLanguage,

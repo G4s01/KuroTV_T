@@ -64,10 +64,48 @@ function withTVOrientation(config) {
       }
     }
 
+    // Register Android TV / Google Assistant SEARCH intent filters & searchable metadata
+    if (mainActivity) {
+      if (!Array.isArray(mainActivity['intent-filter'])) {
+        mainActivity['intent-filter'] = [];
+      }
+      for (const searchAction of [
+        'android.intent.action.SEARCH',
+        'com.google.android.gms.actions.SEARCH_ACTION',
+      ]) {
+        const hasFilter = mainActivity['intent-filter'].some(
+          (f) =>
+            Array.isArray(f?.action) &&
+            f.action.some((a) => a?.$?.['android:name'] === searchAction)
+        );
+        if (!hasFilter) {
+          mainActivity['intent-filter'].push({
+            action: [{ $: { 'android:name': searchAction } }],
+            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+          });
+        }
+      }
+
+      if (!Array.isArray(mainActivity['meta-data'])) {
+        mainActivity['meta-data'] = [];
+      }
+      const hasSearchableMeta = mainActivity['meta-data'].some(
+        (m) => m?.$?.['android:name'] === 'android.app.searchable'
+      );
+      if (!hasSearchableMeta) {
+        mainActivity['meta-data'].push({
+          $: {
+            'android:name': 'android.app.searchable',
+            'android:resource': '@xml/searchable',
+          },
+        });
+      }
+    }
+
     return modConfig;
   });
 
-  // 1b. Write Android network_security_config.xml allowing streaming CDN cleartext while hardening backups
+  // 1b. Write Android network_security_config.xml & searchable.xml
   config = withDangerousMod(config, [
     'android',
     async (modConfig) => {
@@ -84,6 +122,15 @@ function withTVOrientation(config) {
 </network-security-config>
 `;
       fs.writeFileSync(configPath, xmlContent, 'utf8');
+
+      const searchablePath = path.join(xmlDir, 'searchable.xml');
+      const searchableXml = `<?xml version="1.0" encoding="utf-8"?>
+<searchable xmlns:android="http://schemas.android.com/apk/res/android"
+    android:label="@string/app_name"
+    android:hint="Cerca anime..."
+    android:voiceSearchMode="showVoiceSearchButton|launchRecognizer" />
+`;
+      fs.writeFileSync(searchablePath, searchableXml, 'utf8');
 
       // Sync permanent release keystore when available so prebuild --clean never drops release signing
       const projectRoot = modConfig.modRequest.projectRoot;
@@ -157,9 +204,20 @@ function withTVOrientation(config) {
     return modConfig;
   });
 
-  // 4. Ensure hardware TV remote events (including Mic/Search) are dispatched to React in MainActivity
+  // 4. Ensure hardware TV remote events (including Mic/Assist/Search) & ACTION_SEARCH intents are dispatched to React in MainActivity
   config = withMainActivity(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
+    if (!contents.includes('import android.app.SearchManager')) {
+      contents = contents.replace(
+        'import android.os.Build',
+        'import android.app.SearchManager\nimport android.content.Intent\nimport android.os.Build'
+      );
+    } else if (!contents.includes('import android.content.Intent')) {
+      contents = contents.replace(
+        'import android.os.Build',
+        'import android.content.Intent\nimport android.os.Build'
+      );
+    }
     if (!contents.includes('import android.view.KeyEvent')) {
       contents = contents.replace(
         'import android.os.Bundle',
@@ -178,9 +236,13 @@ function withTVOrientation(config) {
         'import com.facebook.react.defaults.DefaultReactActivityDelegate\nimport com.facebook.react.modules.core.DeviceEventManagerModule'
       );
     }
-    if (!contents.includes('dispatchKeyEvent')) {
-      const dispatchMethod = `  private fun resolveCurrentReactContext(): ReactContext? {
-    return reactDelegate?.currentReactContext ?: reactActivityDelegate.currentReactContext
+
+    const customMethodsBlock = `  private fun resolveCurrentReactContext(): ReactContext? {
+    return try {
+      reactDelegate?.currentReactContext ?: reactHost?.currentReactContext
+    } catch (_: Exception) {
+      null
+    }
   }
 
   private fun emitVoiceSearchKeyEvent(action: Int): Boolean {
@@ -195,11 +257,40 @@ function withTVOrientation(config) {
     return true
   }
 
+  private fun handleSearchIntent(intent: Intent?) {
+    if (intent == null) return
+    val action = intent.action
+    if (action != Intent.ACTION_SEARCH &&
+        action != "com.google.android.gms.actions.SEARCH_ACTION") {
+      return
+    }
+    val rawQuery = intent.getStringExtra(SearchManager.QUERY)
+      ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+      ?: return
+    val trimmed = rawQuery.trim()
+    if (trimmed.isEmpty()) return
+
+    KuroDeviceModule.pendingSearchQuery = trimmed
+    val reactContext = resolveCurrentReactContext() ?: return
+    val payload = Arguments.createMap().apply {
+      putString("query", trimmed)
+    }
+    reactContext
+      .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+      .emit("onSearchQueryIntent", payload)
+  }
+
   override fun onSearchRequested(): Boolean {
     if (emitVoiceSearchKeyEvent(KeyEvent.ACTION_UP)) {
       return true
     }
     return super.onSearchRequested()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleSearchIntent(intent)
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -210,8 +301,9 @@ function withTVOrientation(config) {
       return super.dispatchKeyEvent(event)
     }
     if (event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST ||
+        event.keyCode == KeyEvent.KEYCODE_ASSIST ||
         event.keyCode == KeyEvent.KEYCODE_SEARCH) {
-      if (event.repeatCount == 0 && event.action == KeyEvent.ACTION_UP) {
+      if (event.repeatCount == 0 && event.action == KeyEvent.ACTION_DOWN) {
         emitVoiceSearchKeyEvent(event.action)
       }
       return true
@@ -235,36 +327,23 @@ function withTVOrientation(config) {
       }
     }
   }\n\n`;
-      contents = contents.replace('class MainActivity : ReactActivity() {', `class MainActivity : ReactActivity() {\n${dispatchMethod}`);
-    } else if (!contents.includes('KEYCODE_VOICE_ASSIST')) {
-      const voiceHelpers = `  private fun resolveCurrentReactContext(): ReactContext? {
-    return reactDelegate?.currentReactContext ?: reactActivityDelegate.currentReactContext
-  }
 
-  private fun emitVoiceSearchKeyEvent(action: Int): Boolean {
-    val reactContext = resolveCurrentReactContext() ?: return false
-    val payload = Arguments.createMap().apply {
-      putString("eventType", "voiceSearch")
-      putInt("eventKeyAction", action)
-    }
-    reactContext
-      .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-      .emit("onHWKeyEvent", payload)
-    return true
-  }
-
-  override fun onSearchRequested(): Boolean {
-    if (emitVoiceSearchKeyEvent(KeyEvent.ACTION_UP)) {
-      return true
-    }
-    return super.onSearchRequested()
-  }\n\n`;
-      contents = contents.replace('class MainActivity : ReactActivity() {', `class MainActivity : ReactActivity() {\n${voiceHelpers}`);
+    if (!contents.includes('dispatchKeyEvent')) {
+      contents = contents.replace('class MainActivity : ReactActivity() {', `class MainActivity : ReactActivity() {\n${customMethodsBlock}`);
+    } else if (!contents.includes('KEYCODE_ASSIST') || !contents.includes('handleSearchIntent')) {
       contents = contents.replace(
-        /(event\.keyCode\s*==\s*android\.view\.KeyEvent\.KEYCODE_VOLUME_MUTE\)\s*\{\s*\n\s*return super\.dispatchKeyEvent\(event\)\s*\n\s*\})/,
-        `$1\n    if (event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST ||\n        event.keyCode == KeyEvent.KEYCODE_SEARCH) {\n      if (event.repeatCount == 0 && event.action == KeyEvent.ACTION_UP) {\n        emitVoiceSearchKeyEvent(event.action)\n      }\n      return true\n    }`
+        /class MainActivity : ReactActivity\(\)\s*\{[\s\S]*?(?=override fun onCreate\()/,
+        `class MainActivity : ReactActivity() {\n${customMethodsBlock}  `
       );
     }
+
+    if (!contents.includes('super.onCreate(null)\n    handleSearchIntent(intent)')) {
+      contents = contents.replace(
+        'super.onCreate(null)',
+        'super.onCreate(null)\n    handleSearchIntent(intent)'
+      );
+    }
+
     modConfig.modResults.contents = contents;
 
     // Clean up deprecated DefaultReactActivityDelegate constructor with fabricEnabled flag
@@ -293,10 +372,14 @@ function withTVOrientation(config) {
       const moduleFile = path.join(packageDir, 'KuroDeviceModule.kt');
       const packageFile = path.join(packageDir, 'KuroDevicePackage.kt');
 
-      if (!fs.existsSync(moduleFile) || !fs.readFileSync(moduleFile, 'utf8').includes('isVoiceSearchAvailable')) {
+      if (
+        !fs.existsSync(moduleFile) ||
+        !fs.readFileSync(moduleFile, 'utf8').includes('launchVoiceSearchIntent')
+      ) {
         const moduleCode = `package com.kurotv.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -307,6 +390,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
@@ -325,13 +409,24 @@ import java.util.Locale
 
 class KuroDeviceModule(reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext),
-  LifecycleEventListener {
+  LifecycleEventListener,
+  ActivityEventListener {
+
+  companion object {
+    private const val VOICE_INTENT_REQUEST_CODE = 42012
+    @Volatile
+    var pendingSearchQuery: String? = null
+  }
 
   private var speechRecognizer: SpeechRecognizer? = null
   private var lastRmsEmitTimeMs: Long = 0L
+  private var lastPartialTranscripts: List<String> = emptyList()
+  private var pendingVoiceIntentPromise: Promise? = null
+  private var voiceIntentStartTimeMs: Long = 0L
 
   init {
     reactContext.addLifecycleEventListener(this)
+    reactContext.addActivityEventListener(this)
   }
 
   override fun getName(): String = "KuroDeviceModule"
@@ -339,17 +434,50 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
   override fun onHostResume() {}
 
   override fun onHostPause() {
-    destroySpeechRecognizerOnUiThread()
+    destroySpeechRecognizerOnUiThread(emitCancelledIfActive = true)
   }
 
   override fun onHostDestroy() {
-    destroySpeechRecognizerOnUiThread()
+    destroySpeechRecognizerOnUiThread(emitCancelledIfActive = true)
   }
 
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
-    destroySpeechRecognizerOnUiThread()
+    reactApplicationContext.removeActivityEventListener(this)
+    destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
+    pendingVoiceIntentPromise?.let { promise ->
+      val elapsed = SystemClock.uptimeMillis() - voiceIntentStartTimeMs
+      val result = Arguments.createMap().apply {
+        putInt("resultCode", Activity.RESULT_CANCELED)
+        putArray("results", Arguments.createArray())
+        putDouble("elapsedMs", elapsed.toDouble())
+      }
+      promise.resolve(result)
+      pendingVoiceIntentPromise = null
+    }
     super.invalidate()
+  }
+
+  override fun onNewIntent(intent: Intent) {}
+
+  override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+    if (requestCode != VOICE_INTENT_REQUEST_CODE) return
+    val promise = pendingVoiceIntentPromise ?: return
+    pendingVoiceIntentPromise = null
+    val elapsed = (SystemClock.uptimeMillis() - voiceIntentStartTimeMs).coerceAtLeast(0L)
+
+    val matches = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+    val resultsArray = Arguments.createArray()
+    matches?.forEach { item ->
+      if (!item.isNullOrBlank()) resultsArray.pushString(item)
+    }
+
+    val payload = Arguments.createMap().apply {
+      putInt("resultCode", resultCode)
+      putArray("results", resultsArray)
+      putDouble("elapsedMs", elapsed.toDouble())
+    }
+    promise.resolve(payload)
   }
 
   private fun hasSystemFeatureSafe(featureName: String): Boolean {
@@ -402,8 +530,9 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  private fun destroySpeechRecognizerOnUiThread() {
+  private fun destroySpeechRecognizerOnUiThread(emitCancelledIfActive: Boolean = false) {
     UiThreadUtil.runOnUiThread {
+      val hadActive = speechRecognizer != null
       try {
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
@@ -411,6 +540,10 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
         // Ignore cleanup failures
       } finally {
         speechRecognizer = null
+        lastPartialTranscripts = emptyList()
+      }
+      if (emitCancelledIfActive && hadActive) {
+        emitVoiceSearchEvent("cancelled")
       }
     }
   }
@@ -478,8 +611,16 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
   override fun getConstants(): MutableMap<String, Any> {
     val constants = mutableMapOf<String, Any>()
     val abis = Build.SUPPORTED_ABIS ?: arrayOf<String>()
+    val intentSupported = isVoiceIntentSupported()
+    val recognizerSupported = isNativeRecognizerSupported()
     constants["supportedAbis"] = abis.toList()
     constants["devicePlatformInfo"] = resolvePlatformInfoValues()
+    constants["voiceSearchSupport"] = mapOf(
+      "available" to (intentSupported || recognizerSupported),
+      "intentSupported" to intentSupported,
+      "recognizerSupported" to recognizerSupported,
+      "defaultLocale" to Locale.getDefault().toLanguageTag()
+    )
     return constants
   }
 
@@ -491,6 +632,13 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun removeListeners(count: Int) {
     // Required stub for React Native EventEmitter compatibility
+  }
+
+  @ReactMethod
+  fun consumePendingSearchQuery(promise: Promise) {
+    val query = pendingSearchQuery
+    pendingSearchQuery = null
+    promise.resolve(query)
   }
 
   @ReactMethod
@@ -507,6 +655,50 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
       promise.resolve(map)
     } catch (e: Exception) {
       promise.reject("VOICE_CHECK_ERROR", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun launchVoiceSearchIntent(locale: String?, prompt: String?, maxResults: Int, promise: Promise) {
+    val activity = reactApplicationContext.currentActivity
+    if (activity == null) {
+      promise.reject("VOICE_NO_ACTIVITY", "Activity corrente non disponibile")
+      return
+    }
+
+    val targetLocale = locale?.trim().takeIf { !it.isNullOrEmpty() } ?: "it-IT"
+    val safeMax = if (maxResults > 0) maxResults else 5
+
+    // Unblock any stale pending promise instead of locking future voice calls
+    pendingVoiceIntentPromise?.let { stale ->
+      val staleResult = Arguments.createMap().apply {
+        putInt("resultCode", Activity.RESULT_CANCELED)
+        putArray("results", Arguments.createArray())
+        putDouble("elapsedMs", 0.0)
+      }
+      stale.resolve(staleResult)
+      pendingVoiceIntentPromise = null
+    }
+
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetLocale)
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, targetLocale)
+      putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, reactApplicationContext.packageName)
+      putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+      putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, safeMax)
+      if (!prompt.isNullOrBlank()) {
+        putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+      }
+    }
+
+    try {
+      pendingVoiceIntentPromise = promise
+      voiceIntentStartTimeMs = SystemClock.uptimeMillis()
+      activity.startActivityForResult(intent, VOICE_INTENT_REQUEST_CODE)
+    } catch (e: Exception) {
+      pendingVoiceIntentPromise = null
+      promise.reject("VOICE_INTENT_ERROR", e.message ?: "Impossibile avviare la dettatura vocale", e)
     }
   }
 
@@ -539,6 +731,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
         val recognizer = SpeechRecognizer.createSpeechRecognizer(reactApplicationContext)
         speechRecognizer = recognizer
         lastRmsEmitTimeMs = 0L
+        lastPartialTranscripts = emptyList()
 
         recognizer.setRecognitionListener(object : RecognitionListener {
           override fun onReadyForSpeech(params: Bundle?) {
@@ -565,32 +758,47 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
           }
 
           override fun onError(error: Int) {
+            if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+              lastPartialTranscripts.isNotEmpty()
+            ) {
+              val arr = Arguments.createArray()
+              lastPartialTranscripts.forEach { arr.pushString(it) }
+              emitVoiceSearchEvent("result") {
+                putArray("results", arr)
+              }
+              destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
+              return
+            }
             val message = mapSpeechErrorMessage(error)
             emitVoiceSearchEvent("error") {
               putInt("code", error)
               putString("message", message)
             }
-            destroySpeechRecognizerOnUiThread()
+            destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
           }
 
           override fun onResults(results: Bundle?) {
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+              ?.filter { !it.isNullOrBlank() }
+              .orEmpty()
+            val finalMatches = if (matches.isNotEmpty()) matches else lastPartialTranscripts
             val arr = Arguments.createArray()
-            matches?.forEach { item ->
-              if (!item.isNullOrBlank()) arr.pushString(item)
-            }
+            finalMatches.forEach { item -> arr.pushString(item) }
             emitVoiceSearchEvent("result") {
               putArray("results", arr)
             }
-            destroySpeechRecognizerOnUiThread()
+            destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
           }
 
           override fun onPartialResults(partialResults: Bundle?) {
             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val arr = Arguments.createArray()
-            matches?.forEach { item ->
-              if (!item.isNullOrBlank()) arr.pushString(item)
+              ?.filter { !it.isNullOrBlank() }
+              .orEmpty()
+            if (matches.isNotEmpty()) {
+              lastPartialTranscripts = matches
             }
+            val arr = Arguments.createArray()
+            matches.forEach { item -> arr.pushString(item) }
             emitVoiceSearchEvent("partial") {
               putArray("results", arr)
             }
@@ -611,7 +819,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
         recognizer.startListening(intent)
         promise.resolve(true)
       } catch (e: Exception) {
-        destroySpeechRecognizerOnUiThread()
+        destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
         promise.reject("VOICE_START_ERROR", e.message ?: "Impossibile avviare il riconoscimento vocale", e)
       }
     }
@@ -639,6 +847,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
         // Ignore cancel failure
       } finally {
         speechRecognizer = null
+        lastPartialTranscripts = emptyList()
       }
       promise.resolve(true)
     }

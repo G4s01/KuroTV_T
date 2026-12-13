@@ -142,20 +142,38 @@ export const SearchVoiceOverlay: React.FC<SearchVoiceOverlayProps> = ({
               />
 
               {isError ? (
-                <TVButton
-                  label="RIPROVA"
-                  variant="primary"
-                  size="sm"
-                  autoFocus
-                  icon={
-                    <ArrowCounterClockwise
-                      size={14}
-                      weight="bold"
-                      color={theme.colors.textOnPrimary}
+                <>
+                  <TVButton
+                    label="RIPROVA"
+                    variant="primary"
+                    size="sm"
+                    autoFocus={!hasPartial}
+                    icon={
+                      <ArrowCounterClockwise
+                        size={14}
+                        weight="bold"
+                        color={theme.colors.textOnPrimary}
+                      />
+                    }
+                    onSelect={onRetry}
+                  />
+                  {hasPartial && (
+                    <TVButton
+                      label="CERCA ORA"
+                      variant="primary"
+                      size="sm"
+                      autoFocus
+                      icon={
+                        <MagnifyingGlass
+                          size={14}
+                          weight="bold"
+                          color={theme.colors.textOnPrimary}
+                        />
+                      }
+                      onSelect={onStopAndSearch}
                     />
-                  }
-                  onSelect={onRetry}
-                />
+                  )}
+                </>
               ) : (
                 <TVButton
                   label={hasPartial ? 'CERCA ORA' : 'STOP'}

@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, ActivityIndicator, useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, TextInput, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
-import { SpatialNavigationView } from 'react-tv-space-navigation';
-import { MagnifyingGlass, Backspace, XCircle, Microphone, Globe } from 'phosphor-react-native';
+import { SpatialNavigationView, type SpatialNavigationNodeRef } from 'react-tv-space-navigation';
+import { MagnifyingGlass, Backspace, XCircle, Microphone, Globe, Keyboard } from 'phosphor-react-native';
 import { TVFocusable } from '@/components';
 import type { VoiceLanguage } from '@/services';
 import { styles } from '../search.styles';
@@ -24,11 +24,13 @@ export interface SearchVirtualKeyboardProps {
   isVoiceAvailable?: boolean;
   voiceLanguage?: VoiceLanguage;
   onKeyPress: (char: string) => void;
+  onChangeQuery?: (nextQuery: string) => void;
   onBackspace: () => void;
   onClear: () => void;
   onExecuteSearch: (explicitQuery?: string) => void;
   onStartVoice?: () => void;
   onToggleVoiceLanguage?: () => void;
+  onSystemInputActiveChange?: (active: boolean) => void;
   onFocusKeyboard?: () => void;
 }
 
@@ -38,11 +40,13 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   isVoiceAvailable = false,
   voiceLanguage = 'it-IT',
   onKeyPress,
+  onChangeQuery,
   onBackspace,
   onClear,
   onExecuteSearch,
   onStartVoice,
   onToggleVoiceLanguage,
+  onSystemInputActiveChange,
   onFocusKeyboard,
 }) => {
   const { theme, rt } = useUnistyles();
@@ -51,6 +55,9 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   const { height: windowHeight } = useWindowDimensions();
   const screenHeight = windowHeight > 0 ? windowHeight : 540;
   const [caretVisible, setCaretVisible] = useState(true);
+  const [isSystemInputOpen, setIsSystemInputOpen] = useState(false);
+  const searchBarRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const systemInputRef = useRef<any>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -58,6 +65,32 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
     }, 550);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!isSystemInputOpen) return;
+    const timer = setTimeout(() => {
+      systemInputRef.current?.focus();
+    }, 40);
+    return () => clearTimeout(timer);
+  }, [isSystemInputOpen]);
+
+  const openSystemInput = useCallback(() => {
+    setIsSystemInputOpen(true);
+    onSystemInputActiveChange?.(true);
+  }, [onSystemInputActiveChange]);
+
+  const closeSystemInput = useCallback(
+    (refocusBar = true) => {
+      setIsSystemInputOpen(false);
+      onSystemInputActiveChange?.(false);
+      if (refocusBar) {
+        setTimeout(() => {
+          searchBarRef.current?.focus();
+        }, 20);
+      }
+    },
+    [onSystemInputActiveChange],
+  );
 
   // Responsive sizing adapted to screen content height so all rows fit cleanly on TV screens
   // (480dp, 540dp, 720dp, 1080dp) while strictly satisfying AGENTS.md Rule 4 Headroom:
@@ -127,85 +160,141 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   const hasQuery = query.trim().length > 0;
   const langShortLabel = voiceLanguage === 'en-US' ? 'EN' : 'IT';
 
+  const handleSearchBarSelect = useCallback(() => {
+    if (hasQuery) {
+      onExecuteSearch();
+    } else if (onChangeQuery) {
+      openSystemInput();
+    }
+  }, [hasQuery, onExecuteSearch, onChangeQuery, openSystemInput]);
+
   return (
-    <>
-      {/* Search Input Box Display */}
-      <SpatialNavigationView direction="horizontal" style={styles.searchBarRow}>
-        <TVFocusable
-          accessibilityLabel="Cerca"
-          onFocus={onFocusKeyboard}
-          onSelect={() => onExecuteSearch()}
-          style={styles.searchBarButton}
-          focusedStyle={styles.noOuterBorderFocused}
-        >
-          {({ isFocused }) => (
+    <SpatialNavigationView
+      key={`keyboard-root-${isVoiceAvailable ? 'voice' : 'novoice'}`}
+      direction="vertical"
+      style={styles.keyboardRoot}
+    >
+      {/* Search Input Box Display (supports both direct CERCA and Gboard TV system TextInput) */}
+      <SpatialNavigationView
+        key={`search-bar-slot-${isSystemInputOpen ? 'edit' : 'view'}`}
+        direction="horizontal"
+        style={styles.searchBarRow}
+      >
+        {isSystemInputOpen ? (
+          <View style={[styles.searchBar, styles.searchBarFocused, styles.searchBarManual]}>
+            <View style={styles.searchInputArea}>
+              <MagnifyingGlass size={17} color={theme.colors.focusRing} weight="bold" />
+              <TextInput
+                ref={systemInputRef}
+                value={query}
+                onChangeText={(txt) => onChangeQuery?.(txt)}
+                onSubmitEditing={(e) => {
+                  const submitted = (e?.nativeEvent?.text ?? query).trim();
+                  closeSystemInput(true);
+                  if (submitted.length > 0) {
+                    onExecuteSearch(submitted);
+                  }
+                }}
+                onBlur={() => closeSystemInput(true)}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                placeholder="Scrivi o detta con Gboard..."
+                placeholderTextColor={theme.colors.textMuted}
+                style={styles.searchSystemInput}
+              />
+            </View>
             <View
               style={[
-                styles.searchBar,
-                isFocused && styles.searchBarFocused,
-                styles.searchBarManual,
+                styles.searchBarTrigger,
+                !hasQuery && styles.searchBarTriggerEmpty,
+                styles.searchBarTriggerFocused,
               ]}
             >
-              <View style={styles.searchInputArea}>
-                <MagnifyingGlass
-                  size={17}
-                  color={isFocused ? theme.colors.focusRing : theme.colors.textSecondary}
-                  weight="bold"
-                />
-                <View style={styles.searchTextWrapper}>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.searchText,
-                      !query && styles.searchPlaceholder,
-                      isFocused && styles.searchTextFocused,
-                    ]}
-                  >
-                    {query || 'Cerca anime o film...'}
-                  </Text>
-                  {query.length > 0 && caretVisible ? (
-                    <View style={styles.searchCaret} />
-                  ) : null}
-                </View>
-                {isFetching && (
-                  <ActivityIndicator size="small" color={theme.colors.primary} />
-                )}
-              </View>
-
+              <MagnifyingGlass size={13} color={theme.colors.background} weight="bold" />
+              <Text style={[styles.searchBarTriggerText, styles.searchBarTriggerTextFocused]}>
+                CERCA
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <TVFocusable
+            focusRef={searchBarRef}
+            accessibilityLabel="Cerca"
+            onFocus={onFocusKeyboard}
+            onSelect={handleSearchBarSelect}
+            style={styles.searchBarButton}
+            focusedStyle={styles.noOuterBorderFocused}
+          >
+            {({ isFocused }) => (
               <View
                 style={[
-                  styles.searchBarTrigger,
-                  !hasQuery && styles.searchBarTriggerEmpty,
-                  isFocused && styles.searchBarTriggerFocused,
+                  styles.searchBar,
+                  isFocused && styles.searchBarFocused,
+                  styles.searchBarManual,
                 ]}
               >
-                <MagnifyingGlass
-                  size={13}
-                  color={
-                    isFocused
-                      ? theme.colors.background
-                      : hasQuery
-                        ? theme.colors.text
-                        : theme.colors.textSecondary
-                  }
-                  weight="bold"
-                />
-                <Text
+                <View style={styles.searchInputArea}>
+                  <MagnifyingGlass
+                    size={17}
+                    color={isFocused ? theme.colors.focusRing : theme.colors.textSecondary}
+                    weight="bold"
+                  />
+                  <View style={styles.searchTextWrapper}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.searchText,
+                        !query && styles.searchPlaceholder,
+                        isFocused && styles.searchTextFocused,
+                      ]}
+                    >
+                      {query || 'Cerca anime o film...'}
+                    </Text>
+                    {query.length > 0 && caretVisible ? (
+                      <View style={styles.searchCaret} />
+                    ) : null}
+                  </View>
+                  {isFetching && (
+                    <ActivityIndicator size="small" color={theme.colors.primary} />
+                  )}
+                </View>
+
+                <View
                   style={[
-                    styles.searchBarTriggerText,
-                    !hasQuery && styles.searchBarTriggerTextEmpty,
-                    isFocused && styles.searchBarTriggerTextFocused,
+                    styles.searchBarTrigger,
+                    !hasQuery && styles.searchBarTriggerEmpty,
+                    isFocused && styles.searchBarTriggerFocused,
                   ]}
                 >
-                  CERCA
-                </Text>
+                  <MagnifyingGlass
+                    size={13}
+                    color={
+                      isFocused
+                        ? theme.colors.background
+                        : hasQuery
+                          ? theme.colors.text
+                          : theme.colors.textSecondary
+                    }
+                    weight="bold"
+                  />
+                  <Text
+                    style={[
+                      styles.searchBarTriggerText,
+                      !hasQuery && styles.searchBarTriggerTextEmpty,
+                      isFocused && styles.searchBarTriggerTextFocused,
+                    ]}
+                  >
+                    CERCA
+                  </Text>
+                </View>
               </View>
-            </View>
-          )}
-        </TVFocusable>
+            )}
+          </TVFocusable>
+        )}
       </SpatialNavigationView>
 
-      {/* Voice Dictation Bar (shown only when voice search is supported on device, Rule 14) */}
+      {/* Voice Dictation & System Keyboard Bar (ordered explicitly inside keyed keyboardRoot) */}
       {isVoiceAvailable && (
         <SpatialNavigationView
           direction="horizontal"
@@ -232,6 +321,8 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
                 />
                 <Text
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
                   style={[
                     styles.voiceMicText,
                     isFocused && styles.voiceMicTextFocused,
@@ -242,6 +333,31 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
               </View>
             )}
           </TVFocusable>
+
+          {onChangeQuery && (
+            <TVFocusable
+              accessibilityLabel="Tastiera di sistema"
+              onFocus={onFocusKeyboard}
+              onSelect={openSystemInput}
+              style={[styles.voiceKeyboardButton, { height: voiceBtnHeight }]}
+              focusedStyle={styles.noOuterBorderFocused}
+            >
+              {({ isFocused }) => (
+                <View
+                  style={[
+                    styles.voiceKeyboardInner,
+                    isFocused && styles.voiceKeyboardInnerFocused,
+                  ]}
+                >
+                  <Keyboard
+                    size={15}
+                    color={isFocused ? theme.colors.focusRing : theme.colors.textSecondary}
+                    weight="bold"
+                  />
+                </View>
+              )}
+            </TVFocusable>
+          )}
 
           <TVFocusable
             accessibilityLabel={`Lingua dettatura ${langShortLabel}`}
@@ -456,6 +572,6 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
           </Text>
         )}
       </SpatialNavigationView>
-    </>
+    </SpatialNavigationView>
   );
 };

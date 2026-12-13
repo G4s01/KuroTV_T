@@ -6,12 +6,17 @@ import { DeviceEventEmitter } from 'react-native';
 import {
   AppStorage,
   checkVoiceSearchSupport,
+  consumePendingSearchQuery,
   ensureVoiceAudioPermission,
+  getInitialVoiceSupportSync,
   launchPrimaryVoiceIntent,
   mapVoiceErrorMessage,
   normalizeVoiceTranscripts,
   runVoiceDictationWithFallback,
+  startNativeSpeechFallback,
+  subscribeExternalSearchQueries,
   subscribeVoiceSearchEvents,
+  VOICE_EXTRA_CALLING_PACKAGE,
   VOICE_EXTRA_RESULTS,
   VOICE_INTENT_ACTION,
   VOICE_RESULT_CANCELED,
@@ -109,6 +114,7 @@ describe('TV Voice Dictation (Intent Primary + Native SpeechRecognizer Fallback)
       assert.strictEqual(capturedAction, VOICE_INTENT_ACTION);
       assert.strictEqual(capturedExtra?.['android.speech.extra.LANGUAGE'], 'en-US');
       assert.strictEqual(capturedExtra?.['android.speech.extra.MAX_RESULTS'], 5);
+      assert.strictEqual(capturedExtra?.[VOICE_EXTRA_CALLING_PACKAGE], 'com.kurotv.app');
       assert.strictEqual(nativeCalled, false, 'Native SpeechRecognizer fallback must NOT be called when primary Intent succeeds');
       assert.deepStrictEqual(outcome, {
         mode: 'intent',
@@ -283,6 +289,82 @@ describe('TV Voice Dictation (Intent Primary + Native SpeechRecognizer Fallback)
       assert.strictEqual(typeof DeviceEventEmitter.addListener, 'function');
       unsub();
     });
+
+    it('reads voiceSearchSupport synchronously, supports native Kotlin launchVoiceSearchIntent, startNativeSpeechFallback & pending ACTION_SEARCH queries', async () => {
+      const syncSupport = getInitialVoiceSupportSync({
+        platformOs: 'android',
+        kuroDeviceModule: {
+          voiceSearchSupport: {
+            available: true,
+            intentSupported: true,
+            recognizerSupported: true,
+            defaultLocale: 'it-IT',
+          },
+        },
+      });
+      assert.deepStrictEqual(syncSupport, {
+        available: true,
+        intentSupported: true,
+        recognizerSupported: true,
+        defaultLocale: 'it-IT',
+      });
+
+      const nativeIntentOutcome = await launchPrimaryVoiceIntent(
+        { language: 'it-IT' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            launchVoiceSearchIntent: async (locale) => ({
+              resultCode: VOICE_RESULT_OK,
+              results: [`Frieren (${locale})`, 'Frieren'],
+              elapsedMs: 1400,
+            }),
+          },
+        },
+      );
+      assert.deepStrictEqual(nativeIntentOutcome, {
+        status: 'success',
+        transcripts: ['Frieren (it-IT)', 'Frieren'],
+      });
+
+      let nativeStarted = false;
+      const directNative = await startNativeSpeechFallback(
+        { language: 'it-IT' },
+        {
+          platformOs: 'android',
+          kuroDeviceModule: {
+            isVoiceSearchAvailable: async () => ({
+              available: true,
+              intentSupported: true,
+              recognizerSupported: true,
+            }),
+            startVoiceListening: async () => {
+              nativeStarted = true;
+              return true;
+            },
+          },
+          permissionsAndroid: {
+            PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' } as any,
+            RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' } as any,
+            check: async () => true,
+            request: async () => 'granted',
+          },
+        },
+      );
+      assert.strictEqual(nativeStarted, true);
+      assert.deepStrictEqual(directNative, { mode: 'native', status: 'listening' });
+
+      const pending = await consumePendingSearchQuery({
+        platformOs: 'android',
+        kuroDeviceModule: {
+          consumePendingSearchQuery: async () => '  Solo Leveling  ',
+        },
+      });
+      assert.strictEqual(pending, 'Solo Leveling');
+      const unsubExt = subscribeExternalSearchQueries(() => {});
+      assert.strictEqual(typeof unsubExt, 'function');
+      unsubExt();
+    });
   });
 
   describe('3. Android Manifest, Native Kotlin Modules, Plugin Sync & Global Remote Shortcut', () => {
@@ -309,40 +391,56 @@ describe('TV Voice Dictation (Intent Primary + Native SpeechRecognizer Fallback)
       assert.ok(pluginSrc.includes('android.speech.RecognitionService'));
     });
 
-    it('intercepts KEYCODE_VOICE_ASSIST, KEYCODE_SEARCH & onSearchRequested in MainActivity.kt and plugin', () => {
+    it('intercepts KEYCODE_VOICE_ASSIST, KEYCODE_ASSIST, KEYCODE_SEARCH, onSearchRequested & ACTION_SEARCH in MainActivity.kt and plugin', () => {
       const mainActivity = readProjectFile('android/app/src/main/java/com/kurotv/app/MainActivity.kt');
       const pluginSrc = readProjectFile('plugins/withTVOrientation.js');
+      const manifestXml = readProjectFile('android/app/src/main/AndroidManifest.xml');
+      const searchableXml = readProjectFile('android/app/src/main/res/xml/searchable.xml');
+
+      assert.ok(manifestXml.includes('android.intent.action.SEARCH'));
+      assert.ok(manifestXml.includes('com.google.android.gms.actions.SEARCH_ACTION'));
+      assert.ok(manifestXml.includes('android.app.searchable'));
+      assert.ok(searchableXml.includes('<searchable'));
 
       for (const src of [mainActivity, pluginSrc]) {
         assert.ok(src.includes('KEYCODE_VOICE_ASSIST'));
+        assert.ok(src.includes('KEYCODE_ASSIST'));
         assert.ok(src.includes('KEYCODE_SEARCH'));
         assert.ok(src.includes('onSearchRequested'));
+        assert.ok(src.includes('handleSearchIntent'));
         assert.ok(src.includes('emitVoiceSearchKeyEvent'));
         assert.ok(src.includes('"voiceSearch"'));
       }
     });
 
-    it('exposes native SpeechRecognizer methods + lifecycle cleanup in KuroDeviceModule.kt and plugin', () => {
+    it('exposes native SpeechRecognizer methods, voiceSearchSupport constants, launchVoiceSearchIntent & ACTION_SEARCH query buffer in KuroDeviceModule.kt and plugin', () => {
       const kotlinSrc = readProjectFile('android/app/src/main/java/com/kurotv/app/KuroDeviceModule.kt');
       const pluginSrc = readProjectFile('plugins/withTVOrientation.js');
 
       for (const src of [kotlinSrc, pluginSrc]) {
         assert.ok(src.includes('fun isVoiceSearchAvailable('));
+        assert.ok(src.includes('fun launchVoiceSearchIntent('));
+        assert.ok(src.includes('fun consumePendingSearchQuery('));
+        assert.ok(src.includes('constants["voiceSearchSupport"]'));
+        assert.ok(src.includes('lastPartialTranscripts'));
         assert.ok(src.includes('fun startVoiceListening('));
         assert.ok(src.includes('fun stopVoiceListening('));
         assert.ok(src.includes('fun cancelVoiceListening('));
+        assert.ok(src.includes('ActivityEventListener'));
         assert.ok(src.includes('LifecycleEventListener'));
         assert.ok(src.includes('UiThreadUtil.runOnUiThread'));
         assert.ok(src.includes('onVoiceSearchEvent'));
       }
     });
 
-    it('wires global voiceSearch remote routing in _layout.tsx skipping /player', () => {
+    it('wires global voiceSearch remote routing & external ACTION_SEARCH queries in _layout.tsx skipping /player', () => {
       const layoutSrc = readProjectFile('src/app/_layout.tsx');
       assert.ok(layoutSrc.includes("if (eventType === 'voiceSearch')"));
       assert.ok(layoutSrc.includes("cleanPath === '/player'"));
       assert.ok(layoutSrc.includes("pathname: '/search'"));
       assert.ok(layoutSrc.includes('voiceTrigger'));
+      assert.ok(layoutSrc.includes('consumePendingSearchQuery'));
+      assert.ok(layoutSrc.includes('subscribeExternalSearchQueries'));
     });
   });
 });

@@ -139,6 +139,15 @@ export function computeLocalAutocompleteSuggestions(
   return [...prefixMatches, ...substringMatches].slice(0, limit);
 }
 
+export const HARDWARE_NAVIGATION_KEYS = [
+  'up', 'down', 'left', 'right', 'select', 'enter',
+  'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight', 'dpadCenter',
+  'longUp', 'longDown', 'longLeft', 'longRight', 'longSelect',
+  'playPause', 'play', 'pause', 'next', 'previous', 'rewind',
+  'fastForward', 'stop', 'menu', 'info', 'channelUp', 'channelDown',
+  'back', 'escape', 'tab', 'volumeUp', 'volumeDown', 'volumeMute', 'mute',
+];
+
 const SPECIAL_HW_KEY_MAP: Record<string, string> = {
   minus: '-',
   hyphen: '-',
@@ -194,4 +203,22 @@ export function resolvePrintableHardwareKey(
     return { action: 'char', char: keyProp.toUpperCase() };
   }
   return null;
+}
+
+export function isHardwareNavigationKey(
+  eventType: string,
+  keyProp: unknown,
+  navigationKeys: readonly string[],
+): boolean {
+  const lowerType = eventType.toLowerCase();
+  if (navigationKeys.includes(eventType) || navigationKeys.some((k) => k.toLowerCase() === lowerType)) {
+    return true;
+  }
+  if (typeof keyProp === 'string') {
+    const lk = keyProp.toLowerCase();
+    if (lk.startsWith('arrow') || lk === 'enter' || lk === 'escape' || lk === 'tab' || lk === 'back') {
+      return true;
+    }
+  }
+  return false;
 }

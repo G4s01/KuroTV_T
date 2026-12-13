@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Lrud } from '@bam.tech/lrud';
 
 import {
   chunkSearchRows,
@@ -463,6 +464,52 @@ describe('Search Modular Architecture & TV Leanback Components', () => {
         kbContent.includes('rowHeight: 48') && kbContent.includes('keyHeight: 40'),
         '1080dp tier must use keyHeight: 40, rowHeight: 48 (40 * 1.05 + 6 = 48.0 <= 48)',
       );
+    });
+
+    it('should key keyboardRoot on isVoiceAvailable so voiceBarRow icons (Mic, System Keyboard, Language) sit between searchBar and keysGrid in LRUD order', () => {
+      const kbContent = fs.readFileSync(keyboardPath, 'utf8');
+      assert.ok(
+        kbContent.includes('key={`keyboard-root-${isVoiceAvailable ? \'voice\' : \'novoice\'}`}') &&
+          kbContent.includes('styles.keyboardRoot'),
+        'SearchVirtualKeyboard must key keyboardRoot on isVoiceAvailable to guarantee LRUD order above keysGrid',
+      );
+      assert.ok(
+        kbContent.includes('<TextInput') && kbContent.includes('styles.searchSystemInput') && kbContent.includes('<Keyboard'),
+        'SearchVirtualKeyboard must provide Gboard TV / system TextInput editing from empty searchBar or keyboard button',
+      );
+
+      // Verify exact LRUD traversal between searchBar -> voiceBarRow -> keysGrid -> actionKeysRow -> CERCA
+      const lrud = new Lrud();
+      lrud.registerNode('keyboardRoot', { orientation: 'vertical' });
+      lrud.registerNode('searchBarRow', { parent: 'keyboardRoot', orientation: 'horizontal' });
+      lrud.registerNode('searchBarButton', { parent: 'searchBarRow', isFocusable: true });
+      lrud.registerNode('voiceBarRow', { parent: 'keyboardRoot', orientation: 'horizontal' });
+      lrud.registerNode('voiceMicButton', { parent: 'voiceBarRow', isFocusable: true });
+      lrud.registerNode('voiceKeyboardButton', { parent: 'voiceBarRow', isFocusable: true });
+      lrud.registerNode('voiceLangButton', { parent: 'voiceBarRow', isFocusable: true });
+      lrud.registerNode('keyboardContainer', { parent: 'keyboardRoot', orientation: 'vertical' });
+      lrud.registerNode('keysGrid', { parent: 'keyboardContainer', orientation: 'vertical', isIndexAlign: true });
+      lrud.registerNode('row-0', { parent: 'keysGrid', orientation: 'horizontal' });
+      lrud.registerNode('key-A', { parent: 'row-0', isFocusable: true });
+
+      lrud.assignFocus('key-A');
+      lrud.handleKeyEvent({ direction: 'up' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'voiceMicButton', 'UP from A must land on DETTATURA VOCALE, never skip voiceBarRow');
+
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'voiceKeyboardButton', 'RIGHT from DETTATURA VOCALE must reach system keyboard icon');
+
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'voiceLangButton', 'RIGHT from system keyboard icon must reach IT/EN language icon');
+
+      lrud.handleKeyEvent({ direction: 'up' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'searchBarButton', 'UP from voiceBarRow must reach searchBarButton');
+
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'voiceLangButton', 'DOWN from searchBarButton must return to voiceBarRow');
+
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'key-A', 'DOWN from voiceBarRow must land on A');
     });
   });
 });

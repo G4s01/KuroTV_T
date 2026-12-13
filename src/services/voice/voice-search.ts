@@ -6,6 +6,8 @@ export const VOICE_INTENT_ACTION = 'android.speech.action.RECOGNIZE_SPEECH';
 export const VOICE_EXTRA_LANGUAGE_MODEL = 'android.speech.extra.LANGUAGE_MODEL';
 export const VOICE_EXTRA_LANGUAGE = 'android.speech.extra.LANGUAGE';
 export const VOICE_EXTRA_LANGUAGE_PREFERENCE = 'android.speech.extra.LANGUAGE_PREFERENCE';
+export const VOICE_EXTRA_CALLING_PACKAGE = 'android.speech.extra.CALLING_PACKAGE';
+export const VOICE_EXTRA_PARTIAL_RESULTS = 'android.speech.extra.PARTIAL_RESULTS';
 export const VOICE_EXTRA_PROMPT = 'android.speech.extra.PROMPT';
 export const VOICE_EXTRA_MAX_RESULTS = 'android.speech.extra.MAX_RESULTS';
 export const VOICE_EXTRA_RESULTS = 'android.speech.extra.RESULTS';
@@ -33,6 +35,7 @@ export type VoiceSearchEvent =
   | { type: 'partial'; results: string[] }
   | { type: 'result'; results: string[] }
   | { type: 'speechEnd' }
+  | { type: 'cancelled' }
   | { type: 'error'; code: number; message: string };
 
 export type VoiceIntentOutcome =
@@ -60,7 +63,15 @@ export interface VoiceSearchDeps {
     ) => Promise<{ resultCode?: number; extra?: Record<string, unknown> }>;
   };
   kuroDeviceModule?: {
+    voiceSearchSupport?: Partial<VoiceSupportStatus>;
+    getConstants?: () => Record<string, unknown>;
     isVoiceSearchAvailable?: () => Promise<Partial<VoiceSupportStatus>>;
+    launchVoiceSearchIntent?: (
+      locale?: string,
+      prompt?: string,
+      maxResults?: number,
+    ) => Promise<{ resultCode?: number; results?: string[]; elapsedMs?: number }>;
+    consumePendingSearchQuery?: () => Promise<string | null>;
     startVoiceListening?: (locale?: string) => Promise<boolean>;
     stopVoiceListening?: () => Promise<boolean>;
     cancelVoiceListening?: () => Promise<boolean>;
@@ -119,6 +130,44 @@ export function mapVoiceErrorMessage(code?: number, nativeMessage?: string): str
     default:
       return nativeMessage?.trim() || 'Errore durante la dettatura vocale';
   }
+}
+
+/**
+ * Synchronously reads voice capabilities exported in KuroDeviceModule constants so
+ * SearchVirtualKeyboard renders voice controls on frame 0 without async LRUD reordering.
+ */
+export function getInitialVoiceSupportSync(deps?: VoiceSearchDeps): VoiceSupportStatus {
+  const platformOs = deps?.platformOs ?? Platform.OS;
+  if (platformOs !== 'android') {
+    return {
+      available: false,
+      intentSupported: false,
+      recognizerSupported: false,
+    };
+  }
+
+  const kuroDevice =
+    deps?.kuroDeviceModule ??
+    (NativeModules?.KuroDeviceModule as VoiceSearchDeps['kuroDeviceModule'] | undefined);
+  const rawSupport = (kuroDevice?.voiceSearchSupport ??
+    kuroDevice?.getConstants?.()?.voiceSearchSupport) as Partial<VoiceSupportStatus> | undefined;
+
+  if (rawSupport && typeof rawSupport === 'object') {
+    const intentSupported = Boolean(rawSupport.intentSupported);
+    const recognizerSupported = Boolean(rawSupport.recognizerSupported);
+    return {
+      available: Boolean(rawSupport.available ?? (intentSupported || recognizerSupported)),
+      intentSupported,
+      recognizerSupported,
+      defaultLocale: typeof rawSupport.defaultLocale === 'string' ? rawSupport.defaultLocale : undefined,
+    };
+  }
+
+  return {
+    available: false,
+    intentSupported: false,
+    recognizerSupported: false,
+  };
 }
 
 /**
@@ -217,6 +266,36 @@ export async function launchPrimaryVoiceIntent(
     options.prompt ??
     (language === 'en-US' ? 'Speak the anime title...' : "Pronuncia il titolo dell'anime...");
   const maxResults = options.maxResults ?? 5;
+  const kuroDevice =
+    deps?.kuroDeviceModule ??
+    (NativeModules?.KuroDeviceModule as VoiceSearchDeps['kuroDeviceModule'] | undefined);
+
+  if (!deps?.intentLauncher && kuroDevice && typeof kuroDevice.launchVoiceSearchIntent === 'function') {
+    try {
+      const response = await kuroDevice.launchVoiceSearchIntent(language, prompt, maxResults);
+      const resultCode = response?.resultCode;
+      if (resultCode === VOICE_RESULT_CANCELED) {
+        return { status: 'canceled' };
+      }
+
+      const transcripts = normalizeVoiceTranscripts(response?.results, maxResults);
+      if (transcripts.length === 0) {
+        if (resultCode !== VOICE_RESULT_OK) {
+          return { status: 'canceled' };
+        }
+        return { status: 'error', reason: 'Nessuna corrispondenza vocale trovata, riprova' };
+      }
+
+      return { status: 'success', transcripts };
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error || '');
+      return {
+        status: 'unavailable',
+        reason: errMsg || 'Servizio Intent vocale non disponibile su questo dispositivo',
+      };
+    }
+  }
+
   const intentLauncher = deps?.intentLauncher ?? IntentLauncher;
 
   try {
@@ -225,6 +304,8 @@ export async function launchPrimaryVoiceIntent(
         [VOICE_EXTRA_LANGUAGE_MODEL]: 'free_form',
         [VOICE_EXTRA_LANGUAGE]: language,
         [VOICE_EXTRA_LANGUAGE_PREFERENCE]: language,
+        [VOICE_EXTRA_CALLING_PACKAGE]: 'com.kurotv.app',
+        [VOICE_EXTRA_PARTIAL_RESULTS]: true,
         [VOICE_EXTRA_PROMPT]: prompt,
         [VOICE_EXTRA_MAX_RESULTS]: maxResults,
       },
@@ -327,6 +408,9 @@ export function subscribeVoiceSearchEvents(
       case 'speechEnd':
         listener({ type: 'speechEnd' });
         break;
+      case 'cancelled':
+        listener({ type: 'cancelled' });
+        break;
       case 'error':
         listener({
           type: 'error',
@@ -375,6 +459,21 @@ export async function runVoiceDictationWithFallback(
     }
   }
 
+  return startNativeSpeechFallback({ language }, deps);
+}
+
+/**
+ * Directly starts the in-app native SpeechRecognizer flow (after verifying recognizer availability and RECORD_AUDIO).
+ */
+export async function startNativeSpeechFallback(
+  options: {
+    language?: VoiceLanguage;
+  } = {},
+  deps?: VoiceSearchDeps,
+): Promise<VoiceDictationOutcome> {
+  const language: VoiceLanguage = options.language === 'en-US' ? 'en-US' : 'it-IT';
+  const support = await checkVoiceSearchSupport(deps);
+
   if (!support.recognizerSupported) {
     return {
       mode: 'none',
@@ -405,4 +504,38 @@ export async function runVoiceDictationWithFallback(
       reason: err instanceof Error ? err.message : 'Impossibile avviare la dettatura vocale',
     };
   }
+}
+
+/**
+ * Consumes any pending ACTION_SEARCH / Google Assistant query captured on cold launch.
+ */
+export async function consumePendingSearchQuery(deps?: VoiceSearchDeps): Promise<string | null> {
+  const platformOs = deps?.platformOs ?? Platform.OS;
+  if (platformOs !== 'android') return null;
+
+  const kuroDevice =
+    deps?.kuroDeviceModule ??
+    (NativeModules?.KuroDeviceModule as VoiceSearchDeps['kuroDeviceModule'] | undefined);
+  if (!kuroDevice || typeof kuroDevice.consumePendingSearchQuery !== 'function') {
+    return null;
+  }
+  try {
+    const query = await kuroDevice.consumePendingSearchQuery();
+    return typeof query === 'string' && query.trim().length > 0 ? query.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subscribes to ACTION_SEARCH / Google Assistant search intents routed to MainActivity.
+ */
+export function subscribeExternalSearchQueries(listener: (query: string) => void): () => void {
+  const sub = DeviceEventEmitter.addListener('onSearchQueryIntent', (raw: any) => {
+    const q = typeof raw?.query === 'string' ? raw.query.trim() : '';
+    if (q.length > 0) {
+      listener(q);
+    }
+  });
+  return () => sub.remove();
 }
