@@ -79,9 +79,9 @@ Miglioramenti UI
 - Ottimizzato per Android TV / Leanback launcher
 - Supporto flussi multi-bitrate HLS ed ExoPlayer
 
-## [1.0.0] - 2026-12-03
+## [1.0.0] - 2026-12-13
 
-MIC SEARCH
+Fix, miglior navigazione, scorrimento timeline player.
 
 ## [1.0.0] - 2026-10-23
 
