@@ -443,4 +443,41 @@ describe('TV Voice Dictation (Intent Primary + Native SpeechRecognizer Fallback)
       assert.ok(layoutSrc.includes('subscribeExternalSearchQueries'));
     });
   });
+
+  describe('4. Voice Search Focus Preservation & Native Recovery', () => {
+    it('restores Android root view focus on both onResume and onWindowFocusChanged and guards stale SpeechRecognizer callbacks', () => {
+      const mainActivity = readProjectFile('android/app/src/main/java/com/kurotv/app/MainActivity.kt');
+      const kotlinSrc = readProjectFile('android/app/src/main/java/com/kurotv/app/KuroDeviceModule.kt');
+      const pluginSrc = readProjectFile('plugins/withTVOrientation.js');
+
+      for (const src of [mainActivity, pluginSrc]) {
+        assert.ok(src.includes('restoreRootViewFocus()'));
+        assert.ok(src.includes('override fun onWindowFocusChanged(hasFocus: Boolean)'));
+        assert.ok(src.includes('current is android.widget.EditText'));
+      }
+
+      for (const src of [kotlinSrc, pluginSrc]) {
+        assert.ok(src.includes('if (speechRecognizer !== recognizer) return'));
+      }
+    });
+
+    it('preserves SearchScreen spatial focus across repeated voice searches, empty states, and voice overlay transitions', () => {
+      const searchIndex = readProjectFile('src/screens/search/index.tsx');
+      const searchKeyboard = readProjectFile('src/screens/search/components/SearchVirtualKeyboard.tsx');
+      const focusGuard = readProjectFile('src/screens/search/components/SearchFocusGuard.tsx');
+      const voiceHook = readProjectFile('src/screens/search/use-voice-dictation.ts');
+      const tvScreen = readProjectFile('src/components/tv-screen.tsx');
+
+      assert.ok(tvScreen.includes('isNavigationPaused'));
+      assert.ok(tvScreen.includes('useLockSpatialNavigation'));
+      assert.ok(searchIndex.includes('isNavigationPaused={voice.isVoiceOverlayVisible || isHistoryConfirmOpen || isSystemInputOpen}'));
+      assert.ok(searchIndex.includes('autoFocusAction={false}'));
+      assert.ok(searchIndex.includes('<SearchFocusGuard'));
+      assert.ok(searchIndex.includes('!hwStateRef.current.screenFocused'));
+      assert.ok(searchKeyboard.includes('focusRef={voiceMicRef}'));
+      assert.ok(searchKeyboard.includes('focusRef={rIdx === 0 && char === \'A\' ? fallbackKeyRef : undefined}'));
+      assert.ok(focusGuard.includes('AppState.addEventListener(\'change\''));
+      assert.ok(voiceHook.includes('voiceSessionSeq'));
+    });
+  });
 });

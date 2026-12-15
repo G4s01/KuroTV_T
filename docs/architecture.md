@@ -121,7 +121,7 @@ KuroTV/
 │   │   ├── home/               # Hero banner animato, caroselli orizzontali ("Prossime Uscite" -> /upcoming) e continua a guardare
 │   │   ├── player/             # Video player ExoPlayer, OSD, scrubber timeline 60fps (scrub-state), quick speed bar, drawer continuo, skip prompt AniSkip e smart ending
 │   │   ├── schedule/           # Palinsesto settimanale (/schedule) con strip giorni e griglia 2D alignInGrid
-│   │   ├── search/             # Ricerca centrata con tastiera a schermo D-Pad, ricerca manuale integrata e cronologia ricerche
+│   │   ├── search/             # Ricerca centrata con tastiera a schermo D-Pad, Gboard TV inline, ricerca vocale (`use-voice-dictation`, `SearchVoiceOverlay`), ricerca manuale integrata e cronologia ricerche
 │   │   ├── settings/           # Architettura Hub & Spoke: Hub (index.tsx con Hero KuroSync & preview dinamiche) + 8 Spoke (`pages/`) + `components/` (SettingsHeader, SettingsCategoryRow, SettingsSubPageShell, MalSyncSummaryCard, section cards)
 │   │   └── upcoming/           # Schermata dedicata In Arrivo (/upcoming) con griglia 2D paginata alignInGrid
 │   ├── services/               # Logica di business e Data Layer
@@ -129,17 +129,19 @@ KuroTV/
 │   │   ├── aniskip/            # Client AniSkip API v2 per skip opening/ending/recap + mutua esclusione overlay
 │   │   ├── kitsu/              # Client Kitsu Edge API, metadati episodi e cache MMKV
 │   │   ├── mal/                # Integrazione passiva MyAnimeList (OAuth PKCE, scrobbling episodio e id-map store)
+│   │   ├── media-session/      # Bridge tipizzato Android MediaSessionCompat, AudioFocus, throttling & diffing stato
 │   │   ├── queries/            # Hook TanStack React Query
 │   │   ├── scraper/            # Motore di scraping AnimeWorld, failover TLD automatico e parsers (home, detail, search, schedule, video)
 │   │   ├── storage/            # Adapter MMKV sincrono e riconciliazione cronologia/continua a guardare (`continue-watching-sync.ts`)
 │   │   ├── sync/               # Client KuroSync cloud cross-device con QR pairing TV
-│   │   └── updater/            # Servizio controllo versione OTA, `UpdateStore` reattivo (`usePendingUpdate`), verifica SHA-256 streaming nativa e intent Android Leanback
+│   │   ├── updater/            # Servizio controllo versione OTA, `UpdateStore` reattivo (`usePendingUpdate`), verifica SHA-256 streaming nativa e intent Android Leanback
+│   │   └── voice/              # Ricerca vocale Android TV (`launchVoiceSearchIntent`, fallback `SpeechRecognizer`, `ACTION_SEARCH`)
 │   ├── theme/                  # Design system Unistyles (OLED Black, Pure White, Pikachu, Orchid, Rainbow, 6 ruoli HEX)
 │   └── types/                  # Definizioni TypeScript tipizzate
-├── android/app/src/main/       # Manifest Android TV (`allowBackup="false"`, Intent Queries HTTPS), `network_security_config.xml` e `KuroDeviceModule.kt`
+├── android/app/src/main/       # Manifest Android TV (`allowBackup="false"`, `ACTION_SEARCH`, `@xml/searchable`), `network_security_config.xml`, `MainActivity.kt`, `KuroDeviceModule.kt` e `KuroMediaSessionManager.kt`
 ├── workers/
 │   └── kuro-tv/                # Cloudflare Worker per reverse proxy protetto R2 (Range streaming, token timing-safe)
-├── tests/                      # Suite test unitari, modulari ed E2E (769 test passati su 206 suite)
+├── tests/                      # Suite test unitari, modulari ed E2E (838 test passati su 226 suite)
 ├── AGENTS.md                   # Regole tassative di progetto per agenti AI
 ├── app.json                    # Configurazione Expo e Android TV
 ├── metro.config.js             # Risoluzione Metro browser build per Cheerio
@@ -182,5 +184,7 @@ Le Smart TV e i dongle HDMI (es. Fire TV Stick Lite) dispongono spesso di CPU qu
     - Nel Player Video, `DeviceEventEmitter('onHWKeyEvent')` e `window.addEventListener('keydown')` utilizzano un riferimento stabile (`remoteKeyHandlerRef`) per evitare teardown e ri-sottoscrizioni continue sui tick di riproduzione o transizioni AniSkip. I gradient overlay di `AnimeCard` e `DetailScreen` riusano tuple di colori statiche o memoizzate, azzerando allocazioni ripetitive durante lo scorrimento D-Pad.
 15. **Hardening Sicurezza Android (`allowBackup="false"` & `network_security_config.xml`)**:
     - Il manifest Android disabilita il backup automatico (`android:allowBackup="false"`), applica `android:networkSecurityConfig="@xml/network_security_config"` per impedire traffico HTTP in chiaro indesiderato (con eccezioni mirate al dev loopback locale) e dichiara `<queries>` HTTPS per consentire l'apertura sicura di trailer YouTube tramite intent esterni.
+16. **MediaSessionCompat Nativa, AudioFocus Unificato & Bridge Throttling (`KuroMediaSessionManager.kt`)**:
+    - Integrazione nativa `androidx.media:media:1.7.0` gestita via `plugins/withTVOrientation.js` con `showNotificationControls={false}` e `disableFocus` su `<Video>` per evitare conflitti di Audio Focus. Diffing metadati, throttling `>= 1000ms` sul bridge, artwork bitmap bounded (`<= 512px`, `RGB_565`), persistenza attraverso `onHostPause()` per Google Assistant e deduplicazione tasti `KEYCODE_MEDIA_*` in `MainActivity.kt`.
 
 

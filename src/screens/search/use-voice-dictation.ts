@@ -45,6 +45,7 @@ export function useVoiceDictation({
   const [voicePartial, setVoicePartial] = useState('');
   const [voiceRms, setVoiceRms] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceSessionSeq, setVoiceSessionSeq] = useState(0);
 
   const supportRef = useRef<VoiceSupportStatus | null>(null);
   const voiceBusyRef = useRef(false);
@@ -57,6 +58,10 @@ export function useVoiceDictation({
   useEffect(() => {
     onSuccessRef.current = onVoiceSearchSuccess;
   }, [onVoiceSearchSuccess]);
+
+  const bumpVoiceSessionSeq = useCallback(() => {
+    setVoiceSessionSeq((prev) => prev + 1);
+  }, []);
 
   const showVoiceNotice = useCallback((msg: string) => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
@@ -76,6 +81,7 @@ export function useVoiceDictation({
           setVoiceAlternatives(alts);
           onSuccessRef.current(top, alts);
         }
+        bumpVoiceSessionSeq();
         return;
       }
       if (outcome.mode === 'native') {
@@ -88,9 +94,10 @@ export function useVoiceDictation({
       }
       if (outcome.mode === 'none') {
         showVoiceNotice(outcome.reason);
+        bumpVoiceSessionSeq();
       }
     },
-    [showVoiceNotice],
+    [showVoiceNotice, bumpVoiceSessionSeq],
   );
 
   const toggleVoiceLanguage = useCallback(() => {
@@ -110,7 +117,8 @@ export function useVoiceDictation({
     setVoicePartial('');
     setVoiceError(null);
     void cancelNativeVoiceListening();
-  }, []);
+    bumpVoiceSessionSeq();
+  }, [bumpVoiceSessionSeq]);
 
   const startVoiceDictation = useCallback(
     async (overrideLang?: VoiceLanguage) => {
@@ -134,6 +142,7 @@ export function useVoiceDictation({
             applyDictationOutcome(fallbackOutcome);
           } else {
             showVoiceNotice('Dettatura vocale annullata');
+            bumpVoiceSessionSeq();
           }
           return;
         }
@@ -142,7 +151,7 @@ export function useVoiceDictation({
         voiceBusyRef.current = false;
       }
     },
-    [voiceLanguage, applyDictationOutcome, showVoiceNotice],
+    [voiceLanguage, applyDictationOutcome, showVoiceNotice, bumpVoiceSessionSeq],
   );
 
   const retryNativeDictation = useCallback(
@@ -183,11 +192,12 @@ export function useVoiceDictation({
       void cancelNativeVoiceListening();
       setVoiceAlternatives([]);
       onSuccessRef.current(partial, []);
+      bumpVoiceSessionSeq();
     } else {
       setVoiceListeningState('processing');
       void stopNativeVoiceListening();
     }
-  }, [voicePartial]);
+  }, [voicePartial, bumpVoiceSessionSeq]);
 
   const switchOverlayLanguage = useCallback(() => {
     const next: VoiceLanguage = voiceLanguage === 'it-IT' ? 'en-US' : 'it-IT';
@@ -224,6 +234,7 @@ export function useVoiceDictation({
       } else if (ev.type === 'cancelled') {
         setIsVoiceOverlayVisible(false);
         setVoiceListeningState('idle');
+        bumpVoiceSessionSeq();
       } else if (ev.type === 'result') {
         setIsVoiceOverlayVisible(false);
         setVoiceListeningState('idle');
@@ -235,13 +246,14 @@ export function useVoiceDictation({
         } else {
           showVoiceNotice('Nessuna parola riconosciuta, riprova');
         }
+        bumpVoiceSessionSeq();
       } else if (ev.type === 'error') {
         setVoiceListeningState('error');
         setVoiceError(ev.message);
       }
     });
     return unsub;
-  }, [showVoiceNotice]);
+  }, [showVoiceNotice, bumpVoiceSessionSeq]);
 
   useEffect(() => {
     if (!voiceTrigger || voiceTrigger === lastRouteTriggerRef.current) return;
@@ -259,6 +271,7 @@ export function useVoiceDictation({
       setIsVoiceOverlayVisible(false);
       setVoiceAlternatives([]);
       onSuccessRef.current(clean, []);
+      bumpVoiceSessionSeq();
     };
 
     if (externalQuery) {
@@ -276,7 +289,7 @@ export function useVoiceDictation({
       void consumePendingSearchQuery();
       applyExternalQuery(incoming);
     });
-  }, [externalQuery, externalTrigger]);
+  }, [externalQuery, externalTrigger, bumpVoiceSessionSeq]);
 
   return {
     isVoiceAvailable,
@@ -289,6 +302,7 @@ export function useVoiceDictation({
     voicePartial,
     voiceRms,
     voiceError,
+    voiceSessionSeq,
     toggleVoiceLanguage,
     startVoiceDictation,
     retryNativeDictation,

@@ -16,13 +16,16 @@ import {
   SCRUB_TAP_DISAMBIGUATION_MS,
   applyFineScrubStep,
   clampScrubTime,
+  classifyAndNormalizeHorizontalHWKey,
   computeScrubCardOffsetX,
   computeScrubKnobOffsetX,
   computeScrubSpeedPerSecond,
+  createRawHorizontalKeyState,
   evaluateBurstTapStreak,
   formatScrubDelta,
   getScrubSpeedMultiplierLabel,
   isSyntheticRepeatPress,
+  resetRawHorizontalKeyState,
   resolveInitialScrubTime,
   shouldCommitSeekAfterPreview,
   shouldIssueLivePreviewSeek,
@@ -294,6 +297,184 @@ describe('Player D-Pad Continuous Timeline Scrubbing', () => {
     assert.ok(
       !hwKeyBlock[0].includes('activeDownKeys.clear()'),
       'PlayerScreen onHWKeyEvent listener must not call activeDownKeys.clear()',
+    );
+    assert.ok(playerSrc.includes('classifyAndNormalizeHorizontalHWKey('));
+    assert.ok(playerSrc.includes("eventType === 'longLeft'") && playerSrc.includes("eventType === 'longRight'"));
+    assert.ok(playerSrc.includes('if (isLongPress)'));
+  });
+
+  it('normalizes rawDpad* hold/tap sequences, suppresses ReactAndroidHWInputDeviceHelper duplicates, and supports longLeft/longRight fallback', () => {
+    const activeDownKeys = new Set<string>();
+    const rawState = createRawHorizontalKeyState();
+
+    // 1. Real TV remote hold via MainActivity rawDpadRight (ACTION_DOWN -> repeat -> longRight suppressed -> ACTION_UP -> longRight UP suppressed)
+    const down = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'rawDpadRight', eventKeyAction: 0, isRepeat: false },
+      activeDownKeys,
+      rawState,
+      1000,
+    );
+    assert.deepStrictEqual(down, {
+      isHorizontalKey: true,
+      forwardEvent: {
+        eventType: 'right',
+        eventKeyAction: 0,
+        isRepeat: false,
+        hadDown: false,
+        isLongPress: false,
+      },
+    });
+
+    const nativeRepeat = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'rawDpadRight', eventKeyAction: 0, isRepeat: true },
+      activeDownKeys,
+      rawState,
+      1500,
+    );
+    assert.strictEqual(nativeRepeat.forwardEvent?.isRepeat, true);
+
+    const helperLongDown = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'longRight', eventKeyAction: 0 },
+      activeDownKeys,
+      rawState,
+      1501,
+    );
+    assert.deepStrictEqual(helperLongDown, { isHorizontalKey: true, forwardEvent: null });
+
+    const up = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'rawDpadRight', eventKeyAction: 1, isRepeat: false },
+      activeDownKeys,
+      rawState,
+      2100,
+    );
+    assert.deepStrictEqual(up, {
+      isHorizontalKey: true,
+      forwardEvent: {
+        eventType: 'right',
+        eventKeyAction: 1,
+        isRepeat: false,
+        hadDown: true,
+        isLongPress: false,
+      },
+    });
+
+    const helperLongUp = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'longRight', eventKeyAction: 1 },
+      activeDownKeys,
+      rawState,
+      2101,
+    );
+    assert.deepStrictEqual(helperLongUp, { isHorizontalKey: true, forwardEvent: null });
+
+    // 2. Short tap with rawDpadLeft also suppresses immediate ReactAndroidHWInputDeviceHelper 'left' UP duplicate
+    const tapDown = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'rawDpadLeft', eventKeyAction: 0, isRepeat: false },
+      activeDownKeys,
+      rawState,
+      3000,
+    );
+    assert.strictEqual(tapDown.forwardEvent?.eventType, 'left');
+    assert.strictEqual(tapDown.forwardEvent?.eventKeyAction, 0);
+
+    const tapUp = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'rawDpadLeft', eventKeyAction: 1, isRepeat: false },
+      activeDownKeys,
+      rawState,
+      3090,
+    );
+    assert.strictEqual(tapUp.forwardEvent?.hadDown, true);
+
+    const helperTapUpDup = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'left', eventKeyAction: 1 },
+      activeDownKeys,
+      rawState,
+      3091,
+    );
+    assert.strictEqual(helperTapUpDup.forwardEvent, null);
+
+    // 3. Fallback when rawDpad* is unavailable (e.g. older APK emitting only longLeft/longRight from ReactAndroidHWInputDeviceHelper)
+    resetRawHorizontalKeyState(rawState);
+    activeDownKeys.clear();
+
+    const longFallbackDown = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'longLeft', eventKeyAction: 0 },
+      activeDownKeys,
+      rawState,
+      4000,
+    );
+    assert.deepStrictEqual(longFallbackDown, {
+      isHorizontalKey: true,
+      forwardEvent: {
+        eventType: 'left',
+        eventKeyAction: 0,
+        isRepeat: false,
+        hadDown: false,
+        isLongPress: true,
+      },
+    });
+
+    const longFallbackUp = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'longLeft', eventKeyAction: 1 },
+      activeDownKeys,
+      rawState,
+      5200,
+    );
+    assert.deepStrictEqual(longFallbackUp, {
+      isHorizontalKey: true,
+      forwardEvent: {
+        eventType: 'left',
+        eventKeyAction: 1,
+        isRepeat: false,
+        hadDown: true,
+        isLongPress: true,
+      },
+    });
+    assert.strictEqual(activeDownKeys.has('longLeft'), false);
+
+    // 4. Non-horizontal keys are passed through as non-horizontal
+    const upKey = classifyAndNormalizeHorizontalHWKey(
+      { eventType: 'up', eventKeyAction: 1 },
+      activeDownKeys,
+      rawState,
+      6000,
+    );
+    assert.deepStrictEqual(upKey, { isHorizontalKey: false, forwardEvent: null });
+  });
+
+  it('verifies MainActivity.kt, plugin, _layout.tsx, and SearchScreen integration for raw horizontal D-Pad keys', () => {
+    const pluginSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'plugins/withTVOrientation.js'),
+      'utf8',
+    );
+    const mainActivitySrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'android/app/src/main/java/com/kurotv/app/MainActivity.kt'),
+      'utf8',
+    );
+    const layoutSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/app/_layout.tsx'),
+      'utf8',
+    );
+    const searchHelpersSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/search/helpers.ts'),
+      'utf8',
+    );
+
+    for (const src of [pluginSrc, mainActivitySrc]) {
+      assert.ok(src.includes('isHorizontalDpadKey('));
+      assert.ok(src.includes('emitRawDpadHorizontalEvent('));
+      assert.ok(src.includes('"rawDpadLeft"'));
+      assert.ok(src.includes('"rawDpadRight"'));
+      assert.ok(src.includes('KeyEvent.KEYCODE_DPAD_LEFT'));
+      assert.ok(src.includes('KeyEvent.KEYCODE_DPAD_RIGHT'));
+    }
+
+    assert.ok(
+      layoutSrc.includes("eventType === 'rawDpadLeft' || eventType === 'rawDpadRight'"),
+      '_layout.tsx must ignore rawDpadLeft/rawDpadRight so global SpatialNavigation is untouched',
+    );
+    assert.ok(
+      searchHelpersSrc.includes("'rawDpadLeft'") && searchHelpersSrc.includes("'rawDpadRight'"),
+      'HARDWARE_NAVIGATION_KEYS in search helpers must include rawDpadLeft and rawDpadRight',
     );
   });
 });

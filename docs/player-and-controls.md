@@ -129,3 +129,24 @@ KuroTV integra le API ufficiali v2 di **AniSkip** (`https://api.aniskip.com/v2/s
 - **Carosello "Continua a Guardare"**:
   - Gli anime visti di recente compaiono in ordine cronologico sulla Home, con barra di progresso e ripresa con singolo clic sul D-Pad.
 
+---
+
+## 🎙️ 5. Integrazione Nativa Android `MediaSessionCompat` (Google Assistant, Google Home, CEC & Audio Focus)
+
+Per supportare i comandi vocali di **Google Assistant** durante la riproduzione (*"Pausa"*, *"Riprendi"*, *"Avanti"*, *"Indietro"*, *"Prossimo episodio"*), i controlli remoti da **Google Home / app Google TV**, i pulsanti **Bluetooth / HDMI-CEC** e una gestione affidabile dell'**Audio Focus** su Android TV, Google TV e Fire TV, KuroTV implementa un layer nativo dedicato su `androidx.media:media:1.7.0` ([plugins/withTVOrientation.js](../plugins/withTVOrientation.js) → `KuroMediaSessionManager.kt` + `KuroDeviceModule.kt`) collegato a [src/services/media-session/media-session.ts](../src/services/media-session/media-session.ts):
+
+- **Motore Video Unico Senza `VideoPlaybackService`**:
+  - `<Video>` mantiene rigorosamente `showNotificationControls={false}` e passa `disableFocus={isNativeMediaSessionSupported}` così `KuroMediaSessionManager` è il proprietario esclusivo dell'Audio Focus senza conflitti con il listener interno di ExoPlayer.
+- **Metadati & Azioni `PlaybackStateCompat`**:
+  - `startOrUpdateMediaSessionMetadata` pubblica titolo, sottotitolo episodio, serie, durata, numero episodio/totale, `artworkUrl` (URI + eventuale bitmap bounded `<= 512px` in `RGB_565` per evitare OOM su Fire TV) e disponibilità di salto episodio.
+  - `updateMediaSessionPlaybackState` espone `ACTION_PLAY`, `ACTION_PAUSE`, `ACTION_PLAY_PAUSE`, `ACTION_STOP`, `ACTION_SEEK_TO`, `ACTION_FAST_FORWARD`, `ACTION_REWIND` più `ACTION_SKIP_TO_NEXT` / `ACTION_SKIP_TO_PREVIOUS` condizionali.
+  - In `PlayerScreen`, gli aggiornamenti di stato sono sincronizzati tramite `createMediaSessionController()` con diffing dei metadati e throttling `>= 1000ms` durante il playback normale (immediati su transizioni di stato, velocità, seek ed end; **mai** dentro `useFrameCallback` dello scrubbing).
+- **Ciclo di Vita Durante Google Assistant (`onHostPause`)**:
+  - Quando l'overlay di Google Assistant porta `MainActivity` in `onPause()` / `onWindowFocusChanged(false)`, `KuroDeviceModule.onHostPause()` **non** rilascia né disattiva `MediaSessionCompat`. La sessione viene chiusa esclusivamente da `releaseMediaSession()` (unmount/stop del player), `onHostDestroy()` o `invalidate()`.
+- **Audio Focus & Becoming Noisy**:
+  - `AudioManagerCompat` + `AudioFocusRequestCompat` (`AUDIOFOCUS_GAIN`, `USAGE_MEDIA`, `CONTENT_TYPE_MOVIE`) gestiscono `AUDIOFOCUS_LOSS` (pausa + abbandono focus), `AUDIOFOCUS_LOSS_TRANSIENT` (pausa temporanea con ripresa automatica su `AUDIOFOCUS_GAIN` se non pausato dall'utente), `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK` (abbassamento volume player via evento `onMediaSessionAudioDuck` senza perdere stato) e `AudioManager.ACTION_AUDIO_BECOMING_NOISY`.
+- **Prevenzione Doppie Esecuzioni Tasti Media (`MainActivity.kt` ↔ `MediaSessionCompat`)**:
+  - Quando `KuroMediaSessionManager.isSessionActive()` è `true`, `MainActivity.dispatchKeyEvent` instrada i tasti fisici `KEYCODE_MEDIA_*` esclusivamente a `KuroMediaSessionManager.handleActivityMediaKeyEvent` (con deduplicazione `(keyCode, downTime)`) anziché a `ReactRootView`/`onHWKeyEvent`, azzerando i doppi comandi su telecomandi IR/BT/CEC.
+  - In JS `PlayerScreen`, le azioni ricevute su `DeviceEventEmitter('onMediaSessionAction')` passano per un riferimento stabile (`mediaSessionActionHandlerRef`) senza churn di listener.
+
+

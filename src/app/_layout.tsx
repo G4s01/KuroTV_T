@@ -96,6 +96,10 @@ if (Platform.OS !== 'web') {
     const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
     const eventType = event.eventType;
 
+    if (eventType === 'rawDpadLeft' || eventType === 'rawDpadRight') {
+      return;
+    }
+
     if (eventType === 'voiceSearch') {
       const now = Date.now();
       if (now - lastGlobalVoiceTriggerAt < 250) return;

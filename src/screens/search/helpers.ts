@@ -142,6 +142,7 @@ export function computeLocalAutocompleteSuggestions(
 export const HARDWARE_NAVIGATION_KEYS = [
   'up', 'down', 'left', 'right', 'select', 'enter',
   'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight', 'dpadCenter',
+  'rawDpadLeft', 'rawDpadRight',
   'longUp', 'longDown', 'longLeft', 'longRight', 'longSelect',
   'playPause', 'play', 'pause', 'next', 'previous', 'rewind',
   'fastForward', 'stop', 'menu', 'info', 'channelUp', 'channelDown',

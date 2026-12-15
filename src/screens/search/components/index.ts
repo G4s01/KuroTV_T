@@ -35,3 +35,9 @@ export {
   SearchVoiceAlternatives,
   type SearchVoiceAlternativesProps,
 } from './SearchVoiceAlternatives';
+
+export {
+  SearchFocusGuard,
+  useSearchFocusAnchor,
+  type SearchFocusGuardProps,
+} from './SearchFocusGuard';

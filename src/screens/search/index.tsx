@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, DeviceEventEmitter, Platform } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SpatialNavigationScrollView, SpatialNavigationView } from 'react-tv-space-navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { MagnifyingGlass, WarningCircle } from 'phosphor-react-native';
@@ -20,12 +20,13 @@ import { styles } from './search.styles';
 import { useVoiceDictation } from './use-voice-dictation';
 import {
   SearchVirtualKeyboard, SearchSuggestions, SearchResultsGrid, SearchResultsSkeleton,
-  SearchHistoryChips, SearchVoiceOverlay, SearchVoiceAlternatives,
+  SearchHistoryChips, SearchVoiceOverlay, SearchVoiceAlternatives, SearchFocusGuard, useSearchFocusAnchor,
   type SearchHistoryConfirmModal, type PaginationFocusTarget,
 } from './components';
 
 export const SearchScreen: React.FC = () => {
   const router = useRouter();
+  const isScreenFocused = useIsFocused();
   const queryClient = useQueryClient();
   const { voiceTrigger, externalQuery, externalTrigger } = useLocalSearchParams<{ voiceTrigger?: string; externalQuery?: string; externalTrigger?: string }>();
   const { theme, rt } = useUnistyles();
@@ -40,42 +41,41 @@ export const SearchScreen: React.FC = () => {
   const [lastPageData, setLastPageData] = useState<{ query: string; data: SearchResult } | null>(null);
   const [focusedAnime, setFocusedAnime] = useState<AnimeItem | null>(null);
   const [isResultsFocused, setIsResultsFocused] = useState(false);
+  const [isSystemInputOpen, setIsSystemInputOpen] = useState(false);
 
   const isSearchActive = Boolean(activeSearchQuery);
   const isHistoryConfirmOpen = !isSearchActive && historyConfirmModal !== null;
   useDpadPrefetch(focusedAnime, 200);
 
+  const anchorRef = useRef<(preferVoiceMic?: boolean) => void>(() => {});
+  const isResultsAnchorRef = useRef(false);
   const handleExecuteSearch = useCallback((explicitQuery?: string) => {
     const target = (explicitQuery ?? query).trim();
     if (target.length === 0) return;
+    if (isResultsAnchorRef.current) anchorRef.current(true);
     if (target.length >= 2) AppStorage.addSearchHistory(target);
-    setHistoryConfirmModal(null);
-    setAutoFocusFirstResult(false);
-    setPendingPaginationFocus(null);
-    setLastPageData(null);
-    setPage(1);
-    setActiveSearchQuery(target);
+    setHistoryConfirmModal(null); setAutoFocusFirstResult(false); setPendingPaginationFocus(null); setLastPageData(null); setPage(1); setActiveSearchQuery(target);
   }, [query]);
 
-  const handleVoiceSuccess = useCallback((top: string) => {
-    setQuery(top);
-    handleExecuteSearch(top);
-  }, [handleExecuteSearch]);
-
+  const handleVoiceSuccess = useCallback((top: string) => { setQuery(top); handleExecuteSearch(top); }, [handleExecuteSearch]);
   const voice = useVoiceDictation({ voiceTrigger, externalQuery, externalTrigger, onVoiceSearchSuccess: handleVoiceSuccess });
   const { setVoiceAlternatives } = voice;
+  const resetResultsFocus = useCallback(() => setIsResultsFocused(false), []);
+  const { voiceMicRef, fallbackKeyRef, isResultsFocusedRef, isKeyboardFocusedRef, isVoiceMicFocusedRef, lastVoiceSourceRef, anchorKeyboardFocus } = useSearchFocusAnchor(voice.isVoiceAvailable, resetResultsFocus);
+  useEffect(() => {
+    anchorRef.current = anchorKeyboardFocus; isResultsAnchorRef.current = isResultsFocused;
+  }, [anchorKeyboardFocus, isResultsFocused]);
 
   const handleChangeQuery = useCallback((nextQuery: string) => {
-    setVoiceAlternatives([]);
-    setQuery(nextQuery);
+    setVoiceAlternatives([]); setQuery(nextQuery);
     if (nextQuery.trim().length === 0) { setActiveSearchQuery(''); setPage(1); }
   }, [setVoiceAlternatives]);
 
   const handleSelectAlternative = useCallback((alt: string) => {
-    setQuery(alt);
+    anchorKeyboardFocus(true); setQuery(alt);
     setVoiceAlternatives((prev) => prev.filter((item) => item.toLowerCase() !== alt.toLowerCase()));
     handleExecuteSearch(alt);
-  }, [handleExecuteSearch, setVoiceAlternatives]);
+  }, [anchorKeyboardFocus, handleExecuteSearch, setVoiceAlternatives]);
 
   const searchFilter = useMemo(() => (page > 1 ? { query: activeSearchQuery, page } : activeSearchQuery), [activeSearchQuery, page]);
   const { data: searchResult, isLoading, isFetching, isError, refetch } = useAnimeSearch(
@@ -98,30 +98,18 @@ export const SearchScreen: React.FC = () => {
   }, [setVoiceAlternatives]);
 
   const handleClear = useCallback(() => {
+    if (isResultsFocusedRef.current) anchorKeyboardFocus(false);
     setQuery(''); setActiveSearchQuery(''); setPage(1);
     setAutoFocusFirstResult(false); setPendingPaginationFocus(null); setLastPageData(null);
     setVoiceAlternatives([]); setFocusedAnime(null); setHistoryConfirmModal(null);
-  }, [setVoiceAlternatives]);
+  }, [anchorKeyboardFocus, isResultsFocusedRef, setVoiceAlternatives]);
 
-  const hwStateRef = useRef({
-    execute: handleExecuteSearch,
-    startVoice: voice.startVoiceDictation,
-    retryVoice: voice.retryNativeDictation,
-    overlayVisible: voice.isVoiceOverlayVisible,
-    listeningState: voice.voiceListeningState,
-    systemInputActive: false,
-  });
+  const hwStateRef = useRef({ execute: handleExecuteSearch, startVoice: voice.startVoiceDictation, retryVoice: voice.retryNativeDictation, overlayVisible: voice.isVoiceOverlayVisible, listeningState: voice.voiceListeningState, systemInputActive: false, screenFocused: isScreenFocused });
   useEffect(() => {
-    Object.assign(hwStateRef.current, {
-      execute: handleExecuteSearch,
-      startVoice: voice.startVoiceDictation,
-      retryVoice: voice.retryNativeDictation,
-      overlayVisible: voice.isVoiceOverlayVisible,
-      listeningState: voice.voiceListeningState,
-    });
-  }, [handleExecuteSearch, voice.startVoiceDictation, voice.retryNativeDictation, voice.isVoiceOverlayVisible, voice.voiceListeningState]);
+    Object.assign(hwStateRef.current, { execute: handleExecuteSearch, startVoice: voice.startVoiceDictation, retryVoice: voice.retryNativeDictation, overlayVisible: voice.isVoiceOverlayVisible, listeningState: voice.voiceListeningState, screenFocused: isScreenFocused });
+  }, [handleExecuteSearch, voice.startVoiceDictation, voice.retryNativeDictation, voice.isVoiceOverlayVisible, voice.voiceListeningState, isScreenFocused]);
 
-  const handleSystemInputActiveChange = useCallback((active: boolean) => { hwStateRef.current.systemInputActive = active; }, []);
+  const handleSystemInputActiveChange = useCallback((active: boolean) => { hwStateRef.current.systemInputActive = active; setIsSystemInputOpen(active); }, []);
 
   // Hardware & Physical Keyboard + Remote shortcuts (Mic/Search, Play=Space, Rew=Backspace, FF=Search)
   useEffect(() => {
@@ -129,7 +117,7 @@ export const SearchScreen: React.FC = () => {
     const navigationKeys = HARDWARE_NAVIGATION_KEYS;
     if (Platform.OS === 'web') {
       const handleWebKeyDown = (e: KeyboardEvent) => {
-        if (e.ctrlKey || e.metaKey || e.altKey || hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive) return;
+        if (!hwStateRef.current.screenFocused || e.ctrlKey || e.metaKey || e.altKey || hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive) return;
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab', 'Escape'].includes(e.key)) return;
         if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault?.(); handleBackspace(); return; }
         const resolved = resolvePrintableHardwareKey('', e.key, e.code);
@@ -141,13 +129,14 @@ export const SearchScreen: React.FC = () => {
     }
 
     const sub = DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
-      if (!event?.eventType) return;
+      if (!hwStateRef.current.screenFocused || !event?.eventType) return;
       const action = event.eventKeyAction !== undefined ? Number(event.eventKeyAction) : undefined;
       const eventType = String(event.eventType);
       if (action === 0) activeDownKeys.add(eventType);
       else if (action === 1 && activeDownKeys.has(eventType)) { activeDownKeys.delete(eventType); return; }
 
       if (eventType === 'voiceSearch') {
+        lastVoiceSourceRef.current = 'remote';
         if (hwStateRef.current.overlayVisible) {
           void (hwStateRef.current.listeningState === 'error' ? hwStateRef.current.retryVoice() : stopNativeVoiceListening());
         } else void hwStateRef.current.startVoice();
@@ -164,7 +153,7 @@ export const SearchScreen: React.FC = () => {
       else if (resolved?.action === 'char' && resolved.char) handleKeyPress(resolved.char);
     });
     return () => sub.remove();
-  }, [handleBackspace, handleKeyPress]);
+  }, [handleBackspace, handleKeyPress, lastVoiceSourceRef]);
 
   const handleSelectAnime = useCallback((anime: AnimeItem) => {
     const historyTerm = activeSearchQuery.trim() || anime.title;
@@ -188,10 +177,12 @@ export const SearchScreen: React.FC = () => {
   }, [activeSearchQuery, currentPage, isInitialLoading, isSearchActive, queryClient, totalPages]);
 
   const handleFocusKeyboard = useCallback(() => {
-    setIsResultsFocused(false); setPendingPaginationFocus(null); setFocusedAnime(null);
-  }, []);
+    isKeyboardFocusedRef.current = true; isResultsFocusedRef.current = false; setIsResultsFocused(false); setPendingPaginationFocus(null); setFocusedAnime(null);
+  }, [isKeyboardFocusedRef, isResultsFocusedRef]);
+  const handleBlurKeyboard = useCallback(() => { isKeyboardFocusedRef.current = false; }, [isKeyboardFocusedRef]);
+  const handleVoiceMicFocusChange = useCallback((focused: boolean) => { isVoiceMicFocusedRef.current = focused; }, [isVoiceMicFocusedRef]);
   const handleFocusResultCard = useCallback(() => setPendingPaginationFocus(null), []);
-  const handleFocusResultsPanel = useCallback(() => setIsResultsFocused(true), []);
+  const handleFocusResultsPanel = useCallback(() => { isResultsFocusedRef.current = true; setIsResultsFocused(true); }, [isResultsFocusedRef]);
   const handleSelectPage = useCallback((nextPage: number, source: 'prev' | 'next') => {
     if (effectiveResult && isSearchActive) setLastPageData({ query: activeSearchQuery, data: effectiveResult });
     setAutoFocusFirstResult(false); setPendingPaginationFocus(source); setFocusedAnime(null); setPage(nextPage);
@@ -202,19 +193,30 @@ export const SearchScreen: React.FC = () => {
 
   const headerTitle = activeSearchQuery ? `Risultati per "${activeSearchQuery}"` : 'Esplora & Cerca';
   const backHandler = voice.isVoiceOverlayVisible ? voice.cancelVoiceOverlay : isHistoryConfirmOpen ? () => setHistoryConfirmModal(null) : undefined;
+  const hasResultsFocusables = (isSearchActive && !isInitialLoading && (items.length > 0 || isError)) || (!isSearchActive && (localCompletions.length > 0 || AppStorage.getSearchHistory().length > 0)) || voice.voiceAlternatives.length > 0;
+  const resultsStateKey = `${isSearchActive ? 's' : 'i'}-${isInitialLoading ? 'l' : 'r'}-${items.length > 0 ? 'y' : 'n'}-${voice.voiceAlternatives.length > 0 ? 'a' : 'na'}-p${page}`;
 
   return (
-    <TVScreen withSidebar onBack={backHandler}>
+    <TVScreen withSidebar onBack={backHandler} isNavigationPaused={voice.isVoiceOverlayVisible || isHistoryConfirmOpen || isSystemInputOpen}>
+      <SearchFocusGuard
+        isScreenFocused={isScreenFocused !== false} isPaused={voice.isVoiceOverlayVisible || isHistoryConfirmOpen || isSystemInputOpen}
+        isVoiceAvailable={voice.isVoiceAvailable} voiceSessionSeq={voice.voiceSessionSeq}
+        isResultsFocused={isResultsFocused} hasResultsFocusables={hasResultsFocusables} resultsStateKey={resultsStateKey}
+        voiceMicRef={voiceMicRef} fallbackKeyRef={fallbackKeyRef} isKeyboardFocusedRef={isKeyboardFocusedRef}
+        isVoiceMicFocusedRef={isVoiceMicFocusedRef} lastVoiceSourceRef={lastVoiceSourceRef} onResetResultsFocus={handleFocusKeyboard}
+      />
       <SpatialNavigationView direction="horizontal" style={styles.container}>
         <SpatialNavigationView direction="vertical" style={styles.keyboardColumn}>
           <View style={isResultsFocused ? styles.keyboardColumnDimmed : styles.keyboardColumnInner}>
             <SearchVirtualKeyboard
               query={query} isFetching={isFetching}
               isVoiceAvailable={voice.isVoiceAvailable} voiceLanguage={voice.voiceLanguage}
+              voiceMicRef={voiceMicRef} fallbackKeyRef={fallbackKeyRef}
               onKeyPress={handleKeyPress} onChangeQuery={handleChangeQuery}
               onBackspace={handleBackspace} onClear={handleClear} onExecuteSearch={handleExecuteSearch}
-              onStartVoice={() => void voice.startVoiceDictation()} onToggleVoiceLanguage={voice.toggleVoiceLanguage}
+              onStartVoice={() => { lastVoiceSourceRef.current = 'mic'; void voice.startVoiceDictation(); }} onToggleVoiceLanguage={voice.toggleVoiceLanguage}
               onSystemInputActiveChange={handleSystemInputActiveChange} onFocusKeyboard={handleFocusKeyboard}
+              onBlurKeyboard={handleBlurKeyboard} onVoiceMicFocusChange={handleVoiceMicFocusChange}
             />
           </View>
         </SpatialNavigationView>
@@ -304,6 +306,7 @@ export const SearchScreen: React.FC = () => {
                     title="Errore durante la ricerca"
                     subtitle={`Impossibile completare la ricerca per "${activeSearchQuery}". Verifica la connessione o cambia mirror.`}
                     actionLabel="RIPROVA"
+                    autoFocusAction={false}
                     onAction={() => void refetch()}
                   />
                 )}
@@ -314,6 +317,7 @@ export const SearchScreen: React.FC = () => {
                     title="Nessun risultato trovato"
                     subtitle={`Non abbiamo trovato nessun anime corrispondente a "${activeSearchQuery}". Prova a verificare l'ortografia o cerca un altro titolo.`}
                     actionLabel="CANCELLA RICERCA"
+                    autoFocusAction={false}
                     onAction={handleClear}
                   />
                 )}

@@ -27,4 +27,5 @@ export {
 export * from './sync';
 export * from './mal';
 export * from './voice';
+export * from './media-session';
 /* eslint-enable import/export */

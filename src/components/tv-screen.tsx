@@ -11,6 +11,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import {
   SpatialNavigationRoot,
   SpatialNavigationView,
+  useLockSpatialNavigation,
 } from "react-tv-space-navigation";
 import { useIsFocused, usePathname, useRouter } from "expo-router";
 
@@ -29,7 +30,18 @@ interface TVScreenProps {
   onDirectionHandledWithoutMovement?: () => void;
   withSidebar?: boolean;
   onBack?: () => void;
+  isNavigationPaused?: boolean;
 }
+
+const SpatialNavigationLockBridge: React.FC<{ paused: boolean }> = ({ paused }) => {
+  const { lock, unlock } = useLockSpatialNavigation();
+  useEffect(() => {
+    if (!paused) return;
+    lock();
+    return () => unlock();
+  }, [paused, lock, unlock]);
+  return null;
+};
 
 export const TVScreen: React.FC<TVScreenProps> = ({
   children,
@@ -37,6 +49,7 @@ export const TVScreen: React.FC<TVScreenProps> = ({
   onDirectionHandledWithoutMovement,
   withSidebar = false,
   onBack,
+  isNavigationPaused = false,
 }) => {
   const { rt } = useUnistyles();
   void rt.themeName;
@@ -171,6 +184,7 @@ export const TVScreen: React.FC<TVScreenProps> = ({
       isActive={isFocused !== false && !showExitModal && !activeProfileModal}
       onDirectionHandledWithoutMovement={onDirectionHandledWithoutMovement}
     >
+      <SpatialNavigationLockBridge paused={isNavigationPaused} />
       <View style={[styles.container, style]}>
         {withSidebar ? (
           <SpatialNavigationView direction="horizontal" style={styles.layoutWrapper}>

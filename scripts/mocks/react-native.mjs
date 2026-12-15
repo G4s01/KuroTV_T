@@ -7,9 +7,28 @@ export const TVEventHandler = {
   addListener: () => ({ remove: () => {} }),
 };
 
+const deviceEventListeners = new Map();
+
 export const DeviceEventEmitter = {
-  addListener: () => ({ remove: () => {} }),
-  emit: () => {},
+  addListener: (eventName, listener) => {
+    if (!deviceEventListeners.has(eventName)) {
+      deviceEventListeners.set(eventName, new Set());
+    }
+    const listeners = deviceEventListeners.get(eventName);
+    listeners.add(listener);
+    return {
+      remove: () => {
+        listeners.delete(listener);
+      },
+    };
+  },
+  emit: (eventName, payload) => {
+    const listeners = deviceEventListeners.get(eventName);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      listener(payload);
+    }
+  },
 };
 
 export const AppState = {

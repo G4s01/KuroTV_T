@@ -256,3 +256,177 @@ export function formatScrubDelta(deltaSeconds: number): string {
   }
   return `${sign}${pad(m)}:${pad(s)}`;
 }
+
+export const RAW_HORIZONTAL_UP_ACK_WINDOW_MS = 180;
+
+export type HorizontalKeyDirection = 'left' | 'right';
+
+export interface RawHorizontalKeyState {
+  activeRawDirs: Set<HorizontalKeyDirection>;
+  pendingRawUpAckAt: Record<HorizontalKeyDirection, number>;
+}
+
+export interface NormalizedHorizontalKeyEvent {
+  eventType: HorizontalKeyDirection;
+  eventKeyAction: 0 | 1 | undefined;
+  isRepeat: boolean;
+  hadDown: boolean;
+  isLongPress: boolean;
+}
+
+export interface HorizontalKeyClassificationResult {
+  isHorizontalKey: boolean;
+  forwardEvent: NormalizedHorizontalKeyEvent | null;
+}
+
+/**
+ * Creates mutable tracking state used to pair raw native D-Pad left/right key
+ * transitions from MainActivity with ReactAndroidHWInputDeviceHelper fallbacks.
+ */
+export function createRawHorizontalKeyState(): RawHorizontalKeyState {
+  return {
+    activeRawDirs: new Set<HorizontalKeyDirection>(),
+    pendingRawUpAckAt: { left: 0, right: 0 },
+  };
+}
+
+/**
+ * Resets raw D-Pad horizontal tracking state (e.g. on backgrounding or unmount).
+ */
+export function resetRawHorizontalKeyState(state: RawHorizontalKeyState): void {
+  state.activeRawDirs.clear();
+  state.pendingRawUpAckAt.left = 0;
+  state.pendingRawUpAckAt.right = 0;
+}
+
+/**
+ * Normalizes horizontal D-Pad events (`rawDpad*`, `left`/`right`, `dpad*`, `longLeft`/`longRight`),
+ * suppressing duplicate `ReactAndroidHWInputDeviceHelper` emissions when raw MainActivity
+ * events already own the key press, while preserving `longLeft`/`longRight` hold support.
+ */
+export function classifyAndNormalizeHorizontalHWKey(
+  evt: {
+    eventType?: unknown;
+    eventKeyAction?: unknown;
+    isRepeat?: unknown;
+  },
+  activeDownKeys: Set<string>,
+  rawState: RawHorizontalKeyState,
+  now: number,
+): HorizontalKeyClassificationResult {
+  const eventType = typeof evt.eventType === 'string' ? evt.eventType : '';
+  const action =
+    evt.eventKeyAction !== undefined ? Number(evt.eventKeyAction) : undefined;
+
+  if (eventType === 'rawDpadLeft' || eventType === 'rawDpadRight') {
+    const dir: HorizontalKeyDirection =
+      eventType === 'rawDpadLeft' ? 'left' : 'right';
+    if (action === 0) {
+      const isRepeat =
+        typeof evt.isRepeat === 'boolean'
+          ? evt.isRepeat
+          : rawState.activeRawDirs.has(dir);
+      rawState.activeRawDirs.add(dir);
+      rawState.pendingRawUpAckAt[dir] = 0;
+      return {
+        isHorizontalKey: true,
+        forwardEvent: {
+          eventType: dir,
+          eventKeyAction: 0,
+          isRepeat,
+          hadDown: false,
+          isLongPress: false,
+        },
+      };
+    }
+    if (action === 1) {
+      const hadDown = rawState.activeRawDirs.has(dir);
+      rawState.activeRawDirs.delete(dir);
+      rawState.pendingRawUpAckAt[dir] = now;
+      return {
+        isHorizontalKey: true,
+        forwardEvent: {
+          eventType: dir,
+          eventKeyAction: 1,
+          isRepeat: false,
+          hadDown,
+          isLongPress: false,
+        },
+      };
+    }
+    return { isHorizontalKey: true, forwardEvent: null };
+  }
+
+  const isLeftVariant =
+    eventType === 'left' ||
+    eventType === 'dpadLeft' ||
+    eventType === 'longLeft';
+  const isRightVariant =
+    eventType === 'right' ||
+    eventType === 'dpadRight' ||
+    eventType === 'longRight';
+
+  if (!isLeftVariant && !isRightVariant) {
+    return { isHorizontalKey: false, forwardEvent: null };
+  }
+
+  const dir: HorizontalKeyDirection = isLeftVariant ? 'left' : 'right';
+  const isLongPress = eventType === 'longLeft' || eventType === 'longRight';
+
+  if (rawState.activeRawDirs.has(dir)) {
+    return { isHorizontalKey: true, forwardEvent: null };
+  }
+
+  if (action === 1 && rawState.pendingRawUpAckAt[dir] > 0) {
+    const elapsed = now - rawState.pendingRawUpAckAt[dir];
+    rawState.pendingRawUpAckAt[dir] = 0;
+    if (elapsed >= 0 && elapsed <= RAW_HORIZONTAL_UP_ACK_WINDOW_MS) {
+      return { isHorizontalKey: true, forwardEvent: null };
+    }
+  }
+
+  if (action === 0) {
+    const isRepeat = activeDownKeys.has(eventType) || Boolean(evt.isRepeat);
+    activeDownKeys.add(eventType);
+    return {
+      isHorizontalKey: true,
+      forwardEvent: {
+        eventType: dir,
+        eventKeyAction: 0,
+        isRepeat,
+        hadDown: false,
+        isLongPress,
+      },
+    };
+  }
+
+  if (action === 1) {
+    const hadDown = activeDownKeys.has(eventType);
+    activeDownKeys.delete(eventType);
+    if (isLongPress) {
+      activeDownKeys.delete(dir);
+      activeDownKeys.delete(dir === 'left' ? 'dpadLeft' : 'dpadRight');
+    }
+    return {
+      isHorizontalKey: true,
+      forwardEvent: {
+        eventType: dir,
+        eventKeyAction: 1,
+        isRepeat: false,
+        hadDown,
+        isLongPress,
+      },
+    };
+  }
+
+  return {
+    isHorizontalKey: true,
+    forwardEvent: {
+      eventType: dir,
+      eventKeyAction: undefined,
+      isRepeat: false,
+      hadDown: false,
+      isLongPress,
+    },
+  };
+}

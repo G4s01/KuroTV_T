@@ -201,6 +201,20 @@ function withTVOrientation(config) {
       contents = contents.replace(/universalApk\s*=\s*true/g, 'universalApk = false');
       modConfig.modResults.contents = contents;
     }
+    if (!contents.includes('androidx.media:media')) {
+      if (contents.includes('implementation("com.facebook.react:react-android")')) {
+        contents = contents.replace(
+          'implementation("com.facebook.react:react-android")',
+          'implementation("com.facebook.react:react-android")\n    implementation("androidx.media:media:1.7.0")'
+        );
+      } else if (contents.includes('dependencies {')) {
+        contents = contents.replace(
+          'dependencies {',
+          'dependencies {\n    implementation("androidx.media:media:1.7.0")'
+        );
+      }
+      modConfig.modResults.contents = contents;
+    }
     return modConfig;
   });
 
@@ -293,6 +307,47 @@ function withTVOrientation(config) {
     handleSearchIntent(intent)
   }
 
+  private fun isHorizontalDpadKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+      keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+  }
+
+  private fun emitRawDpadHorizontalEvent(event: KeyEvent) {
+    val action = event.action
+    if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return
+    if (action == KeyEvent.ACTION_DOWN && event.repeatCount > 1) return
+    val reactContext = resolveCurrentReactContext() ?: return
+    if (!reactContext.hasActiveReactInstance()) return
+    val eventType = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+      "rawDpadLeft"
+    } else {
+      "rawDpadRight"
+    }
+    val payload = Arguments.createMap().apply {
+      putString("eventType", eventType)
+      putInt("eventKeyAction", action)
+      putBoolean("isRepeat", event.repeatCount > 0)
+    }
+    try {
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("onHWKeyEvent", payload)
+    } catch (_: Exception) {
+      // Ignore bridge emit errors safely
+    }
+  }
+
+  private fun isMediaTransportKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_STOP ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_REWIND ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+  }
+
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (event.keyCode == KeyEvent.KEYCODE_BACK ||
         event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
@@ -308,6 +363,14 @@ function withTVOrientation(config) {
       }
       return true
     }
+    if (KuroMediaSessionManager.isSessionActive() && isMediaTransportKey(event.keyCode)) {
+      if (KuroMediaSessionManager.handleActivityMediaKeyEvent(event)) {
+        return true
+      }
+    }
+    if (isHorizontalDpadKey(event.keyCode)) {
+      emitRawDpadHorizontalEvent(event)
+    }
     val target = reactDelegate?.reactRootView ?: findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
     if (target != null) {
       target.dispatchKeyEvent(event)
@@ -316,21 +379,45 @@ function withTVOrientation(config) {
     return super.dispatchKeyEvent(event)
   }
 
-  override fun onResume() {
-    super.onResume()
+  private fun restoreRootViewFocus() {
     window.decorView.post {
+      val current = currentFocus
+      if (current is android.widget.EditText) {
+        return@post
+      }
       val target = reactDelegate?.reactRootView ?: findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
       target?.let {
         it.isFocusable = true
         it.isFocusableInTouchMode = true
-        it.requestFocus()
+        if (!it.hasFocus()) {
+          it.requestFocus()
+        }
       }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    restoreRootViewFocus()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      restoreRootViewFocus()
     }
   }\n\n`;
 
     if (!contents.includes('dispatchKeyEvent')) {
       contents = contents.replace('class MainActivity : ReactActivity() {', `class MainActivity : ReactActivity() {\n${customMethodsBlock}`);
-    } else if (!contents.includes('KEYCODE_ASSIST') || !contents.includes('handleSearchIntent')) {
+    } else if (
+      !contents.includes('KEYCODE_ASSIST') ||
+      !contents.includes('handleSearchIntent') ||
+      !contents.includes('isMediaTransportKey') ||
+      !contents.includes('isHorizontalDpadKey') ||
+      !contents.includes('emitRawDpadHorizontalEvent') ||
+      !contents.includes('onWindowFocusChanged')
+    ) {
       contents = contents.replace(
         /class MainActivity : ReactActivity\(\)\s*\{[\s\S]*?(?=override fun onCreate\()/,
         `class MainActivity : ReactActivity() {\n${customMethodsBlock}  `
@@ -369,14 +456,755 @@ function withTVOrientation(config) {
 
     try {
       const packageDir = path.dirname(modConfig.modResults.path);
+      const mediaSessionFile = path.join(packageDir, 'KuroMediaSessionManager.kt');
       const moduleFile = path.join(packageDir, 'KuroDeviceModule.kt');
       const packageFile = path.join(packageDir, 'KuroDevicePackage.kt');
 
-      if (
-        !fs.existsSync(moduleFile) ||
-        !fs.readFileSync(moduleFile, 'utf8').includes('launchVoiceSearchIntent')
+      const mediaSessionCode = `package com.kurotv.app
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
+import androidx.core.content.ContextCompat
+import androidx.media.AudioAttributesCompat
+import androidx.media.AudioFocusRequestCompat
+import androidx.media.AudioManagerCompat
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.WritableMap
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+data class KuroMediaMetadataPayload(
+  val title: String,
+  val episodeTitle: String,
+  val animeTitle: String,
+  val episodeNumber: Int,
+  val totalEpisodes: Int,
+  val durationMs: Long,
+  val artworkUrl: String,
+  val canSkipNext: Boolean,
+  val canSkipPrevious: Boolean,
+)
+
+data class KuroMediaPlaybackStatePayload(
+  val state: String,
+  val positionMs: Long,
+  val bufferedPositionMs: Long,
+  val playbackSpeed: Float,
+  val canSkipNext: Boolean,
+  val canSkipPrevious: Boolean,
+)
+
+class KuroMediaSessionManager(private val reactContext: ReactApplicationContext) {
+  companion object {
+    private const val MEDIA_SESSION_TAG = "KuroTVMediaSession"
+    private const val EVENT_MEDIA_SESSION_ACTION = "onMediaSessionAction"
+    private const val EVENT_MEDIA_SESSION_DUCK = "onMediaSessionAudioDuck"
+    private const val DEFAULT_SEEK_STEP_SECONDS = 10
+    private const val MAX_ARTWORK_DIMENSION_PX = 512
+    private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+
+    @Volatile
+    private var activeSessionInstance: KuroMediaSessionManager? = null
+
+    @JvmStatic
+    fun isSessionActive(): Boolean {
+      return activeSessionInstance?.sessionActive == true
+    }
+
+    @JvmStatic
+    fun handleActivityMediaKeyEvent(event: KeyEvent): Boolean {
+      val instance = activeSessionInstance ?: return false
+      if (!instance.sessionActive) return false
+      return instance.dispatchMediaKeyFromActivity(event)
+    }
+  }
+
+  private val appContext: Context = reactContext.applicationContext
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val audioManager: AudioManager? =
+    appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+  private val artworkExecutor = Executors.newSingleThreadExecutor()
+
+  @Volatile
+  private var sessionActive: Boolean = false
+  private var mediaSession: MediaSessionCompat? = null
+  private var noisyReceiverRegistered: Boolean = false
+  private var hasAudioFocus: Boolean = false
+  private var resumeOnAudioFocusGain: Boolean = false
+  private var isAudioDucked: Boolean = false
+  private var audioFocusRequest: AudioFocusRequestCompat? = null
+
+  private var currentPlaybackStateInt: Int = PlaybackStateCompat.STATE_NONE
+  private var currentPositionMs: Long = 0L
+  private var currentBufferedPositionMs: Long = 0L
+  private var currentPlaybackSpeed: Float = 1.0f
+  private var currentCanSkipNext: Boolean = false
+  private var currentCanSkipPrevious: Boolean = false
+
+  private var currentMetadata: KuroMediaMetadataPayload? = null
+  private var cachedArtworkUrl: String? = null
+  private var cachedArtworkBitmap: Bitmap? = null
+  private var artworkRequestGeneration: Long = 0L
+
+  private val activeDownMediaKeyCodes = HashSet<Int>()
+  private var lastHandledKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
+  private var lastHandledDownTime: Long = -1L
+
+  private val becomingNoisyReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+        resumeOnAudioFocusGain = false
+        emitMediaSessionAction("pause")
+      }
+    }
+  }
+
+  private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    when (focusChange) {
+      AudioManager.AUDIOFOCUS_LOSS -> {
+        hasAudioFocus = false
+        resumeOnAudioFocusGain = false
+        if (isAudioDucked) {
+          isAudioDucked = false
+          emitAudioDuckEvent(false)
+        }
+        abandonAudioFocusInternal()
+        emitMediaSessionAction("pause")
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        val wasPlayingOrBuffering =
+          currentPlaybackStateInt == PlaybackStateCompat.STATE_PLAYING ||
+            currentPlaybackStateInt == PlaybackStateCompat.STATE_BUFFERING
+        resumeOnAudioFocusGain = wasPlayingOrBuffering
+        hasAudioFocus = false
+        emitMediaSessionAction("pause")
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        if (!isAudioDucked) {
+          isAudioDucked = true
+          emitAudioDuckEvent(true)
+        }
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        hasAudioFocus = true
+        if (isAudioDucked) {
+          isAudioDucked = false
+          emitAudioDuckEvent(false)
+        }
+        if (resumeOnAudioFocusGain) {
+          resumeOnAudioFocusGain = false
+          emitMediaSessionAction("play")
+        }
+      }
+    }
+  }
+
+  private val sessionCallback = object : MediaSessionCompat.Callback() {
+    override fun onPlay() {
+      resumeOnAudioFocusGain = false
+      requestAudioFocusInternal()
+      emitMediaSessionAction("play")
+    }
+
+    override fun onPause() {
+      resumeOnAudioFocusGain = false
+      emitMediaSessionAction("pause")
+    }
+
+    override fun onStop() {
+      resumeOnAudioFocusGain = false
+      emitMediaSessionAction("stop")
+    }
+
+    override fun onSeekTo(pos: Long) {
+      val safeSeconds = (pos.coerceAtLeast(0L)).toDouble() / 1000.0
+      emitMediaSessionAction("seekTo") {
+        putDouble("positionSeconds", safeSeconds)
+      }
+    }
+
+    override fun onFastForward() {
+      emitMediaSessionAction("fastForward") {
+        putInt("stepSeconds", DEFAULT_SEEK_STEP_SECONDS)
+      }
+    }
+
+    override fun onRewind() {
+      emitMediaSessionAction("rewind") {
+        putInt("stepSeconds", DEFAULT_SEEK_STEP_SECONDS)
+      }
+    }
+
+    override fun onSkipToNext() {
+      if (currentCanSkipNext) {
+        emitMediaSessionAction("skipToNext")
+      }
+    }
+
+    override fun onSkipToPrevious() {
+      if (currentCanSkipPrevious) {
+        emitMediaSessionAction("skipToPrevious")
+      }
+    }
+
+    override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
+      val keyEvent: KeyEvent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+      }
+      if (keyEvent != null && handleMediaButtonKeyEvent(keyEvent)) {
+        return true
+      }
+      return super.onMediaButtonEvent(mediaButtonEvent)
+    }
+  }
+
+  fun startOrUpdateMetadata(payload: KuroMediaMetadataPayload) {
+    runOnMainThread {
+      val session = ensureSessionCreated() ?: return@runOnMainThread
+      currentMetadata = payload
+      currentCanSkipNext = payload.canSkipNext
+      currentCanSkipPrevious = payload.canSkipPrevious
+
+      val normalizedArtwork = payload.artworkUrl.trim()
+      val matchingBitmap = if (normalizedArtwork.isNotEmpty() && normalizedArtwork == cachedArtworkUrl) {
+        cachedArtworkBitmap
+      } else {
+        null
+      }
+
+      session.setMetadata(buildMediaMetadata(payload, matchingBitmap))
+
+      if (normalizedArtwork.isNotEmpty() && normalizedArtwork != cachedArtworkUrl) {
+        fetchBoundedArtworkAsync(normalizedArtwork)
+      } else if (normalizedArtwork.isEmpty()) {
+        artworkRequestGeneration += 1L
+        cachedArtworkUrl = null
+        cachedArtworkBitmap = null
+      }
+    }
+  }
+
+  fun updatePlaybackState(payload: KuroMediaPlaybackStatePayload) {
+    runOnMainThread {
+      val session = ensureSessionCreated() ?: return@runOnMainThread
+      currentCanSkipNext = payload.canSkipNext
+      currentCanSkipPrevious = payload.canSkipPrevious
+
+      val mappedState = when (payload.state.lowercase()) {
+        "playing" -> PlaybackStateCompat.STATE_PLAYING
+        "paused" -> PlaybackStateCompat.STATE_PAUSED
+        "buffering" -> PlaybackStateCompat.STATE_BUFFERING
+        "stopped" -> PlaybackStateCompat.STATE_STOPPED
+        "error" -> PlaybackStateCompat.STATE_ERROR
+        else -> PlaybackStateCompat.STATE_PAUSED
+      }
+      currentPlaybackStateInt = mappedState
+      currentPositionMs = payload.positionMs.coerceAtLeast(0L)
+      currentBufferedPositionMs = payload.bufferedPositionMs.coerceAtLeast(0L)
+      currentPlaybackSpeed = if (payload.playbackSpeed > 0f) payload.playbackSpeed else 1.0f
+
+      if (mappedState == PlaybackStateCompat.STATE_PLAYING) {
+        requestAudioFocusInternal()
+      }
+
+      var actions = PlaybackStateCompat.ACTION_PLAY or
+        PlaybackStateCompat.ACTION_PAUSE or
+        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+        PlaybackStateCompat.ACTION_STOP or
+        PlaybackStateCompat.ACTION_SEEK_TO or
+        PlaybackStateCompat.ACTION_FAST_FORWARD or
+        PlaybackStateCompat.ACTION_REWIND
+
+      if (currentCanSkipNext) {
+        actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+      }
+      if (currentCanSkipPrevious) {
+        actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+      }
+
+      val effectiveSpeed = if (mappedState == PlaybackStateCompat.STATE_PLAYING) {
+        currentPlaybackSpeed
+      } else {
+        0f
+      }
+
+      val builder = PlaybackStateCompat.Builder()
+        .setActions(actions)
+        .setState(mappedState, currentPositionMs, effectiveSpeed, SystemClock.elapsedRealtime())
+        .setBufferedPosition(currentBufferedPositionMs)
+
+      if (mappedState == PlaybackStateCompat.STATE_ERROR) {
+        builder.setErrorMessage(
+          PlaybackStateCompat.ERROR_CODE_UNKNOWN_ERROR,
+          "Errore riproduzione video"
+        )
+      }
+
+      session.setPlaybackState(builder.build())
+      if (!session.isActive) {
+        session.isActive = true
+      }
+    }
+  }
+
+  fun release() {
+    runOnMainThread {
+      releaseInternal()
+    }
+  }
+
+  fun shutdown() {
+    runOnMainThread {
+      releaseInternal()
+      try {
+        artworkExecutor.shutdownNow()
+      } catch (_: Exception) {
+        // Ignore executor shutdown errors
+      }
+    }
+  }
+
+  private fun releaseInternal() {
+    sessionActive = false
+    if (activeSessionInstance === this) {
+      activeSessionInstance = null
+    }
+    artworkRequestGeneration += 1L
+    cachedArtworkUrl = null
+    cachedArtworkBitmap = null
+    currentMetadata = null
+    resumeOnAudioFocusGain = false
+    if (isAudioDucked) {
+      isAudioDucked = false
+      emitAudioDuckEvent(false)
+    }
+    activeDownMediaKeyCodes.clear()
+    lastHandledKeyCode = KeyEvent.KEYCODE_UNKNOWN
+    lastHandledDownTime = -1L
+
+    unregisterBecomingNoisyReceiver()
+    abandonAudioFocusInternal()
+
+    val session = mediaSession
+    mediaSession = null
+    if (session != null) {
+      try {
+        session.isActive = false
+        session.setCallback(null)
+        session.release()
+      } catch (_: Exception) {
+        // Ignore MediaSessionCompat release errors
+      }
+    }
+    currentPlaybackStateInt = PlaybackStateCompat.STATE_NONE
+    currentPositionMs = 0L
+    currentBufferedPositionMs = 0L
+    currentCanSkipNext = false
+    currentCanSkipPrevious = false
+  }
+
+  private fun runOnMainThread(block: () -> Unit) {
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      block()
+    } else {
+      mainHandler.post(block)
+    }
+  }
+
+  private fun ensureSessionCreated(): MediaSessionCompat? {
+    val existing = mediaSession
+    if (existing != null) {
+      if (!existing.isActive) {
+        existing.isActive = true
+      }
+      sessionActive = true
+      activeSessionInstance = this
+      registerBecomingNoisyReceiver()
+      return existing
+    }
+
+    return try {
+      val session = MediaSessionCompat(appContext, MEDIA_SESSION_TAG)
+      @Suppress("DEPRECATION")
+      session.setFlags(
+        MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+          MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+      )
+
+      val launchIntent = (
+        appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
+          ?: Intent(appContext, MainActivity::class.java)
+        ).apply {
+          flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+      val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+      } else {
+        PendingIntent.FLAG_UPDATE_CURRENT
+      }
+
+      val sessionActivity = PendingIntent.getActivity(appContext, 0, launchIntent, pendingFlags)
+      session.setSessionActivity(sessionActivity)
+      session.setCallback(sessionCallback, mainHandler)
+      session.isActive = true
+
+      mediaSession = session
+      sessionActive = true
+      activeSessionInstance = this
+      registerBecomingNoisyReceiver()
+      session
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun registerBecomingNoisyReceiver() {
+    if (noisyReceiverRegistered) return
+    try {
+      val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+      ContextCompat.registerReceiver(
+        appContext,
+        becomingNoisyReceiver,
+        filter,
+        ContextCompat.RECEIVER_NOT_EXPORTED
+      )
+      noisyReceiverRegistered = true
+    } catch (_: Exception) {
+      noisyReceiverRegistered = false
+    }
+  }
+
+  private fun unregisterBecomingNoisyReceiver() {
+    if (!noisyReceiverRegistered) return
+    try {
+      appContext.unregisterReceiver(becomingNoisyReceiver)
+    } catch (_: Exception) {
+      // Ignore if receiver already unregistered
+    } finally {
+      noisyReceiverRegistered = false
+    }
+  }
+
+  private fun getOrCreateAudioFocusRequest(): AudioFocusRequestCompat {
+    val existing = audioFocusRequest
+    if (existing != null) return existing
+    val attributes = AudioAttributesCompat.Builder()
+      .setUsage(AudioAttributesCompat.USAGE_MEDIA)
+      .setContentType(AudioAttributesCompat.CONTENT_TYPE_MOVIE)
+      .build()
+    val request = AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
+      .setAudioAttributes(attributes)
+      .setWillPauseWhenDucked(false)
+      .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+      .build()
+    audioFocusRequest = request
+    return request
+  }
+
+  private fun requestAudioFocusInternal() {
+    if (hasAudioFocus) return
+    val am = audioManager ?: return
+    try {
+      val result = AudioManagerCompat.requestAudioFocus(am, getOrCreateAudioFocusRequest())
+      when (result) {
+        AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+          hasAudioFocus = true
+        }
+        AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+          hasAudioFocus = false
+          resumeOnAudioFocusGain = true
+          emitMediaSessionAction("pause")
+        }
+        else -> {
+          hasAudioFocus = false
+          resumeOnAudioFocusGain = false
+          emitMediaSessionAction("pause")
+        }
+      }
+    } catch (_: Exception) {
+      // Ignore audio focus request failures safely
+    }
+  }
+
+  private fun abandonAudioFocusInternal() {
+    val am = audioManager ?: return
+    val req = audioFocusRequest ?: return
+    try {
+      AudioManagerCompat.abandonAudioFocusRequest(am, req)
+    } catch (_: Exception) {
+      // Ignore abandon failures safely
+    } finally {
+      hasAudioFocus = false
+    }
+  }
+
+  private fun buildMediaMetadata(
+    payload: KuroMediaMetadataPayload,
+    artworkBitmap: Bitmap?
+  ): MediaMetadataCompat {
+    val safeAnimeTitle = payload.animeTitle.ifBlank { "KuroTV" }
+    val safeTitle = payload.title.ifBlank {
+      payload.episodeTitle.ifBlank { safeAnimeTitle }
+    }
+    val safeSubtitle = payload.episodeTitle.ifBlank {
+      if (payload.episodeNumber >= 0) "Episodio \${payload.episodeNumber}" else safeAnimeTitle
+    }
+
+    val builder = MediaMetadataCompat.Builder()
+      .putString(MediaMetadataCompat.METADATA_KEY_TITLE, safeTitle)
+      .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, safeTitle)
+      .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, safeSubtitle)
+      .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, safeAnimeTitle)
+      .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, safeAnimeTitle)
+
+    if (payload.durationMs > 0L) {
+      builder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, payload.durationMs)
+    }
+    if (payload.episodeNumber >= 0) {
+      builder.putLong(MediaMetadataCompat.METADATA_KEY_TRACK_NUMBER, payload.episodeNumber.toLong())
+    }
+    if (payload.totalEpisodes > 0) {
+      builder.putLong(MediaMetadataCompat.METADATA_KEY_NUM_TRACKS, payload.totalEpisodes.toLong())
+    }
+    if (payload.artworkUrl.isNotBlank()) {
+      builder.putString(MediaMetadataCompat.METADATA_KEY_ART_URI, payload.artworkUrl)
+      builder.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, payload.artworkUrl)
+    }
+    if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+      builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artworkBitmap)
+      builder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artworkBitmap)
+    }
+
+    return builder.build()
+  }
+
+  private fun fetchBoundedArtworkAsync(artworkUrl: String) {
+    if (!artworkUrl.startsWith("http://", ignoreCase = true) &&
+      !artworkUrl.startsWith("https://", ignoreCase = true)
+    ) {
+      return
+    }
+    val generation = ++artworkRequestGeneration
+    cachedArtworkUrl = artworkUrl
+    cachedArtworkBitmap = null
+
+    try {
+      artworkExecutor.execute {
+        val decoded = decodeBoundedBitmapFromUrl(artworkUrl)
+        if (decoded != null) {
+          mainHandler.post {
+            if (!sessionActive ||
+              generation != artworkRequestGeneration ||
+              cachedArtworkUrl != artworkUrl
+            ) {
+              return@post
+            }
+            cachedArtworkBitmap = decoded
+            val session = mediaSession ?: return@post
+            val metadata = currentMetadata ?: return@post
+            session.setMetadata(buildMediaMetadata(metadata, decoded))
+          }
+        }
+      }
+    } catch (_: Exception) {
+      // Ignore executor scheduling issues safely
+    }
+  }
+
+  private fun decodeBoundedBitmapFromUrl(artworkUrl: String): Bitmap? {
+    var connection: HttpURLConnection? = null
+    return try {
+      val url = URL(artworkUrl)
+      connection = (url.openConnection() as? HttpURLConnection)?.apply {
+        connectTimeout = 4000
+        readTimeout = 4000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "KuroTV-AndroidTV")
+      } ?: return null
+
+      val responseCode = connection.responseCode
+      if (responseCode < 200 || responseCode >= 300) {
+        return null
+      }
+
+      val bytes = connection.inputStream.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16384)
+        var total = 0
+        while (true) {
+          val read = input.read(buffer)
+          if (read == -1) break
+          total += read
+          if (total > MAX_ARTWORK_BYTES) {
+            return null
+          }
+          out.write(buffer, 0, read)
+        }
+        out.toByteArray()
+      }
+      if (bytes.isEmpty()) return null
+
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+      var sampleSize = 1
+      var halfWidth = bounds.outWidth / 2
+      var halfHeight = bounds.outHeight / 2
+      while ((halfWidth / sampleSize) >= MAX_ARTWORK_DIMENSION_PX ||
+        (halfHeight / sampleSize) >= MAX_ARTWORK_DIMENSION_PX
       ) {
-        const moduleCode = `package com.kurotv.app
+        sampleSize *= 2
+      }
+
+      val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.RGB_565
+      }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    } catch (_: Exception) {
+      null
+    } finally {
+      connection?.disconnect()
+    }
+  }
+
+  private fun dispatchMediaKeyFromActivity(event: KeyEvent): Boolean {
+    return handleMediaButtonKeyEvent(event)
+  }
+
+  private fun isRepeatableSeekMediaKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_REWIND
+  }
+
+  private fun isSupportedMediaTransportKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_STOP ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_REWIND ||
+      keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+  }
+
+  private fun handleMediaButtonKeyEvent(event: KeyEvent): Boolean {
+    val keyCode = event.keyCode
+    if (!isSupportedMediaTransportKey(keyCode)) {
+      return false
+    }
+
+    if (event.action == KeyEvent.ACTION_DOWN) {
+      activeDownMediaKeyCodes.add(keyCode)
+      if (event.repeatCount > 0 && !isRepeatableSeekMediaKey(keyCode)) {
+        return true
+      }
+      if (!isRepeatableSeekMediaKey(keyCode) &&
+        lastHandledKeyCode == keyCode &&
+        lastHandledDownTime == event.downTime
+      ) {
+        return true
+      }
+      lastHandledKeyCode = keyCode
+      lastHandledDownTime = event.downTime
+      dispatchMediaKeyAction(keyCode)
+      return true
+    }
+
+    if (event.action == KeyEvent.ACTION_UP) {
+      val hadDown = activeDownMediaKeyCodes.remove(keyCode)
+      if (!hadDown) {
+        if (!isRepeatableSeekMediaKey(keyCode) &&
+          lastHandledKeyCode == keyCode &&
+          lastHandledDownTime == event.downTime
+        ) {
+          return true
+        }
+        lastHandledKeyCode = keyCode
+        lastHandledDownTime = event.downTime
+        dispatchMediaKeyAction(keyCode)
+      }
+      return true
+    }
+
+    return true
+  }
+
+  private fun dispatchMediaKeyAction(keyCode: Int) {
+    when (keyCode) {
+      KeyEvent.KEYCODE_MEDIA_PLAY -> sessionCallback.onPlay()
+      KeyEvent.KEYCODE_MEDIA_PAUSE -> sessionCallback.onPause()
+      KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+        resumeOnAudioFocusGain = false
+        emitMediaSessionAction("togglePlayPause")
+      }
+      KeyEvent.KEYCODE_MEDIA_STOP -> sessionCallback.onStop()
+      KeyEvent.KEYCODE_MEDIA_NEXT -> sessionCallback.onSkipToNext()
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> sessionCallback.onSkipToPrevious()
+      KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> sessionCallback.onFastForward()
+      KeyEvent.KEYCODE_MEDIA_REWIND -> sessionCallback.onRewind()
+    }
+  }
+
+  private fun emitMediaSessionAction(action: String, configure: (WritableMap.() -> Unit)? = null) {
+    try {
+      if (!reactContext.hasActiveReactInstance()) return
+      val payload = Arguments.createMap().apply {
+        putString("action", action)
+        configure?.invoke(this)
+      }
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit(EVENT_MEDIA_SESSION_ACTION, payload)
+    } catch (_: Exception) {
+      // Ignore bridge emit errors safely
+    }
+  }
+
+  private fun emitAudioDuckEvent(ducked: Boolean) {
+    try {
+      if (!reactContext.hasActiveReactInstance()) return
+      val payload = Arguments.createMap().apply {
+        putBoolean("ducked", ducked)
+      }
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit(EVENT_MEDIA_SESSION_DUCK, payload)
+    } catch (_: Exception) {
+      // Ignore bridge emit errors safely
+    }
+  }
+}
+`;
+
+      if (!fs.existsSync(mediaSessionFile) || fs.readFileSync(mediaSessionFile, 'utf8') !== mediaSessionCode) {
+        fs.writeFileSync(mediaSessionFile, mediaSessionCode, 'utf8');
+      }
+
+      const moduleCode = `package com.kurotv.app
 
 import android.Manifest
 import android.app.Activity
@@ -397,6 +1225,8 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
@@ -423,6 +1253,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
   private var lastPartialTranscripts: List<String> = emptyList()
   private var pendingVoiceIntentPromise: Promise? = null
   private var voiceIntentStartTimeMs: Long = 0L
+  private val mediaSessionManager = KuroMediaSessionManager(reactContext)
 
   init {
     reactContext.addLifecycleEventListener(this)
@@ -435,16 +1266,19 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
 
   override fun onHostPause() {
     destroySpeechRecognizerOnUiThread(emitCancelledIfActive = true)
+    // Do NOT release MediaSessionCompat here: Google Assistant overlay triggers onHostPause()/onWindowFocusChanged(false)
   }
 
   override fun onHostDestroy() {
     destroySpeechRecognizerOnUiThread(emitCancelledIfActive = true)
+    mediaSessionManager.release()
   }
 
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
     reactApplicationContext.removeActivityEventListener(this)
     destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
+    mediaSessionManager.shutdown()
     pendingVoiceIntentPromise?.let { promise ->
       val elapsed = SystemClock.uptimeMillis() - voiceIntentStartTimeMs
       val result = Arguments.createMap().apply {
@@ -621,7 +1455,102 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
       "recognizerSupported" to recognizerSupported,
       "defaultLocale" to Locale.getDefault().toLanguageTag()
     )
+    constants["mediaSessionSupported"] = true
     return constants
+  }
+
+  private fun ReadableMap?.readString(key: String): String {
+    if (this == null || !hasKey(key) || isNull(key)) return ""
+    return try {
+      if (getType(key) == ReadableType.String) getString(key)?.trim() ?: "" else ""
+    } catch (_: Exception) {
+      ""
+    }
+  }
+
+  private fun ReadableMap?.readInt(key: String, defaultValue: Int = 0): Int {
+    if (this == null || !hasKey(key) || isNull(key)) return defaultValue
+    return try {
+      if (getType(key) == ReadableType.Number) getDouble(key).toInt() else defaultValue
+    } catch (_: Exception) {
+      defaultValue
+    }
+  }
+
+  private fun ReadableMap?.readLong(key: String, defaultValue: Long = 0L): Long {
+    if (this == null || !hasKey(key) || isNull(key)) return defaultValue
+    return try {
+      if (getType(key) == ReadableType.Number) getDouble(key).toLong() else defaultValue
+    } catch (_: Exception) {
+      defaultValue
+    }
+  }
+
+  private fun ReadableMap?.readFloat(key: String, defaultValue: Float = 1.0f): Float {
+    if (this == null || !hasKey(key) || isNull(key)) return defaultValue
+    return try {
+      if (getType(key) == ReadableType.Number) getDouble(key).toFloat() else defaultValue
+    } catch (_: Exception) {
+      defaultValue
+    }
+  }
+
+  private fun ReadableMap?.readBoolean(key: String, defaultValue: Boolean = false): Boolean {
+    if (this == null || !hasKey(key) || isNull(key)) return defaultValue
+    return try {
+      if (getType(key) == ReadableType.Boolean) getBoolean(key) else defaultValue
+    } catch (_: Exception) {
+      defaultValue
+    }
+  }
+
+  @ReactMethod
+  fun startOrUpdateMediaSessionMetadata(metadata: ReadableMap?, promise: Promise) {
+    try {
+      val payload = KuroMediaMetadataPayload(
+        title = metadata.readString("title"),
+        episodeTitle = metadata.readString("episodeTitle"),
+        animeTitle = metadata.readString("animeTitle"),
+        episodeNumber = metadata.readInt("episodeNumber", 0),
+        totalEpisodes = metadata.readInt("totalEpisodes", 0),
+        durationMs = metadata.readLong("durationMs", 0L).coerceAtLeast(0L),
+        artworkUrl = metadata.readString("artworkUrl"),
+        canSkipNext = metadata.readBoolean("canSkipNext", false),
+        canSkipPrevious = metadata.readBoolean("canSkipPrevious", false)
+      )
+      mediaSessionManager.startOrUpdateMetadata(payload)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("MEDIA_SESSION_METADATA_ERROR", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun updateMediaSessionPlaybackState(state: ReadableMap?, promise: Promise) {
+    try {
+      val payload = KuroMediaPlaybackStatePayload(
+        state = state.readString("state").ifBlank { "paused" },
+        positionMs = state.readLong("positionMs", 0L).coerceAtLeast(0L),
+        bufferedPositionMs = state.readLong("bufferedPositionMs", 0L).coerceAtLeast(0L),
+        playbackSpeed = state.readFloat("playbackSpeed", 1.0f),
+        canSkipNext = state.readBoolean("canSkipNext", false),
+        canSkipPrevious = state.readBoolean("canSkipPrevious", false)
+      )
+      mediaSessionManager.updatePlaybackState(payload)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("MEDIA_SESSION_STATE_ERROR", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun releaseMediaSession(promise: Promise) {
+    try {
+      mediaSessionManager.release()
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("MEDIA_SESSION_RELEASE_ERROR", e.message, e)
+    }
   }
 
   @ReactMethod
@@ -692,6 +1621,8 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
       }
     }
 
+    destroySpeechRecognizerOnUiThread(emitCancelledIfActive = false)
+
     try {
       pendingVoiceIntentPromise = promise
       voiceIntentStartTimeMs = SystemClock.uptimeMillis()
@@ -735,14 +1666,17 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
 
         recognizer.setRecognitionListener(object : RecognitionListener {
           override fun onReadyForSpeech(params: Bundle?) {
+            if (speechRecognizer !== recognizer) return
             emitVoiceSearchEvent("ready")
           }
 
           override fun onBeginningOfSpeech() {
+            if (speechRecognizer !== recognizer) return
             emitVoiceSearchEvent("speechStart")
           }
 
           override fun onRmsChanged(rmsdB: Float) {
+            if (speechRecognizer !== recognizer) return
             val now = SystemClock.uptimeMillis()
             if (now - lastRmsEmitTimeMs < 60L) return
             lastRmsEmitTimeMs = now
@@ -754,10 +1688,12 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
           override fun onBufferReceived(buffer: ByteArray?) {}
 
           override fun onEndOfSpeech() {
+            if (speechRecognizer !== recognizer) return
             emitVoiceSearchEvent("speechEnd")
           }
 
           override fun onError(error: Int) {
+            if (speechRecognizer !== recognizer) return
             if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
               lastPartialTranscripts.isNotEmpty()
             ) {
@@ -778,6 +1714,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
           }
 
           override fun onResults(results: Bundle?) {
+            if (speechRecognizer !== recognizer) return
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
               ?.filter { !it.isNullOrBlank() }
               .orEmpty()
@@ -791,6 +1728,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
           }
 
           override fun onPartialResults(partialResults: Bundle?) {
+            if (speechRecognizer !== recognizer) return
             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
               ?.filter { !it.isNullOrBlank() }
               .orEmpty()
@@ -919,6 +1857,7 @@ class KuroDeviceModule(reactContext: ReactApplicationContext) :
   }
 }
 `;
+      if (!fs.existsSync(moduleFile) || fs.readFileSync(moduleFile, 'utf8') !== moduleCode) {
         fs.writeFileSync(moduleFile, moduleCode, 'utf8');
       }
 

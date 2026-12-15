@@ -21,7 +21,7 @@ npm install
 
 ## 🧪 2. Test Runner Nativo Node.js
 
-KuroTV adotta il **test runner nativo di Node.js (`node --test`)**, eliminando Jest o framework pesanti e garantendo un'esecuzione rapida dell'intera suite (769 test su 206 suite).
+KuroTV adotta il **test runner nativo di Node.js (`node --test`)**, eliminando Jest o framework pesanti e garantendo un'esecuzione rapida dell'intera suite (838 test su 226 suite).
 
 ```bash
 npm test
@@ -37,7 +37,7 @@ Poiché molti moduli dipendono da runtime C++ o intent nativi Android non dispon
 - `react-tv-space-navigation.mjs`: Mock del motore cartesiano LRUD
 - `react-native-svg.mjs`: Mock icone SVG
 
-### Struttura della Test Suite (769 test passati, 206 suite)
+### Struttura della Test Suite (838 test passati, 226 suite)
 ```
 tests/
 ├── anilist.test.ts              # Query AniList GraphQL (ID, titolo, studio main)
@@ -53,6 +53,7 @@ tests/
 ├── http-client.test.ts          # Bypass sfida JS cookie e redirect 302
 ├── kitsu.test.ts                # Client Kitsu Edge API, batching 20 ep, cache MMKV
 ├── kuro-tv-worker.test.ts       # Cloudflare Worker OTA, token timingSafeEqual, HTTP Range
+├── media-session.test.ts        # Android MediaSessionCompat, AudioFocus, throttling/diffing JS & contratti PlayerScreen
 ├── p1-4-schedule-search-removal.test.ts # Palinsesto /schedule, filtri ricerca e rimozione selettiva
 ├── p1-5-ota-worker-sha256.test.ts # Rotte unificate Worker /tv/*, /mobile/* e SHA-256 streaming
 ├── p2-1-upcoming-trailer.test.ts # Estrazione trailer, IntentLauncher esterno e schermata /upcoming
@@ -78,6 +79,7 @@ tests/
 ├── user-fixes-four-points.test.ts # Drawer refocus, cover autoFocus, home margins, favorites 2D grid
 ├── utils.test.ts                # Sanitizzazione HTML, estrazione ID, sfondi 16:9
 ├── video-parser.test.ts         # Firme HMAC, HLS m3u8 descending qualities, grabber
+├── voice-search.test.ts         # Dettatura vocale (Intent + SpeechRecognizer fallback), ACTION_SEARCH e tasti telecomando
 └── e2e-requirements/            # Suite E2E contrattuali (Tiers 1-4)
 ```
 

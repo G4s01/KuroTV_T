@@ -23,6 +23,8 @@ export interface SearchVirtualKeyboardProps {
   isFetching: boolean;
   isVoiceAvailable?: boolean;
   voiceLanguage?: VoiceLanguage;
+  voiceMicRef?: React.RefObject<SpatialNavigationNodeRef | null>;
+  fallbackKeyRef?: React.RefObject<SpatialNavigationNodeRef | null>;
   onKeyPress: (char: string) => void;
   onChangeQuery?: (nextQuery: string) => void;
   onBackspace: () => void;
@@ -32,6 +34,8 @@ export interface SearchVirtualKeyboardProps {
   onToggleVoiceLanguage?: () => void;
   onSystemInputActiveChange?: (active: boolean) => void;
   onFocusKeyboard?: () => void;
+  onBlurKeyboard?: () => void;
+  onVoiceMicFocusChange?: (focused: boolean) => void;
 }
 
 export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
@@ -39,6 +43,8 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   isFetching,
   isVoiceAvailable = false,
   voiceLanguage = 'it-IT',
+  voiceMicRef,
+  fallbackKeyRef,
   onKeyPress,
   onChangeQuery,
   onBackspace,
@@ -48,6 +54,8 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   onToggleVoiceLanguage,
   onSystemInputActiveChange,
   onFocusKeyboard,
+  onBlurKeyboard,
+  onVoiceMicFocusChange,
 }) => {
   const { theme, rt } = useUnistyles();
   void rt.themeName;
@@ -222,6 +230,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
             focusRef={searchBarRef}
             accessibilityLabel="Cerca"
             onFocus={onFocusKeyboard}
+            onBlur={onBlurKeyboard}
             onSelect={handleSearchBarSelect}
             style={styles.searchBarButton}
             focusedStyle={styles.noOuterBorderFocused}
@@ -301,8 +310,16 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
           style={{ ...styles.voiceBarRow, minHeight: voiceRowHeight, height: voiceRowHeight }}
         >
           <TVFocusable
+            focusRef={voiceMicRef}
             accessibilityLabel="Dettatura vocale"
-            onFocus={onFocusKeyboard}
+            onFocus={() => {
+              onVoiceMicFocusChange?.(true);
+              onFocusKeyboard?.();
+            }}
+            onBlur={() => {
+              onVoiceMicFocusChange?.(false);
+              onBlurKeyboard?.();
+            }}
             onSelect={onStartVoice}
             style={[styles.voiceMicButton, { height: voiceBtnHeight }]}
             focusedStyle={styles.noOuterBorderFocused}
@@ -338,6 +355,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
             <TVFocusable
               accessibilityLabel="Tastiera di sistema"
               onFocus={onFocusKeyboard}
+              onBlur={onBlurKeyboard}
               onSelect={openSystemInput}
               style={[styles.voiceKeyboardButton, { height: voiceBtnHeight }]}
               focusedStyle={styles.noOuterBorderFocused}
@@ -362,6 +380,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
           <TVFocusable
             accessibilityLabel={`Lingua dettatura ${langShortLabel}`}
             onFocus={onFocusKeyboard}
+            onBlur={onBlurKeyboard}
             onSelect={onToggleVoiceLanguage}
             style={[styles.voiceLangButton, { height: voiceBtnHeight }]}
             focusedStyle={styles.noOuterBorderFocused}
@@ -410,8 +429,10 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
                 return (
                   <TVFocusable
                     key={char}
+                    focusRef={rIdx === 0 && char === 'A' ? fallbackKeyRef : undefined}
                     autoFocus={rIdx === 0 && char === 'A'}
                     onFocus={onFocusKeyboard}
+                    onBlur={onBlurKeyboard}
                     onSelect={() => onKeyPress(char)}
                     style={[styles.keyButton, { height: keyHeight }]}
                     focusedStyle={styles.noOuterBorderFocused}
@@ -450,6 +471,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
         >
           <TVFocusable
             onFocus={onFocusKeyboard}
+            onBlur={onBlurKeyboard}
             onSelect={() => onKeyPress(' ')}
             style={[styles.spaceButton, { height: actionKeyHeight }]}
             focusedStyle={styles.noOuterBorderFocused}
@@ -477,6 +499,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
           <TVFocusable
             accessibilityLabel="Cancella carattere"
             onFocus={onFocusKeyboard}
+            onBlur={onBlurKeyboard}
             onSelect={onBackspace}
             style={[styles.actionIconButton, { height: actionKeyHeight }]}
             focusedStyle={styles.noOuterBorderFocused}
@@ -500,6 +523,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
           <TVFocusable
             accessibilityLabel="Svuota ricerca"
             onFocus={onFocusKeyboard}
+            onBlur={onBlurKeyboard}
             onSelect={onClear}
             style={[styles.actionIconButton, { height: actionKeyHeight }]}
             focusedStyle={styles.noOuterBorderFocused}
@@ -528,6 +552,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
         >
           <TVFocusable
             onFocus={onFocusKeyboard}
+            onBlur={onBlurKeyboard}
             onSelect={() => onExecuteSearch()}
             style={[styles.searchSubmitButton, { height: actionKeyHeight }]}
             focusedStyle={styles.noOuterBorderFocused}

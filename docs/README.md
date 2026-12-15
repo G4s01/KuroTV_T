@@ -13,7 +13,7 @@ Benvenuto nella documentazione tecnica e architetturale di **KuroTV**, un'applic
 | [**3. Design System & Temi**](./design-system.md) | Configurazione Unistyles C++ JSI, purezza OLED (`#000000`) / Pure White (`#FFFFFF`), Pikachu high-contrast, personalizzazione a 6 ruoli HEX e componenti TV condivisi (`TVButton`, `TVBadge`, `TVEmptyState`, `ScreenHeader`, `ExitModal`, `DetailCoverModal`). |
 | [**4. Video Player & Controlli OSD**](./player-and-controls.md) | Integrazione ExoPlayer, AniSkip v2 con tasto rapido 'SALTA', OSD da telecomando, drawer episodi continuo con lazy persistent mount e isolamento SpatialNavigationRoot, animazioni Reanimated ultra-rapide (160ms/140ms), selettore velocità rapido con D-Pad SU/GIÙ, smart ending e auto-resume MMKV. |
 | [**5. OTA Updater & Cloudflare R2**](./ota-updater-r2.md) | Sistema di aggiornamento in-app con suddivisione per architettura CPU nativa (ABI Splits: `arm64-v8a`, `armeabi-v7a`, `x86_64`), Cloudflare Worker protetto (`kuro-tv`), bucket R2 privato con politica zero-spreco (sovrascrittura dei soli split `latest`), supporto HTTP Range streaming RFC 7233, token timing-safe, intent nativo Android Leanback e script di release automatizzato. |
-| [**6. Sviluppo, Test & Pipeline**](./development-and-testing.md) | Esecuzione test unitari ed E2E contrattuali (769 test passati su 206 suite), mock nativi, typechecking TypeScript, linter e build locale. |
+| [**6. Sviluppo, Test & Pipeline**](./development-and-testing.md) | Esecuzione test unitari ed E2E contrattuali (838 test passati su 226 suite), mock nativi, typechecking TypeScript, linter e build locale. |
 
 ---
 

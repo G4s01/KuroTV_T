@@ -325,3 +325,32 @@ export function shouldSwallowSelectForManualReload(
   }
   return input.showManualReload && !input.paused && !input.hasError;
 }
+
+export type MediaSessionPlaybackStatusLike =
+  | 'playing'
+  | 'paused'
+  | 'buffering'
+  | 'stopped'
+  | 'error';
+
+export interface MediaSessionStatusInput {
+  hasError: boolean;
+  hasEnded: boolean;
+  paused: boolean;
+  isScrubbing: boolean;
+  isBuffering: boolean;
+  isResolvingVideo: boolean;
+}
+
+/**
+ * Resolves the authoritative PlaybackStateCompat state from PlayerScreen & ExoPlayer flags.
+ */
+export function resolveMediaSessionPlaybackStatus(
+  input: MediaSessionStatusInput,
+): MediaSessionPlaybackStatusLike {
+  if (input.hasError) return 'error';
+  if (input.hasEnded) return 'stopped';
+  if (input.paused || input.isScrubbing) return 'paused';
+  if (input.isBuffering || input.isResolvingVideo) return 'buffering';
+  return 'playing';
+}
