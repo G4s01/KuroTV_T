@@ -224,8 +224,12 @@ describe('Home Modular Architecture & TV Leanback Components', () => {
     it('should prevent TVSidebar focus trap with autoFocus on loading and retry views', () => {
       const content = fs.readFileSync(indexPath, 'utf8');
       assert.ok(
-        content.includes('if (isLoading)') && content.includes('autoFocus') && content.includes('loadingContainer'),
-        'Loading state must use TVFocusable autoFocus to prevent focus trap on TVSidebar',
+        content.includes('if (showLoadingSkeleton)') &&
+          content.includes('<HomeLoadingStatusBar') &&
+          content.includes('autoFocusActions={continueWatching.length === 0}') &&
+          content.includes('autoFocusFirst') &&
+          content.includes('<HomeSkeleton'),
+        'Loading state must render HomeLoadingStatusBar + partial ContinueWatchingRow + HomeSkeleton with autoFocus to prevent focus trap on TVSidebar',
       );
       assert.ok(
         content.includes('if (isError || !homeData)') && content.includes('autoFocus') && content.includes('retryButton'),

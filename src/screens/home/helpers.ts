@@ -56,13 +56,13 @@ export function useHomeCaughtUpSync(
   }, [homeData]);
 
   useEffect(() => {
-    if (!isScreenFocused) return;
+    if (!isScreenFocused || !homeData) return;
     void syncCaughtUpWithRemote(false);
     const interval = setInterval(() => {
       void syncCaughtUpWithRemote(false);
     }, 60_000);
     return () => clearInterval(interval);
-  }, [isScreenFocused]);
+  }, [isScreenFocused, homeData]);
 
   const handleRefreshCaughtUp = useCallback(async () => {
     if (isRefreshingCaughtUp) return;
@@ -76,6 +76,23 @@ export function useHomeCaughtUpSync(
   }, [isRefreshingCaughtUp, refetchHome, refreshContinueWatching]);
 
   return { isRefreshingCaughtUp, handleRefreshCaughtUp };
+}
+
+/**
+ * Returns true only when background fetching has been active longer than `delayMs`,
+ * avoiding UI flicker on fast cache/network updates.
+ */
+export function useDelayedFetchingFlag(isFetching: boolean, delayMs = 1200): boolean {
+  const [delayedActive, setDelayedActive] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDelayedActive(isFetching);
+    }, isFetching ? delayMs : 0);
+    return () => clearTimeout(timer);
+  }, [isFetching, delayMs]);
+
+  return isFetching && delayedActive;
 }
 
 /**

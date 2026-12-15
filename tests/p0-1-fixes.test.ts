@@ -2,7 +2,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AxiosRequestConfig } from 'axios';
+import type { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { AppStorage, StorageKeys } from '../src/services/storage';
 import { scraperConfig, CANDIDATE_TLDS } from '../src/services/scraper/config';
 import { HttpClient } from '../src/services/scraper/http-client';
@@ -402,6 +402,86 @@ describe('Sub-phase P0.1: Alignment, Security, Storage, Scraper & Player Watchdo
       };
       await assert.rejects(() => client.getPage('https://www.animeworld.so/'));
       assert.strictEqual(canceledUrls.length, 1);
+    });
+
+    it('should race alternative mirrors via hedgedFailover when primary stalls and gate concurrent requests via single-flight', async () => {
+      const client = new HttpClient();
+      scraperConfig.setTld('so');
+      AppStorage.clearLastWorkingTld();
+
+      const requestedOrder: string[] = [];
+      let primaryAborted = false;
+
+      (client as any).client.request = (config: AxiosRequestConfig) => {
+        const url = config.url || '';
+        requestedOrder.push(url);
+        const signal = config.signal as AbortSignal | undefined;
+
+        if (url.includes('animeworld.so')) {
+          return new Promise((_resolve, reject) => {
+            const onAbort = () => {
+              primaryAborted = true;
+              const err: any = new Error('canceled');
+              err.name = 'CanceledError';
+              err.code = 'ERR_CANCELED';
+              reject(err);
+            };
+            if (signal?.aborted) {
+              onAbort();
+              return;
+            }
+            signal?.addEventListener('abort', onAbort, { once: true });
+          });
+        }
+
+        if (url.includes('animeworld.ac')) {
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              resolve({
+                status: 200,
+                statusText: 'OK',
+                headers: {},
+                config,
+                data: '<div class="swiper-slide">Hedged AC Winner</div>',
+              } as AxiosResponse);
+            }, 15);
+          });
+        }
+
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({
+              status: 200,
+              statusText: 'OK',
+              headers: {},
+              config,
+              data: '<div class="swiper-slide">TV Slower</div>',
+            } as AxiosResponse);
+          }, 80);
+        });
+      };
+
+      // Launch Home hedged discovery + concurrent secondary detail request simultaneously
+      const homePromise = client.getPage('https://www.animeworld.so/', undefined, undefined, {
+        hedgedFailover: true,
+        hedgedDelayMs: 35,
+        singleFlightMirror: true,
+      });
+      const detailPromise = client.getPage('https://www.animeworld.so/play/frieren');
+
+      const [homeHtml, detailHtml] = await Promise.all([homePromise, detailPromise]);
+
+      assert.ok(homeHtml.includes('Hedged AC Winner'), 'Winning hedged mirror AC must resolve Home');
+      assert.ok(detailHtml.includes('Hedged AC Winner'), 'Secondary call must wait on single-flight and route directly to AC');
+      assert.strictEqual(primaryAborted, true, 'Stalled primary request must be aborted once AC wins');
+      assert.strictEqual(scraperConfig.getTld(), 'ac');
+      assert.strictEqual(AppStorage.getLastWorkingTld(), 'ac');
+      // Secondary detail call must go directly to animeworld.ac, never animeworld.so
+      const detailCalls = requestedOrder.filter((u) => u.includes('/play/frieren'));
+      assert.deepStrictEqual(detailCalls, ['https://www.animeworld.ac/play/frieren']);
+
+      AppStorage.clearLastWorkingTld();
+      scraperConfig.setTld('so');
     });
 
     it('should parse main catalog .film-listnext > .item while strictly excluding sidebar widgets', () => {

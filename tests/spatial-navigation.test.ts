@@ -343,13 +343,15 @@ describe('Spatial Navigation & Remote D-Pad (Requirement R2)', () => {
         'TVFocusable must imperatively call focus() on mount when autoFocus is true to reclaim focus from TVSidebar',
       );
 
-      // HomeScreen loading state must have autoFocus so TVSidebar Home button is never focused on boot
+      // HomeScreen loading state must provide autoFocus on partial ContinueWatchingRow or HomeLoadingStatusBar so TVSidebar Home button is never focused on boot
       const homePath = path.resolve(process.cwd(), 'src/screens/home/index.tsx');
       assert.ok(fs.existsSync(homePath), 'home/index.tsx must exist');
       const homeContent = fs.readFileSync(homePath, 'utf8');
       assert.ok(
-        homeContent.includes('if (isLoading)') && homeContent.includes('style={styles.loadingContainer}'),
-        'HomeScreen must wrap loading state in TVFocusable autoFocus to prevent focus trap on TVSidebar',
+        homeContent.includes('if (showLoadingSkeleton)') &&
+          homeContent.includes('autoFocusActions={continueWatching.length === 0}') &&
+          homeContent.includes('autoFocusFirst'),
+        'HomeScreen must guard loading state with autoFocus on ContinueWatchingRow or HomeLoadingStatusBar to prevent focus trap on TVSidebar',
       );
     });
   });

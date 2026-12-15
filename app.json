@@ -9,7 +9,7 @@
     "userInterfaceStyle": "dark",
     "android": {
       "package": "com.kurotv.app",
-      "versionCode": 28,
+      "versionCode": 29,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",

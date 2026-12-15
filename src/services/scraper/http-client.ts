@@ -1,7 +1,7 @@
 import { create } from "axios";
 import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from "axios";
 import { CookieJar } from "./cookie-jar";
-import { scraperConfig } from "./config";
+import { HEDGED_FALLBACK_DELAY_MS, scraperConfig } from "./config";
 import { resolveUrl } from "./utils";
 
 export interface HttpClientOptions {
@@ -10,10 +10,89 @@ export interface HttpClientOptions {
   maxRedirects?: number;
 }
 
+export interface HttpRequestOptions {
+  timeoutMs?: number;
+  hedgedFailover?: boolean;
+  hedgedDelayMs?: number;
+  singleFlightMirror?: boolean;
+  validateTextResponse?: (data: string) => boolean;
+}
+
+const ANIMEWORLD_TLD_REGEX =
+  /https?:\/\/(?:www\.)?animeworld\.([a-z]+)(\/.*)?$/i;
+
+function linkAbortSignal(
+  externalSignal: AbortSignal | undefined,
+  controller: AbortController,
+): () => void {
+  if (!externalSignal) return () => {};
+  if (externalSignal.aborted) {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort error
+    }
+    return () => {};
+  }
+  const onAbort = () => {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort error
+    }
+  };
+  externalSignal.addEventListener("abort", onAbort, { once: true });
+  return () => {
+    externalSignal.removeEventListener("abort", onAbort);
+  };
+}
+
+function isCanceledAxiosError(
+  err: unknown,
+  externalSignal?: AbortSignal,
+): boolean {
+  const axiosErr = err as { code?: string; name?: string } | undefined;
+  return (
+    Boolean(externalSignal?.aborted) ||
+    axiosErr?.code === "ERR_CANCELED" ||
+    axiosErr?.name === "CanceledError" ||
+    axiosErr?.name === "AbortError"
+  );
+}
+
+function isFailoverEligibleError(err: unknown): boolean {
+  const axiosErr = err as {
+    response?: { status?: number };
+    code?: string;
+    message?: string;
+    isInvalidContent?: boolean;
+  };
+  if (axiosErr?.isInvalidContent) return true;
+  const status = axiosErr?.response?.status;
+  if (status === 502 || status === 503 || status === 504) return true;
+  const msg =
+    typeof axiosErr?.message === "string" ? axiosErr.message.toLowerCase() : "";
+  return (
+    axiosErr?.code === "ECONNABORTED" ||
+    axiosErr?.code === "ETIMEDOUT" ||
+    axiosErr?.code === "ERR_NETWORK" ||
+    axiosErr?.code === "ENOTFOUND" ||
+    axiosErr?.code === "EAI_AGAIN" ||
+    axiosErr?.code === "ECONNREFUSED" ||
+    axiosErr?.code === "ECONNRESET" ||
+    axiosErr?.code === "EHOSTUNREACH" ||
+    axiosErr?.code === "EPIPE" ||
+    msg.includes("timeout") ||
+    msg.includes("network error")
+  );
+}
+
 export class HttpClient {
   private client: AxiosInstance;
   public readonly cookieJar: CookieJar;
   private maxRedirects: number;
+  private activeMirrorDiscoveryPromise: Promise<void> | null = null;
+  private activeMirrorDiscoveryTld: string | null = null;
 
   constructor(options: HttpClientOptions = {}) {
     this.cookieJar = options.cookieJar || new CookieJar();
@@ -31,16 +110,22 @@ export class HttpClient {
     url: string,
     customHeaders?: Record<string, string>,
     signal?: AbortSignal,
+    options?: HttpRequestOptions,
   ): Promise<string> {
-    const response = await this.request<string>(url, {
-      method: "GET",
-      headers: customHeaders,
-      responseType: "text",
-      signal,
-    });
+    const response = await this.request<string>(
+      url,
+      {
+        method: "GET",
+        headers: customHeaders,
+        responseType: "text",
+        signal,
+        ...(options?.timeoutMs ? { timeout: options.timeoutMs } : {}),
+      },
+      0,
+      options,
+    );
     return response.data;
   }
-
 
   public async get<T = unknown>(
     url: string,
@@ -57,56 +142,59 @@ export class HttpClient {
     return this.request<T>(url, { ...config, method: "POST", data });
   }
 
-  public async request<T = unknown>(
-    initialUrl: string,
-    config: AxiosRequestConfig = {},
-    redirectCount = 0,
-  ): Promise<AxiosResponse<T>> {
-    let currentUrl = initialUrl;
-    if (
-      !currentUrl.startsWith("http://") &&
-      !currentUrl.startsWith("https://")
-    ) {
-      currentUrl = resolveUrl(currentUrl, scraperConfig.getBaseUrl());
-    }
+  private buildMergedHeaders(
+    targetUrl: string,
+    config: AxiosRequestConfig,
+  ): Record<string, string> {
+    const rawConfigHeaders = config.headers as Record<string, string> | undefined;
+    const explicitCookie =
+      rawConfigHeaders?.Cookie || rawConfigHeaders?.cookie;
+    const cookieString = explicitCookie
+      ? undefined
+      : this.cookieJar.getCookieString(targetUrl);
 
-    if (redirectCount > this.maxRedirects) {
-      throw new Error(
-        `[HttpClient] Too many redirects (max: ${this.maxRedirects})`,
-      );
-    }
-
-    const cookieString = this.cookieJar.getCookieString(currentUrl);
-
-    const mergedHeaders: Record<string, string> = {
+    const merged: Record<string, string> = {
       "User-Agent": scraperConfig.getUserAgent(),
       Accept:
         "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
       "Accept-Language": "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7",
       DNT: "1",
       Connection: "keep-alive",
-      ...(config.headers as Record<string, string> | undefined),
+      ...rawConfigHeaders,
     };
 
     if (cookieString) {
-      mergedHeaders["Cookie"] = cookieString;
+      merged["Cookie"] = cookieString;
+    } else if (!explicitCookie) {
+      delete merged["Cookie"];
+    }
+    return merged;
+  }
+
+  private async executeSingleAttempt<T>(
+    targetUrl: string,
+    config: AxiosRequestConfig,
+    redirectCount: number,
+    extra?: HttpRequestOptions,
+  ): Promise<AxiosResponse<T>> {
+    if (redirectCount > this.maxRedirects) {
+      throw new Error(
+        `[HttpClient] Too many redirects (max: ${this.maxRedirects})`,
+      );
     }
 
-    let response: AxiosResponse<T> = undefined as unknown as AxiosResponse<T>;
+    const mergedHeaders = this.buildMergedHeaders(targetUrl, config);
+    let response: AxiosResponse<T>;
+
     try {
       response = await this.client.request<T>({
         ...config,
-        url: currentUrl,
+        url: targetUrl,
         headers: mergedHeaders,
+        ...(extra?.timeoutMs ? { timeout: extra.timeoutMs } : {}),
       });
     } catch (err: unknown) {
-      // If axios threw on 3xx redirect status code when validateStatus isn't applied
-      const axiosErr = err as {
-        response?: AxiosResponse<T>;
-        code?: string;
-        name?: string;
-        message?: string;
-      };
+      const axiosErr = err as { response?: AxiosResponse<T> };
       if (
         axiosErr.response &&
         axiosErr.response.status >= 300 &&
@@ -114,106 +202,16 @@ export class HttpClient {
       ) {
         response = axiosErr.response;
       } else {
-        const isCanceled =
-          Boolean(config.signal?.aborted) ||
-          axiosErr.code === "ERR_CANCELED" ||
-          axiosErr.name === "CanceledError";
-        const isServerDown =
-          axiosErr.response &&
-          (axiosErr.response.status === 502 ||
-            axiosErr.response.status === 503 ||
-            axiosErr.response.status === 504);
-        const errMessage = typeof axiosErr.message === "string" ? axiosErr.message.toLowerCase() : "";
-        const isTimeoutOrNetwork =
-          axiosErr.code === "ECONNABORTED" ||
-          axiosErr.code === "ETIMEDOUT" ||
-          axiosErr.code === "ERR_NETWORK" ||
-          axiosErr.code === "ENOTFOUND" ||
-          axiosErr.code === "EAI_AGAIN" ||
-          axiosErr.code === "ECONNREFUSED" ||
-          axiosErr.code === "ECONNRESET" ||
-          axiosErr.code === "EHOSTUNREACH" ||
-          axiosErr.code === "EPIPE" ||
-          errMessage.includes("timeout") ||
-          errMessage.includes("network error");
-
-        const animeworldMatch = currentUrl.match(
-          /https?:\/\/(?:www\.)?animeworld\.([a-z]+)(\/.*)?$/i,
-        );
-        if (
-          !isCanceled &&
-          (isServerDown || isTimeoutOrNetwork) &&
-          animeworldMatch &&
-          redirectCount === 0
-        ) {
-          const currentTld = animeworldMatch[1].toLowerCase();
-          const alternativeTlds = scraperConfig.getAlternativeTlds(currentTld);
-
-          let fallbackSuccess = false;
-          for (const altTld of alternativeTlds) {
-            if (config.signal?.aborted) break;
-            const fallbackUrl = currentUrl.replace(
-              new RegExp(`(animeworld\\.)${currentTld}`, "i"),
-              `$1${altTld}`,
-            );
-            try {
-              const fallbackHeaders: Record<string, string> = { ...mergedHeaders };
-              const rawConfigHeaders = config.headers as Record<string, string> | undefined;
-              const explicitCookie = rawConfigHeaders?.Cookie || rawConfigHeaders?.cookie;
-              if (!explicitCookie) {
-                const altCookie = this.cookieJar.getCookieString(fallbackUrl);
-                if (altCookie) {
-                  fallbackHeaders["Cookie"] = altCookie;
-                } else {
-                  delete fallbackHeaders["Cookie"];
-                }
-              }
-
-              const fallbackResponse = await this.client.request<T>({
-                ...config,
-                url: fallbackUrl,
-                headers: fallbackHeaders,
-              });
-              if (fallbackResponse.status >= 200 && fallbackResponse.status < 400) {
-                scraperConfig.setTld(altTld);
-                response = fallbackResponse;
-                currentUrl = fallbackUrl;
-                fallbackSuccess = true;
-                break;
-              }
-            } catch (fallbackErr: unknown) {
-              const fbAxiosErr = fallbackErr as { response?: AxiosResponse<T> };
-              if (
-                fbAxiosErr.response &&
-                fbAxiosErr.response.status >= 300 &&
-                fbAxiosErr.response.status < 400
-              ) {
-                scraperConfig.setTld(altTld);
-                response = fbAxiosErr.response;
-                currentUrl = fallbackUrl;
-                fallbackSuccess = true;
-                break;
-              }
-            }
-          }
-
-          if (!fallbackSuccess) {
-            throw err;
-          }
-        } else {
-          throw err;
-        }
+        throw err;
       }
     }
 
-    // Capture cookies from Set-Cookie header
-    this.extractAndSaveCookies(response, currentUrl);
+    this.extractAndSaveCookies(response, targetUrl);
 
-    // 1. Handle HTTP 3xx Redirects
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers["location"] as string | undefined;
       if (location) {
-        let nextUrl = resolveUrl(location, currentUrl);
+        let nextUrl = resolveUrl(location, targetUrl);
         if (
           nextUrl.startsWith("http://www.animeworld.") ||
           nextUrl.startsWith("http://animeworld.")
@@ -229,12 +227,15 @@ export class HttpClient {
           nextConfig.method = "GET";
           nextConfig.data = undefined;
         }
-        return this.request<T>(nextUrl, nextConfig, redirectCount + 1);
+        return this.executeSingleAttempt<T>(
+          nextUrl,
+          nextConfig,
+          redirectCount + 1,
+          extra,
+        );
       }
     }
 
-    // 2. Handle AnimeWorld JavaScript Challenge Bypass
-    // When AnimeWorld returns a small HTML payload with document.cookie and location.href redirect
     if (
       typeof response.data === "string" &&
       response.data.length < 800 &&
@@ -242,16 +243,413 @@ export class HttpClient {
     ) {
       const bypassed = await this.handleJsChallenge<T>(
         response.data,
-        currentUrl,
+        targetUrl,
         config,
         redirectCount,
+        extra,
       );
       if (bypassed) {
         return bypassed;
       }
     }
 
+    if (
+      typeof response.data === "string" &&
+      extra?.validateTextResponse &&
+      !extra.validateTextResponse(response.data)
+    ) {
+      const invalidErr = new Error(
+        `[HttpClient] Invalid or empty page response from ${targetUrl}`,
+      ) as Error & { isInvalidContent?: boolean };
+      invalidErr.isInvalidContent = true;
+      throw invalidErr;
+    }
+
     return response;
+  }
+
+  private async runSequentialFallback<T>(
+    currentUrl: string,
+    currentTld: string,
+    alternativeTlds: string[],
+    config: AxiosRequestConfig,
+    extra: HttpRequestOptions | undefined,
+    primaryError: unknown,
+  ): Promise<AxiosResponse<T>> {
+    for (const altTld of alternativeTlds) {
+      if (config.signal?.aborted) break;
+      scraperConfig.setMirrorStatus({
+        phase: "failover",
+        activeTld: altTld,
+        activeHost: `www.animeworld.${altTld}`,
+        triedTlds: [currentTld, altTld],
+        message: `MIRROR LENTO • VERIFICA ANIMEWORLD.${altTld.toUpperCase()}...`,
+      });
+      const fallbackUrl = currentUrl.replace(
+        new RegExp(`(animeworld\\.)${currentTld}`, "i"),
+        `$1${altTld}`,
+      );
+      try {
+        const fallbackResponse = await this.executeSingleAttempt<T>(
+          fallbackUrl,
+          config,
+          0,
+          extra,
+        );
+        scraperConfig.setTld(altTld);
+        scraperConfig.notifyWorkingTldDetected(altTld);
+        scraperConfig.setMirrorStatus({
+          phase: "ready",
+          activeTld: altTld,
+          activeHost: `www.animeworld.${altTld}`,
+          message: `CONNESSO A ANIMEWORLD.${altTld.toUpperCase()}`,
+        });
+        return fallbackResponse;
+      } catch (fallbackErr: unknown) {
+        if (isCanceledAxiosError(fallbackErr, config.signal as AbortSignal | undefined)) {
+          throw fallbackErr;
+        }
+      }
+    }
+
+    scraperConfig.setMirrorStatus({
+      phase: "error",
+      activeTld: currentTld,
+      activeHost: `www.animeworld.${currentTld}`,
+      triedTlds: [currentTld, ...alternativeTlds],
+      message: "NESSUN MIRROR ANIMEWORLD RAGGIUNGIBILE",
+      lastError:
+        primaryError instanceof Error ? primaryError.message : String(primaryError),
+    });
+    throw primaryError;
+  }
+
+  private async runHedgedMirrorRequest<T>(
+    currentUrl: string,
+    currentTld: string,
+    alternativeTlds: string[],
+    config: AxiosRequestConfig,
+    extra: HttpRequestOptions,
+  ): Promise<AxiosResponse<T>> {
+    const externalSignal = config.signal as AbortSignal | undefined;
+    const hedgeDelayMs = extra.hedgedDelayMs ?? HEDGED_FALLBACK_DELAY_MS;
+    const controllers: AbortController[] = [];
+    const cleanups: (() => void)[] = [];
+
+    const createLinkedController = (): AbortController => {
+      const ctrl = new AbortController();
+      controllers.push(ctrl);
+      cleanups.push(linkAbortSignal(externalSignal, ctrl));
+      return ctrl;
+    };
+
+    const cleanupAll = (winnerIdx?: number) => {
+      controllers.forEach((ctrl, idx) => {
+        if (idx !== winnerIdx) {
+          try {
+            ctrl.abort();
+          } catch {
+            // Ignore abort error
+          }
+        }
+      });
+      for (const fn of cleanups) {
+        fn();
+      }
+    };
+
+    scraperConfig.setMirrorStatus({
+      phase: "connecting",
+      activeTld: currentTld,
+      activeHost: `www.animeworld.${currentTld}`,
+      triedTlds: [currentTld],
+      message: `CONNESSIONE A ANIMEWORLD.${currentTld.toUpperCase()}...`,
+    });
+
+    const primaryCtrl = createLinkedController();
+    const primaryAttempt = this.executeSingleAttempt<T>(
+      currentUrl,
+      { ...config, signal: primaryCtrl.signal },
+      0,
+      extra,
+    ).then((res) => ({ tld: currentTld, response: res }));
+
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+    let primarySettled = false;
+
+    const primaryBeforeHedge = await new Promise<
+      | { status: "fulfilled"; tld: string; response: AxiosResponse<T> }
+      | { status: "rejected"; error: unknown }
+      | { status: "hedging" }
+    >((resolve) => {
+      hedgeTimer = setTimeout(() => {
+        hedgeTimer = null;
+        if (!primarySettled) {
+          resolve({ status: "hedging" });
+        }
+      }, hedgeDelayMs);
+
+      primaryAttempt.then(
+        (res) => {
+          primarySettled = true;
+          if (hedgeTimer) {
+            clearTimeout(hedgeTimer);
+            hedgeTimer = null;
+          }
+          resolve({ status: "fulfilled", tld: res.tld, response: res.response });
+        },
+        (err) => {
+          primarySettled = true;
+          if (hedgeTimer) {
+            clearTimeout(hedgeTimer);
+            hedgeTimer = null;
+          }
+          resolve({ status: "rejected", error: err });
+        },
+      );
+    });
+
+    if (primaryBeforeHedge.status === "fulfilled") {
+      cleanupAll(0);
+      scraperConfig.notifyWorkingTldDetected(currentTld);
+      scraperConfig.setMirrorStatus({
+        phase: "ready",
+        activeTld: currentTld,
+        activeHost: `www.animeworld.${currentTld}`,
+        message: `CONNESSO A ANIMEWORLD.${currentTld.toUpperCase()}`,
+      });
+      return primaryBeforeHedge.response;
+    }
+
+    if (primaryBeforeHedge.status === "rejected") {
+      cleanupAll();
+      const err = primaryBeforeHedge.error;
+      if (
+        isCanceledAxiosError(err, externalSignal) ||
+        !isFailoverEligibleError(err)
+      ) {
+        throw err;
+      }
+      return this.runSequentialFallback<T>(
+        currentUrl,
+        currentTld,
+        alternativeTlds,
+        config,
+        extra,
+        err,
+      );
+    }
+
+    // Hedge delay elapsed: probe alternative mirrors in parallel alongside pending primary
+    const altBadges = alternativeTlds.map((t) => `.${t.toUpperCase()}`).join(" / ");
+    scraperConfig.setMirrorStatus({
+      phase: "hedging",
+      activeTld: currentTld,
+      activeHost: `www.animeworld.${currentTld}`,
+      triedTlds: [currentTld, ...alternativeTlds],
+      message: `MIRROR LENTO • VERIFICA ${altBadges}...`,
+    });
+
+    const racers: Promise<{ tld: string; response: AxiosResponse<T>; idx: number }>[] = [
+      primaryAttempt.then((r) => ({ ...r, idx: 0 })),
+    ];
+
+    alternativeTlds.forEach((altTld, i) => {
+      const ctrl = createLinkedController();
+      const idx = i + 1;
+      const altUrl = currentUrl.replace(
+        new RegExp(`(animeworld\\.)${currentTld}`, "i"),
+        `$1${altTld}`,
+      );
+      racers.push(
+        this.executeSingleAttempt<T>(
+          altUrl,
+          { ...config, signal: ctrl.signal },
+          0,
+          extra,
+        ).then((response) => ({ tld: altTld, response, idx })),
+      );
+    });
+
+    return new Promise<AxiosResponse<T>>((resolve, reject) => {
+      let settled = false;
+      let failureCount = 0;
+      let firstError: unknown = null;
+
+      for (const racer of racers) {
+        racer.then(
+          (winner) => {
+            if (settled) return;
+            settled = true;
+            cleanupAll(winner.idx);
+            if (winner.tld !== currentTld) {
+              scraperConfig.setTld(winner.tld);
+            }
+            scraperConfig.notifyWorkingTldDetected(winner.tld);
+            scraperConfig.setMirrorStatus({
+              phase: "ready",
+              activeTld: winner.tld,
+              activeHost: `www.animeworld.${winner.tld}`,
+              message: `CONNESSO A ANIMEWORLD.${winner.tld.toUpperCase()}`,
+            });
+            resolve(winner.response);
+          },
+          (err) => {
+            if (settled) return;
+            if (firstError === null) firstError = err;
+            failureCount += 1;
+            if (failureCount >= racers.length) {
+              settled = true;
+              cleanupAll();
+              scraperConfig.setMirrorStatus({
+                phase: "error",
+                activeTld: currentTld,
+                activeHost: `www.animeworld.${currentTld}`,
+                triedTlds: [currentTld, ...alternativeTlds],
+                message: "NESSUN MIRROR ANIMEWORLD RAGGIUNGIBILE",
+                lastError:
+                  firstError instanceof Error
+                    ? firstError.message
+                    : String(firstError),
+              });
+              reject(firstError);
+            }
+          },
+        );
+      }
+    });
+  }
+
+  public async request<T = unknown>(
+    initialUrl: string,
+    config: AxiosRequestConfig = {},
+    redirectCount = 0,
+    extra?: HttpRequestOptions,
+  ): Promise<AxiosResponse<T>> {
+    let currentUrl = initialUrl;
+    if (
+      !currentUrl.startsWith("http://") &&
+      !currentUrl.startsWith("https://")
+    ) {
+      currentUrl = resolveUrl(currentUrl, scraperConfig.getBaseUrl());
+    }
+
+    const externalSignal = config.signal as AbortSignal | undefined;
+    const match = currentUrl.match(ANIMEWORLD_TLD_REGEX);
+    const initialTld = match?.[1]?.toLowerCase();
+
+    // Single-flight gate: secondary AnimeWorld calls wait for in-flight mirror discovery
+    if (
+      redirectCount === 0 &&
+      !extra?.singleFlightMirror &&
+      this.activeMirrorDiscoveryPromise &&
+      initialTld &&
+      initialTld === this.activeMirrorDiscoveryTld &&
+      !externalSignal?.aborted
+    ) {
+      try {
+        await this.activeMirrorDiscoveryPromise;
+      } catch {
+        // Discovery failure handled cleanly when secondary attempt executes or rejects
+      }
+      if (externalSignal?.aborted) {
+        const cancelErr = new Error("canceled") as Error & { code?: string };
+        cancelErr.name = "CanceledError";
+        cancelErr.code = "ERR_CANCELED";
+        throw cancelErr;
+      }
+      const activeTldAfterDiscovery = scraperConfig.getTld();
+      if (
+        activeTldAfterDiscovery &&
+        activeTldAfterDiscovery !== initialTld &&
+        !scraperConfig.hasCustomBaseUrl()
+      ) {
+        currentUrl = currentUrl.replace(
+          new RegExp(`(animeworld\\.)${initialTld}`, "i"),
+          `$1${activeTldAfterDiscovery}`,
+        );
+      }
+    }
+
+    const currentMatch = currentUrl.match(ANIMEWORLD_TLD_REGEX);
+    const currentTld = currentMatch?.[1]?.toLowerCase();
+    const alternativeTlds =
+      currentTld && !scraperConfig.hasCustomBaseUrl()
+        ? scraperConfig.getAlternativeTlds(currentTld)
+        : [];
+
+    const executeRequest = async (): Promise<AxiosResponse<T>> => {
+      if (
+        redirectCount === 0 &&
+        extra?.hedgedFailover &&
+        currentTld &&
+        alternativeTlds.length > 0 &&
+        !externalSignal?.aborted
+      ) {
+        return this.runHedgedMirrorRequest<T>(
+          currentUrl,
+          currentTld,
+          alternativeTlds,
+          config,
+          extra,
+        );
+      }
+
+      try {
+        const res = await this.executeSingleAttempt<T>(
+          currentUrl,
+          config,
+          redirectCount,
+          extra,
+        );
+        if (redirectCount === 0 && currentTld) {
+          scraperConfig.notifyWorkingTldDetected(currentTld);
+        }
+        return res;
+      } catch (err: unknown) {
+        const isCanceled = isCanceledAxiosError(err, externalSignal);
+        if (
+          !isCanceled &&
+          isFailoverEligibleError(err) &&
+          currentTld &&
+          alternativeTlds.length > 0 &&
+          redirectCount === 0
+        ) {
+          return this.runSequentialFallback<T>(
+            currentUrl,
+            currentTld,
+            alternativeTlds,
+            config,
+            extra,
+            err,
+          );
+        }
+        throw err;
+      }
+    };
+
+    if (
+      redirectCount === 0 &&
+      extra?.singleFlightMirror &&
+      currentTld &&
+      !this.activeMirrorDiscoveryPromise &&
+      !scraperConfig.hasCustomBaseUrl()
+    ) {
+      this.activeMirrorDiscoveryTld = currentTld;
+      const promise = executeRequest();
+      this.activeMirrorDiscoveryPromise = promise.then(
+        () => undefined,
+        () => undefined,
+      );
+      try {
+        return await promise;
+      } finally {
+        this.activeMirrorDiscoveryPromise = null;
+        this.activeMirrorDiscoveryTld = null;
+      }
+    }
+
+    return executeRequest();
   }
 
   private extractAndSaveCookies(
@@ -271,6 +669,7 @@ export class HttpClient {
     currentUrl: string,
     config: AxiosRequestConfig,
     redirectCount: number,
+    extra?: HttpRequestOptions,
   ): Promise<AxiosResponse<T> | null> {
     // Matches patterns like:
     // document.cookie="cookieName=cookieValue; path=/; domain=.animeworld.so"; location.href="/";
@@ -298,7 +697,12 @@ export class HttpClient {
         data: undefined,
       };
 
-      return this.request<T>(redirectUrl, nextConfig, redirectCount + 1);
+      return this.executeSingleAttempt<T>(
+        redirectUrl,
+        nextConfig,
+        redirectCount + 1,
+        extra,
+      );
     }
 
     return null;

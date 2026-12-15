@@ -9,6 +9,7 @@ import type {
 } from '@/types';
 import { DEFAULT_ANISKIP_SETTINGS } from '@/types';
 import { scraperConfig } from '../scraper/config';
+import { isValidHomePageData } from '../scraper/parsers/home.parser';
 
 export type { AniSkipSettings, AniSkipMode };
 export { DEFAULT_ANISKIP_SETTINGS };
@@ -93,6 +94,7 @@ export const StorageKeys = {
   TMDB_BACKDROP_PREFIX: 'tmdb.backdrop.',
   HOME_DATA: 'cache.homeData',
   SCHEDULE_DATA: 'cache.scheduleData',
+  SCRAPER_LAST_WORKING_TLD: 'scraper.lastWorkingTld',
   ANISKIP_SETTINGS: 'settings.aniSkipSettings',
   SEARCH_HISTORY: 'user.searchHistory',
   SYNC_SERVER_URL: 'sync.server_url',
@@ -508,6 +510,7 @@ export const AppStorage = {
 
     let customDomainCleared = false;
     if (partial.customDomain !== undefined) {
+      AppStorage.clearLastWorkingTld();
       const cleanDomain = partial.customDomain
         .trim()
         .replace(/^https?:\/\//i, '')
@@ -524,6 +527,7 @@ export const AppStorage = {
     }
 
     if (partial.tld && (partial.customDomain === undefined || customDomainCleared)) {
+      AppStorage.clearLastWorkingTld();
       const cleanTld = partial.tld.replace(/^\.+/, '').trim().toLowerCase();
       if (cleanTld) {
         delete updated.customDomain;
@@ -723,6 +727,7 @@ export const AppStorage = {
   setTld: (newTld: string): void => {
     const cleanTld = newTld.replace(/^\.+/, '').trim().toLowerCase();
     if (cleanTld) {
+      AppStorage.clearLastWorkingTld();
       scraperConfig.setTld(cleanTld);
       const settings = AppStorage.getSettings();
       const updated: AppSettings = {
@@ -751,6 +756,7 @@ export const AppStorage = {
   setCustomDomain: (domain: string): void => {
     const cleanDomain = domain.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
     if (cleanDomain) {
+      AppStorage.clearLastWorkingTld();
       scraperConfig.setBaseUrl(`https://${cleanDomain}`);
       const settings = AppStorage.getSettings();
       const updated: AppSettings = {
@@ -768,6 +774,7 @@ export const AppStorage = {
   },
 
   removeCustomDomain: (): void => {
+    AppStorage.clearLastWorkingTld();
     const settings = AppStorage.getSettings();
     const updated = { ...settings };
     delete updated.customDomain;
@@ -1618,14 +1625,55 @@ export const AppStorage = {
   },
 
   // ----------------------------------------------------
-  // Home & Schedule Data Cache
+  // Home & Schedule Data Cache + Mirror Failover Cache
   // ----------------------------------------------------
+  getLastWorkingTld: (): string | undefined => {
+    const raw = AppStorage.getString(StorageKeys.SCRAPER_LAST_WORKING_TLD);
+    const clean = raw?.replace(/^\.+/, '').trim().toLowerCase();
+    return clean || undefined;
+  },
+
+  setLastWorkingTld: (tld: string): void => {
+    const clean = tld.replace(/^\.+/, '').trim().toLowerCase();
+    if (!clean) return;
+    AppStorage.setString(StorageKeys.SCRAPER_LAST_WORKING_TLD, clean);
+  },
+
+  clearLastWorkingTld: (): void => {
+    AppStorage.remove(StorageKeys.SCRAPER_LAST_WORKING_TLD);
+  },
+
+  hydrateScraperConfigSync: (): void => {
+    const settings = AppStorage.getSettings();
+    if (settings.customDomain && settings.tld === settings.customDomain) {
+      const targetUrl = /^https?:\/\//i.test(settings.customDomain)
+        ? settings.customDomain
+        : `https://${settings.customDomain}`;
+      scraperConfig.setBaseUrl(targetUrl);
+      return;
+    }
+    const lastWorkingTld = AppStorage.getLastWorkingTld();
+    if (lastWorkingTld) {
+      scraperConfig.setTld(lastWorkingTld);
+      return;
+    }
+    if (settings.tld) {
+      scraperConfig.setTld(settings.tld);
+    }
+  },
+
   getHomeData: (): AnimeHomePage | null => {
-    return AppStorage.getObject<AnimeHomePage>(StorageKeys.HOME_DATA);
+    const cached = AppStorage.getObject<AnimeHomePage>(StorageKeys.HOME_DATA);
+    if (!cached) return null;
+    if (!isValidHomePageData(cached)) {
+      AppStorage.remove(StorageKeys.HOME_DATA);
+      return null;
+    }
+    return cached;
   },
 
   saveHomeData: (data: AnimeHomePage): void => {
-    if (!data) return;
+    if (!isValidHomePageData(data)) return;
     AppStorage.setObject(StorageKeys.HOME_DATA, data);
   },
 
@@ -2327,6 +2375,11 @@ export const AppStorage = {
     }
   },
 };
+
+scraperConfig.setOnWorkingTldDetected((tld) => {
+  AppStorage.setLastWorkingTld(tld);
+});
+AppStorage.hydrateScraperConfigSync();
 
 export {
   FOUR_HOURS_MS,

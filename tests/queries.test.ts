@@ -51,6 +51,7 @@ describe('React Query Anime Queries', () => {
     const homeOpts = homeQueryOptions();
     assert.strictEqual(homeOpts.staleTime, 10 * 60 * 1000); // 10 min
     assert.strictEqual(homeOpts.gcTime, 30 * 60 * 1000);
+    assert.strictEqual(homeOpts.retry, 0);
 
     const latestOpts = latestEpisodesQueryOptions(1);
     assert.strictEqual(latestOpts.staleTime, 5 * 60 * 1000);

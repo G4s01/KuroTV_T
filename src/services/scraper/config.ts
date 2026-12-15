@@ -5,12 +5,88 @@ export const CANDIDATE_TLDS = ['so', 'ac', 'tv'] as const;
 export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/119.0';
 export const DEFAULT_TIMEOUT_MS = 15000;
+export const HOME_TIMEOUT_MS = 5500;
+export const HEDGED_FALLBACK_DELAY_MS = 2000;
+
+export type MirrorResolutionPhase =
+  | 'idle'
+  | 'connecting'
+  | 'hedging'
+  | 'failover'
+  | 'ready'
+  | 'error';
+
+export interface MirrorResolutionStatus {
+  phase: MirrorResolutionPhase;
+  activeTld: string;
+  activeHost: string;
+  triedTlds: string[];
+  message: string;
+  lastError?: string;
+  updatedAt: number;
+}
+
+export type MirrorStatusListener = (status: MirrorResolutionStatus) => void;
 
 class ConfigManager {
   private tld = DEFAULT_TLD;
   private customBaseUrl: string | null = null;
   private userAgent = DEFAULT_USER_AGENT;
   private timeout = DEFAULT_TIMEOUT_MS;
+  private statusListeners = new Set<MirrorStatusListener>();
+  private workingTldCallback: ((tld: string) => void) | null = null;
+  private mirrorStatus: MirrorResolutionStatus = {
+    phase: 'idle',
+    activeTld: DEFAULT_TLD,
+    activeHost: `www.animeworld.${DEFAULT_TLD}`,
+    triedTlds: [],
+    message: `CONNESSIONE A ANIMEWORLD.${DEFAULT_TLD.toUpperCase()}...`,
+    updatedAt: Date.now(),
+  };
+
+  public setOnWorkingTldDetected(callback: ((tld: string) => void) | null): void {
+    this.workingTldCallback = callback;
+  }
+
+  public notifyWorkingTldDetected(tld: string): void {
+    const clean = tld.replace(/^\.+/, '').trim().toLowerCase();
+    if (!clean || this.hasCustomBaseUrl()) return;
+    try {
+      this.workingTldCallback?.(clean);
+    } catch {
+      // Non-fatal persistence callback
+    }
+  }
+
+  public hasCustomBaseUrl(): boolean {
+    return Boolean(this.customBaseUrl);
+  }
+
+  public getMirrorStatus(): MirrorResolutionStatus {
+    return this.mirrorStatus;
+  }
+
+  public setMirrorStatus(partial: Partial<MirrorResolutionStatus>): void {
+    this.mirrorStatus = {
+      ...this.mirrorStatus,
+      ...partial,
+      updatedAt: Date.now(),
+    };
+    for (const listener of this.statusListeners) {
+      try {
+        listener(this.mirrorStatus);
+      } catch {
+        // Ignore listener errors safely
+      }
+    }
+  }
+
+  public subscribeMirrorStatus(listener: MirrorStatusListener): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
 
   public getTld(): string {
     return this.tld;

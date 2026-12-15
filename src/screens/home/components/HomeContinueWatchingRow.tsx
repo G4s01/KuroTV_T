@@ -21,6 +21,8 @@ export interface HomeContinueWatchingRowProps {
   onFocus?: (item: ContinueWatchingItem) => void;
   onRefreshCaughtUp?: () => void;
   isRefreshingCaughtUp?: boolean;
+  autoFocusFirst?: boolean;
+  restoreFocusAnimeId?: string | null;
 }
 
 export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = React.memo(({
@@ -30,6 +32,8 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
   onFocus,
   onRefreshCaughtUp,
   isRefreshingCaughtUp = false,
+  autoFocusFirst = false,
+  restoreFocusAnimeId = null,
 }) => {
   const { theme, rt } = useUnistyles();
   void rt.themeName;
@@ -42,6 +46,7 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
   );
 
   const firstItemRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const restoreItemRef = useRef<SpatialNavigationNodeRef | null>(null);
   const isRowFocusedRef = useRef(false);
   const prevListKeyRef = useRef(listKey);
   const shouldRestoreFocusRef = useRef(false);
@@ -62,6 +67,18 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
     return () => clearTimeout(timer);
   }, [listKey]);
 
+  useEffect(() => {
+    if (!restoreFocusAnimeId) return;
+    const timer = setTimeout(() => {
+      const targetNode =
+        items[0]?.animeId === restoreFocusAnimeId
+          ? firstItemRef.current
+          : restoreItemRef.current || firstItemRef.current;
+      targetNode?.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [restoreFocusAnimeId, items]);
+
   return (
     <View style={styles.continueSection}>
       <Text style={styles.carouselTitle}>Continua a Guardare</Text>
@@ -80,7 +97,14 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
             {items.map((item, index) => (
               <TVFocusable
                 key={`${item.animeId}-${index}`}
-                focusRef={index === 0 ? firstItemRef : undefined}
+                autoFocus={Boolean(autoFocusFirst && index === 0)}
+                focusRef={
+                  index === 0
+                    ? firstItemRef
+                    : item.animeId === restoreFocusAnimeId
+                      ? restoreItemRef
+                      : undefined
+                }
                 onSelect={() => onResume(item)}
                 onLongSelect={onRemove ? () => onRemove(item) : undefined}
                 onFocus={() => {

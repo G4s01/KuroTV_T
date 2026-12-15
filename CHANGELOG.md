@@ -81,7 +81,7 @@ Miglioramenti UI
 
 ## [1.0.0] - 2026-12-15
 
-Navigation, Voice commands
+Home Loading Optimization
 
 ## [1.0.0] - 2026-10-23
 

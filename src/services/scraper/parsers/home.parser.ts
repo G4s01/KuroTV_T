@@ -271,3 +271,40 @@ export function parseHomePage(html: string, baseUrl: string): AnimeHomePage {
     topAnime,
   };
 }
+
+/**
+ * Validates that parsed Home data contains at least one non-empty section,
+ * preventing empty challenge/interstitial pages from overwriting valid MMKV cache.
+ */
+export function isValidHomePageData(data?: AnimeHomePage | null): data is AnimeHomePage {
+  if (!data || typeof data !== "object") return false;
+  return Boolean(
+    (Array.isArray(data.sliders) && data.sliders.length > 0) ||
+      (Array.isArray(data.all) && data.all.length > 0) ||
+      (Array.isArray(data.trending) && data.trending.length > 0) ||
+      (Array.isArray(data.ongoing) && data.ongoing.length > 0) ||
+      (Array.isArray(data.newAdded) && data.newAdded.length > 0) ||
+      (Array.isArray(data.upcoming) && data.upcoming.length > 0),
+  );
+}
+
+/**
+ * Fast O(1) structural guard for Home HTML payloads before full Cheerio parsing
+ * or declaring a hedged mirror race winner.
+ */
+export function looksLikeAnimeWorldHomeHtml(html: string): boolean {
+  if (!html || typeof html !== "string") return false;
+  const trimmed = html.trim();
+  if (trimmed.length < 40) return false;
+  if (/cf-browser-verification|Just a moment\.\.\.|Attention Required!/i.test(trimmed)) {
+    return false;
+  }
+  return (
+    trimmed.includes("swiper-slide") ||
+    trimmed.includes("hotnew") ||
+    trimmed.includes("film-list") ||
+    trimmed.includes("simple-film-list") ||
+    trimmed.includes("widget-body") ||
+    trimmed.includes("ranking")
+  );
+}

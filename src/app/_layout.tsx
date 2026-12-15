@@ -37,10 +37,12 @@ import {
   MalSyncService,
   consumePendingSearchQuery,
   subscribeExternalSearchQueries,
-  scraperConfig,
   type UpdateManifest,
 } from '@/services';
 import { UpdateModal, TVConfirmModal } from '@/components';
+
+// Hydrate active scraper mirror synchronously before child routes mount and issue queries
+AppStorage.hydrateScraperConfigSync();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -256,15 +258,8 @@ export default function RootLayout() {
       }
     }
 
-    // Restore scraper mirror or custom domain
-    if (settings.customDomain && settings.tld === settings.customDomain) {
-      const targetUrl = /^https?:\/\//i.test(settings.customDomain)
-        ? settings.customDomain
-        : `https://${settings.customDomain}`;
-      scraperConfig.setBaseUrl(targetUrl);
-    } else if (settings.tld) {
-      scraperConfig.setTld(settings.tld);
-    }
+    // Ensure scraper mirror matches persisted settings or last healthy failover TLD
+    AppStorage.hydrateScraperConfigSync();
 
     // One-time cold startup cleanup of expired history
     try {

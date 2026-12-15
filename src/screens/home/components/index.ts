@@ -18,3 +18,8 @@ export {
   HomeSkeleton,
   type HomeSkeletonProps,
 } from './HomeSkeleton';
+
+export {
+  HomeLoadingStatusBar,
+  type HomeLoadingStatusBarProps,
+} from './HomeLoadingStatusBar';

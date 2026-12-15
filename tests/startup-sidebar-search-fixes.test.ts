@@ -106,26 +106,30 @@ describe('Startup Loading, Sidebar Active Route & Manual Search Bar Fixes', () =
     });
   });
 
-  describe('2. Startup Home Loading View & Visual Artifact Fix', () => {
-    it('should verify home/index.tsx loading view renders loadingInner with proper containment', () => {
+  describe('2. Startup Home Loading View, Hybrid Partial Loading & Skeleton', () => {
+    it('should verify home/index.tsx loading view renders HomeLoadingStatusBar, partial ContinueWatchingRow, and HomeSkeleton', () => {
       assert.ok(fs.existsSync(homeIndexPath), 'home/index.tsx must exist');
       const content = fs.readFileSync(homeIndexPath, 'utf8');
+      const statusBarPath = path.resolve(process.cwd(), 'src/screens/home/components/HomeLoadingStatusBar.tsx');
+      assert.ok(fs.existsSync(statusBarPath), 'HomeLoadingStatusBar.tsx must exist');
+      const statusBarContent = fs.readFileSync(statusBarPath, 'utf8');
 
       assert.ok(
-        content.includes('if (isLoading)'),
-        'HomeScreen must handle isLoading state',
+        content.includes('if (showLoadingSkeleton)'),
+        'HomeScreen must handle showLoadingSkeleton loading state',
       );
       assert.ok(
-        content.includes('<View style={styles.loadingInner}>'),
-        'HomeScreen loading view must wrap indicator and text in loadingInner',
+        content.includes('<HomeLoadingStatusBar') &&
+          content.includes('<HomeSkeleton') &&
+          content.includes('autoFocusFirst'),
+        'HomeScreen loading view must render HomeLoadingStatusBar, interactive ContinueWatchingRow, and HomeSkeleton',
       );
       assert.ok(
-        content.includes('<ActivityIndicator size="large" color={theme.colors.primary} />'),
-        'HomeScreen must render primary-colored ActivityIndicator',
-      );
-      assert.ok(
-        content.includes('<Text style={styles.loadingText}>Caricamento KuroTV...</Text>'),
-        'HomeScreen must display Caricamento KuroTV... message',
+        statusBarContent.includes('scraperConfig.subscribeMirrorStatus') &&
+          statusBarContent.includes('<ActivityIndicator size="small" color={theme.colors.primary} />') &&
+          statusBarContent.includes('RIPROVA') &&
+          statusBarContent.includes('SORGENTE'),
+        'HomeLoadingStatusBar must subscribe to live mirror status and offer RIPROVA / SORGENTE D-Pad actions',
       );
     });
 

@@ -10,8 +10,12 @@ import type {
   SearchFilter,
 } from "@/types";
 import { HttpClient, defaultHttpClient } from "./http-client";
-import { scraperConfig } from "./config";
-import { parseHomePage } from "./parsers/home.parser";
+import { HOME_TIMEOUT_MS, scraperConfig } from "./config";
+import {
+  isValidHomePageData,
+  looksLikeAnimeWorldHomeHtml,
+  parseHomePage,
+} from "./parsers/home.parser";
 import { parseDetailPage } from "./parsers/detail.parser";
 import { parseSchedulePage } from "./parsers/schedule.parser";
 import { buildFilterQuery, parseSearchPage } from "./parsers/search.parser";
@@ -54,11 +58,28 @@ export class AnimeWorldScraperService {
   /**
    * Fetches and parses the AnimeWorld Home Page (Hero slider 16:9, tabs, ranking, upcoming)
    */
-  public async getHomePage(): Promise<AnimeHomePage> {
+  public async getHomePage(signal?: AbortSignal): Promise<AnimeHomePage> {
     try {
       const endpoints = scraperConfig.getEndpoints();
-      const html = await this.httpClient.getPage(endpoints.sitePrefixNoS);
-      return parseHomePage(html, endpoints.sitePrefixNoS);
+      const html = await this.httpClient.getPage(
+        endpoints.sitePrefixNoS,
+        undefined,
+        signal,
+        {
+          timeoutMs: HOME_TIMEOUT_MS,
+          hedgedFailover: true,
+          singleFlightMirror: true,
+          validateTextResponse: looksLikeAnimeWorldHomeHtml,
+        },
+      );
+      const activeEndpoints = scraperConfig.getEndpoints();
+      const parsed = parseHomePage(html, activeEndpoints.sitePrefixNoS);
+      if (!isValidHomePageData(parsed)) {
+        throw new Error(
+          "[AnimeWorldScraper] Home page parsed empty payload from mirror",
+        );
+      }
+      return parsed;
     } catch (error) {
       console.warn("[AnimeWorldScraper] getHomePage error:", error);
       throw error;
@@ -158,6 +179,7 @@ export class AnimeWorldScraperService {
    */
   public async getAnimeDetail(
     animeIdOrUrl: string,
+    signal?: AbortSignal,
   ): Promise<AnimeDetail> {
     if (!animeIdOrUrl || !animeIdOrUrl.trim()) {
       throw new Error("[AnimeWorldScraper] getAnimeDetail: animeIdOrUrl is required");
@@ -180,8 +202,9 @@ export class AnimeWorldScraperService {
     }
 
     try {
-      const html = await this.httpClient.getPage(targetUrl);
-      const detail = parseDetailPage(html, targetUrl, endpoints.sitePrefixNoS);
+      const html = await this.httpClient.getPage(targetUrl, undefined, signal);
+      const activeEndpoints = scraperConfig.getEndpoints();
+      const detail = parseDetailPage(html, targetUrl, activeEndpoints.sitePrefixNoS);
       if (!detail) {
         throw new Error(
           `[AnimeWorldScraper] Failed to parse anime detail from: ${targetUrl}`,

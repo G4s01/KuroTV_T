@@ -24,6 +24,7 @@ import { KitsuService } from "../kitsu";
 import { AniSkipService } from "../aniskip";
 import { TmdbService, type TmdbBackdropLookupParams } from "../tmdb";
 import { AppStorage } from "../storage";
+import { isValidHomePageData } from "../scraper/parsers/home.parser";
 
 export const animeQueryKeys = {
   all: ["anime"] as const,
@@ -66,10 +67,10 @@ export const animeQueryKeys = {
 export const homeQueryOptions = () =>
   queryOptions({
     queryKey: animeQueryKeys.home(),
-    queryFn: async () => {
+    queryFn: async (context?: { signal?: AbortSignal }) => {
       try {
-        const data = await AnimeWorldScraper.getHomePage();
-        if (data) {
+        const data = await AnimeWorldScraper.getHomePage(context?.signal);
+        if (isValidHomePageData(data)) {
           AppStorage.saveHomeData(data);
         }
         return data;
@@ -83,6 +84,7 @@ export const homeQueryOptions = () =>
     },
     initialData: () => AppStorage.getHomeData() ?? undefined,
     initialDataUpdatedAt: 0,
+    retry: 0,
     staleTime: 10 * 60 * 1000, // 10 minutes
     gcTime: 30 * 60 * 1000,
   });

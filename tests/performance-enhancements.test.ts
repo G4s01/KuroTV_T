@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppStorage } from '../src/services/storage';
 import { homeQueryOptions } from '../src/services/queries/anime-queries';
+import { scraperConfig } from '../src/services/scraper/config';
 import type { AnimeHomePage } from '../src/types';
 
 import { Lrud } from '@bam.tech/lrud';
@@ -120,6 +121,84 @@ describe('Performance Enhancements: Home Startup SWR Cache & Player Drawer Windo
           content.includes('if (cached) {\n          return cached;\n        }'),
         'homeQueryOptions queryFn must return cached data on network failure during background revalidation',
       );
+      assert.ok(
+        content.includes('retry: 0'),
+        'homeQueryOptions must set retry: 0 because HttpClient already performs multi-TLD hedged failover',
+      );
+    });
+
+    it('should ignore empty Home payloads in saveHomeData and reject corrupt empty cache on getHomeData', () => {
+      const validData: AnimeHomePage = {
+        sliders: [
+          {
+            id: 'valid-anime',
+            title: 'Valid Anime',
+            thumbnail: 'https://example.com/v.jpg',
+            link: '/anime/valid-anime',
+            genres: [],
+          },
+        ],
+        trending: [],
+        all: [],
+        subITA: [],
+        dubbed: [],
+        ongoing: [],
+        topAnime: [],
+        newAdded: [],
+        upcoming: [],
+        upcomingTitle: 'Prossime Uscite',
+      };
+      AppStorage.saveHomeData(validData);
+
+      // Attempt to overwrite valid cache with an empty anti-bot payload
+      AppStorage.saveHomeData({
+        sliders: [],
+        trending: [],
+        all: [],
+        subITA: [],
+        dubbed: [],
+        ongoing: [],
+        topAnime: [],
+        newAdded: [],
+        upcoming: [],
+        upcomingTitle: 'Prossime Uscite',
+      });
+
+      const preserved = AppStorage.getHomeData();
+      assert.strictEqual(
+        preserved?.sliders?.[0]?.id,
+        'valid-anime',
+        'Empty Home payload must never overwrite valid cached Home data',
+      );
+      AppStorage.clearCache();
+    });
+
+    it('should persist lastWorkingTld locally without mutating settings.tld and clear it on explicit user TLD change', () => {
+      AppStorage.clearAll();
+      scraperConfig.setTld('so');
+
+      AppStorage.setLastWorkingTld('ac');
+      assert.strictEqual(AppStorage.getLastWorkingTld(), 'ac');
+      assert.strictEqual(
+        AppStorage.getSettings().tld,
+        'so',
+        'settings.tld must stay untouched to avoid dirtying KuroSync sharedSettings',
+      );
+
+      AppStorage.hydrateScraperConfigSync();
+      assert.strictEqual(
+        scraperConfig.getTld(),
+        'ac',
+        'hydrateScraperConfigSync must prioritize cached lastWorkingTld',
+      );
+
+      // User explicitly picks .tv in Settings -> clears lastWorkingTld
+      AppStorage.setTld('tv');
+      assert.strictEqual(AppStorage.getLastWorkingTld(), undefined);
+      assert.strictEqual(scraperConfig.getTld(), 'tv');
+
+      AppStorage.clearAll();
+      scraperConfig.setTld('so');
     });
   });
 
