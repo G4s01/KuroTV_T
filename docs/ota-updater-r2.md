@@ -43,7 +43,7 @@ sequenceDiagram
 ## 🛡️ 2. Cloudflare Worker Unificato `kuro-tv` ([workers/kuro-tv/](../workers/kuro-tv))
 
 Il Worker funge da reverse proxy protetto per il bucket R2 privato (`RELEASES_BUCKET` in `wrangler.jsonc`, con fallback su `R2_BUCKET`):
-- **Nessun accesso pubblico diretto**: il bucket R2 non ha `r2.dev` né domini pubblici abilitati; i prefissi sensibili (come `secure-backups/` o estensioni `.env`, `.keystore`, `.enc`) vengono bloccati con `403 Forbidden`.
+- **Nessun accesso pubblico diretto**: il bucket R2 non ha `r2.dev` né domini pubblici abilitati; i prefissi sensibili (come `tv/secure-backups/`, `mobile/secure-backups/`, `secure-backups/` o estensioni `.env`, `.keystore`, `.enc`) vengono bloccati con `403 Forbidden`.
 - **Rotte Unificate TV/Mobile & Alias Legacy**:
   - `GET /tv/manifest.json` & `/tv/<file>.apk`: chiavi R2 isolate sotto `tv/` per **KuroTV**
   - `GET /mobile/manifest.json` & `/mobile/<file>.apk`: chiavi R2 isolate sotto `mobile/` per client mobile

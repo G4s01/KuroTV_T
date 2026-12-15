@@ -11,7 +11,7 @@
 # - Zero-Knowledge Client-Side AES-256-CBC Encryption (via OpenSSL PBKDF2).
 # - Dedicated private backup bucket (R2_BACKUP_BUCKET_NAME, default: kurotv-backups)
 #   which is completely decoupled from the Cloudflare Worker kuro-tv (no bindings).
-# - Hardened Worker guard: Even if stored in the same bucket under secure-backups/,
+# - Hardened Worker guard: Even if stored in the same bucket under tv/secure-backups/,
 #   the Worker strictly rejects non-APK downloads with 403 Forbidden.
 # - Real-time progress bar via scripts/upload-r2.mjs.
 # ==============================================================================
@@ -75,7 +75,10 @@ fi
 # Configuration & Defaults
 # Dedicated backup bucket isolated from the Worker releases bucket
 R2_BACKUP_BUCKET="${R2_BACKUP_BUCKET_NAME:-${R2_PRIVATE_BUCKET_NAME:-kuro-tv}}"
-R2_BACKUP_PREFIX="secure-backups"
+R2_BACKUP_PREFIX="${R2_BACKUP_PREFIX:-tv/secure-backups}"
+R2_BACKUP_PREFIX="${R2_BACKUP_PREFIX#/}"
+R2_BACKUP_PREFIX="${R2_BACKUP_PREFIX%/}"
+[ -z "${R2_BACKUP_PREFIX}" ] && R2_BACKUP_PREFIX="tv/secure-backups"
 BACKUP_PASSPHRASE="${BACKUP_ENCRYPTION_PASSPHRASE:-}"
 NON_INTERACTIVE=0
 SKIP_ENCRYPTION=0
@@ -86,6 +89,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bucket)
       R2_BACKUP_BUCKET="$2"
+      shift 2
+      ;;
+    --prefix)
+      R2_BACKUP_PREFIX="${2#/}"
+      R2_BACKUP_PREFIX="${R2_BACKUP_PREFIX%/}"
+      [ -z "${R2_BACKUP_PREFIX}" ] && R2_BACKUP_PREFIX="tv/secure-backups"
       shift 2
       ;;
     --passphrase)
@@ -110,6 +119,7 @@ while [[ $# -gt 0 ]]; do
       echo ""
       echo "Opzioni:"
       echo "  --bucket <nome>        Nome del bucket R2 di destinazione (default: R2_BACKUP_BUCKET_NAME o R2_PRIVATE_BUCKET_NAME)"
+      echo "  --prefix <prefisso>    Prefisso R2 di destinazione (default: R2_BACKUP_PREFIX o tv/secure-backups)"
       echo "  --passphrase <testo>   Passphrase per cifratura AES-256 (default: BACKUP_ENCRYPTION_PASSPHRASE o prompt interattivo)"
       echo "  --no-encrypt           Disabilita la cifratura lato client (NON raccomandato)"
       echo "  --dry-run              Esegue cifratura e verifica locale senza caricare file su R2"
@@ -117,7 +127,7 @@ while [[ $# -gt 0 ]]; do
       echo "  -h, --help             Mostra questa guida ed esce"
       echo ""
       echo "Sicurezza e Isolamento dal Worker:"
-      echo "  I file cifrati vengono caricati su Cloudflare R2 con cifratura AES-256-CBC (PBKDF2, 100k iterazioni)."
+      echo "  I file cifrati vengono caricati su Cloudflare R2 sotto '${R2_BACKUP_PREFIX}/' con cifratura AES-256-CBC (PBKDF2, 100k iterazioni)."
       echo "  Il Worker kuro-tv rifiuta rigorosamente (403 Forbidden) qualsiasi download di file non-APK,"
       echo "  e non possiede alcun binding verso un bucket di backup dedicato (R2_BACKUP_BUCKET_NAME)."
       echo ""
@@ -203,6 +213,7 @@ echo "  - Fingerprint: ${KEYSTORE_SHA256}"
 echo "  - Alias:       ${KEYSTORE_ALIAS}"
 echo "  - Env file:    ${ENV_PATH:-Nessuno}"
 echo "  - Bucket R2:   ${R2_BACKUP_BUCKET}"
+echo "  - Prefisso R2: ${R2_BACKUP_PREFIX}/"
 echo ""
 
 # ------------------------------------------------------------------------------
@@ -415,6 +426,108 @@ node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_BACKUP_BUCKET}" "${REMOTE_BUNDLE_
 if [ -f "${GUIDE_PAYLOAD}" ]; then
   log_info "Sincronizzazione guida di ripristino in chiaro (${REMOTE_GUIDE})..."
   node "${ROOT_DIR}/scripts/upload-r2.mjs" "${R2_BACKUP_BUCKET}" "${REMOTE_GUIDE}" "${GUIDE_PAYLOAD}" "text/plain; charset=utf-8"
+fi
+
+# Migrazione/pulizia eventuali backup legacy rimasti nella root secure-backups/
+if [ "${R2_BACKUP_PREFIX}" = "tv/secure-backups" ]; then
+  log_info "Verifica eventuali file legacy in '${R2_BACKUP_BUCKET}/secure-backups/'..."
+  node -e '
+    const https = require("https");
+    const { URL } = require("url");
+    const bucket = process.argv[1];
+    const LEGACY_KEYS = new Set([
+      "secure-backups/HOW-TO-RESTORE.txt",
+      "secure-backups/kurotv-release.keystore",
+      "secure-backups/kurotv-release.keystore.enc",
+      "secure-backups/signing-credentials.txt",
+      "secure-backups/signing-credentials.txt.enc",
+      "secure-backups/.env",
+      "secure-backups/.env.local",
+      "secure-backups/.env.enc",
+      "secure-backups/kurotv-secrets-backup-latest.tar.gz",
+      "secure-backups/kurotv-secrets-backup-latest.tar.gz.enc",
+    ]);
+
+    const cfToken = process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN;
+    const accountId = process.env.R2_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID;
+    const accessKeyId = process.env.R2_ACCESS_KEY_ID;
+    const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
+    const endpoint = process.env.R2_ENDPOINT_URL || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
+
+    function cfRequest(method, targetUrl) {
+      return new Promise((resolve, reject) => {
+        const req = https.request(targetUrl, {
+          method,
+          headers: { Authorization: `Bearer ${cfToken}`, "User-Agent": "KuroTV-R2-Backup-Migrator" },
+        }, (res) => {
+          let data = "";
+          res.on("data", (c) => data += c);
+          res.on("end", () => {
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              try { resolve(data ? JSON.parse(data) : {}); } catch { resolve({}); }
+            } else {
+              reject(new Error(`HTTP ${res.statusCode}: ${data}`));
+            }
+          });
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    }
+
+    (async () => {
+      let deleted = 0;
+      if (accessKeyId && secretAccessKey && endpoint) {
+        const { S3Client, ListObjectsV2Command, DeleteObjectCommand } = await import("@aws-sdk/client-s3");
+        const s3 = new S3Client({
+          region: "auto",
+          endpoint,
+          forcePathStyle: true,
+          credentials: { accessKeyId, secretAccessKey },
+        });
+        let continuationToken;
+        do {
+          const res = await s3.send(new ListObjectsV2Command({
+            Bucket: bucket,
+            Prefix: "secure-backups/",
+            ContinuationToken: continuationToken,
+          }));
+          for (const item of res.Contents || []) {
+            if (item.Key && LEGACY_KEYS.has(item.Key)) {
+              await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: item.Key }));
+              console.log(`  - Rimosso backup legacy dalla root: ${item.Key}`);
+              deleted++;
+            }
+          }
+          continuationToken = res.NextContinuationToken;
+        } while (continuationToken);
+      } else if (cfToken && accountId) {
+        let cursor = "";
+        while (true) {
+          const listUrl = new URL(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${encodeURIComponent(bucket)}/objects`);
+          if (cursor) listUrl.searchParams.set("cursor", cursor);
+          const res = await cfRequest("GET", listUrl);
+          for (const obj of res.result || []) {
+            if (obj.key && LEGACY_KEYS.has(obj.key)) {
+              const encodedKey = obj.key.split("/").map(encodeURIComponent).join("/");
+              const delUrl = new URL(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${encodeURIComponent(bucket)}/objects/${encodedKey}`);
+              await cfRequest("DELETE", delUrl);
+              console.log(`  - Rimosso backup legacy dalla root: ${obj.key}`);
+              deleted++;
+            }
+          }
+          const nextCursor = res.result_info && res.result_info.cursor;
+          if (!nextCursor || nextCursor === cursor) break;
+          cursor = nextCursor;
+        }
+      }
+      if (deleted > 0) {
+        console.log(`  ✓ Migrazione completata: rimossi ${deleted} file legacy da secure-backups/`);
+      }
+    })().catch((err) => {
+      console.warn(`  ! Avviso pulizia backup legacy secure-backups/: ${err.message}`);
+    });
+  ' "${R2_BACKUP_BUCKET}" || log_warn "Impossibile verificare/pulire i file legacy in secure-backups/."
 fi
 
 echo ""

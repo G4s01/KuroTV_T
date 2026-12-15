@@ -84,7 +84,7 @@ function renderProgressBar(uploaded, total, startTime) {
 async function uploadViaCloudflareApi(accountId, token, targetBucket, targetKey, targetFilePath, totalBytes, mimeType) {
   return new Promise((resolve, reject) => {
     const encodedBucket = encodeURIComponent(targetBucket);
-    // Key may contain subpaths (e.g. secure-backups/kurotv-backup.enc); encode each segment preserving '/'
+    // Key may contain subpaths (e.g. tv/secure-backups/kurotv-backup.enc); encode each segment preserving '/'
     const encodedKey = targetKey.split('/').map(encodeURIComponent).join('/');
     const targetUrl = new URL(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${encodedBucket}/objects/${encodedKey}`);
 

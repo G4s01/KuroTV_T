@@ -81,8 +81,6 @@ Miglioramenti UI
 
 ## [1.0.0] - 2026-12-15
 
-Home Loading Optimization
-
 ## [1.0.0] - 2026-10-23
 
 ### Aggiunto

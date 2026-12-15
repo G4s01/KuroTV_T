@@ -9,6 +9,7 @@
  * - GET /tv/manifest.json & /tv/<file>.apk -> R2 keys under tv/
  * - GET /mobile/manifest.json & /mobile/<file>.apk -> R2 keys under mobile/
  * - GET /manifest.json & /<file>.apk (or /download/<file>.apk) -> Legacy root aliases to tv/ with root fallback
+ * - Security guard -> Strictly rejects tv/secure-backups/, mobile/secure-backups/, secure-backups/, dotfiles, and non-APK secrets with 403 Forbidden
  */
 
 export interface Env {
@@ -138,6 +139,20 @@ function resolveRoute(pathname: string): ResolvedRoute {
     return { kind: 'health' };
   }
 
+  // Security Gate: strictly block backup prefixes (tv/secure-backups/, mobile/secure-backups/, secure-backups/),
+  // traversal attempts, dotfiles, and secret extensions before matching any route.
+  const decodedPath = safeDecode(pathname);
+  if (
+    /secure-backups/i.test(pathname) ||
+    /secure-backups/i.test(decodedPath) ||
+    pathname.includes('..') ||
+    decodedPath.includes('..') ||
+    /\/\./.test(decodedPath) ||
+    /\.(env|keystore|jks|pem|key|enc)$/i.test(decodedPath)
+  ) {
+    return { kind: 'forbidden' };
+  }
+
   if (pathname === '/tv/manifest.json') {
     return { kind: 'manifest', candidateKeys: ['tv/manifest.json'] };
   }
@@ -176,18 +191,6 @@ function resolveRoute(pathname: string): ResolvedRoute {
     return isSafeApkFilename(fileName)
       ? { kind: 'apk', fileName, candidateKeys: [`tv/${fileName}`, fileName] }
       : { kind: 'forbidden' };
-  }
-
-  const decodedPath = safeDecode(pathname);
-  if (
-    pathname.includes('secure-backups') ||
-    decodedPath.includes('secure-backups') ||
-    pathname.includes('..') ||
-    decodedPath.includes('..') ||
-    /\/\./.test(decodedPath) ||
-    /\.(env|keystore|jks|pem|key|enc)$/i.test(decodedPath)
-  ) {
-    return { kind: 'forbidden' };
   }
 
   return { kind: 'not_found' };

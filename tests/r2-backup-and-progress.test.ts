@@ -112,26 +112,27 @@ describe('Cloudflare R2 OTA Progress Bar & Secure Secrets Backup Pipeline', () =
       }
     });
 
-    it('should verify backup-secrets-r2.sh executes in --dry-run mode with encryption and reports all components', () => {
+    it('should verify backup-secrets-r2.sh executes in --dry-run mode with encryption and reports all components under tv/secure-backups/', () => {
       const output = execSync(
         `bash "${backupScriptPath}" --dry-run --passphrase "test-unit-passphrase-99" --yes`,
         { encoding: 'utf8' }
       );
-      assert.ok(output.includes('secure-backups/kurotv-release.keystore.enc'), 'Must prepare encrypted keystore');
-      assert.ok(output.includes('secure-backups/signing-credentials.txt.enc'), 'Must prepare encrypted signing credentials');
-      assert.ok(output.includes('secure-backups/.env.enc'), 'Must prepare encrypted env');
-      assert.ok(output.includes('secure-backups/kurotv-secrets-backup-latest.tar.gz.enc'), 'Must prepare encrypted bundle');
+      assert.ok(output.includes('tv/secure-backups/kurotv-release.keystore.enc'), 'Must prepare encrypted keystore under tv/secure-backups/');
+      assert.ok(output.includes('tv/secure-backups/signing-credentials.txt.enc'), 'Must prepare encrypted signing credentials under tv/secure-backups/');
+      assert.ok(output.includes('tv/secure-backups/.env.enc'), 'Must prepare encrypted env under tv/secure-backups/');
+      assert.ok(output.includes('tv/secure-backups/kurotv-secrets-backup-latest.tar.gz.enc'), 'Must prepare encrypted bundle under tv/secure-backups/');
+      assert.ok(output.includes('tv/secure-backups/HOW-TO-RESTORE.txt'), 'Must prepare plain restore guide under tv/secure-backups/');
       assert.ok(output.includes('[DRY-RUN] Verifica e cifratura locale completate con successo!'), 'Must succeed in dry run');
     });
 
-    it('should verify backup-secrets-r2.sh executes in --dry-run mode with --no-encrypt', () => {
+    it('should verify backup-secrets-r2.sh executes in --dry-run mode with --no-encrypt under tv/secure-backups/', () => {
       const output = execSync(
         `bash "${backupScriptPath}" --dry-run --no-encrypt --yes`,
         { encoding: 'utf8' }
       );
-      assert.ok(output.includes('secure-backups/kurotv-release.keystore'), 'Must prepare plain keystore');
-      assert.ok(output.includes('secure-backups/signing-credentials.txt'), 'Must prepare plain credentials');
-      assert.ok(output.includes('secure-backups/kurotv-secrets-backup-latest.tar.gz'), 'Must prepare plain bundle');
+      assert.ok(output.includes('tv/secure-backups/kurotv-release.keystore'), 'Must prepare plain keystore under tv/secure-backups/');
+      assert.ok(output.includes('tv/secure-backups/signing-credentials.txt'), 'Must prepare plain credentials under tv/secure-backups/');
+      assert.ok(output.includes('tv/secure-backups/kurotv-secrets-backup-latest.tar.gz'), 'Must prepare plain bundle under tv/secure-backups/');
       assert.ok(output.includes('[DRY-RUN] Verifica e cifratura locale completate con successo!'), 'Must succeed in dry run');
     });
   });
@@ -159,10 +160,11 @@ describe('Cloudflare R2 OTA Progress Bar & Secure Secrets Backup Pipeline', () =
         'build-release.sh must not upload obsolete universal or legacy bucket artifacts'
       );
 
-      // Must include backup prompt step
+      // Must include backup prompt step scoped to tv/secure-backups
       assert.ok(
-        scriptContent.includes('backup-secrets-r2.sh'),
-        'build-release.sh must offer the secure cloud secrets backup step'
+        scriptContent.includes('backup-secrets-r2.sh') &&
+          scriptContent.includes('tv/secure-backups'),
+        'build-release.sh must offer the secure cloud secrets backup step under tv/secure-backups'
       );
     });
   });

@@ -61,6 +61,7 @@ while [ $# -gt 0 ]; do
       echo "    R2_SECRET_ACCESS_KEY        Secret Access Key R2"
       echo "    R2_ENDPOINT_URL             Endpoint S3 R2"
       echo "    R2_BACKUP_BUCKET_NAME       Bucket R2 per backup credenziali"
+      echo "    R2_BACKUP_PREFIX            Prefisso R2 per backup segreti TV (default: tv/secure-backups)"
       echo "    BACKUP_ENCRYPTION_PASSPHRASE Passphrase AES-256 per backup"
       echo ""
       exit 0
@@ -611,10 +612,11 @@ else
 fi
 
 echo ""
-read -rp "  Creare backup cifrato di keystore, password e .env su R2? [y/N]: " BACKUP_CONFIRM || true
+read -rp "  Creare backup cifrato di keystore, password e .env su R2 (tv/secure-backups/)? [y/N]: " BACKUP_CONFIRM || true
 if [[ "${BACKUP_CONFIRM:-n}" =~ ^[Yy]$ ]]; then
   if [ -f "${ROOT_DIR}/scripts/backup-secrets-r2.sh" ]; then
-    bash "${ROOT_DIR}/scripts/backup-secrets-r2.sh"
+    BACKUP_TARGET_PREFIX="${R2_BACKUP_PREFIX:-tv/secure-backups}"
+    R2_BACKUP_PREFIX="${BACKUP_TARGET_PREFIX}" bash "${ROOT_DIR}/scripts/backup-secrets-r2.sh" --prefix "${BACKUP_TARGET_PREFIX}"
   else
     log_warn "Script backup-secrets-r2.sh non trovato."
   fi
