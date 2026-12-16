@@ -20,7 +20,7 @@ import {
   ArrowCircleUp,
   CaretRight,
 } from 'phosphor-react-native';
-import { TVScreen, TVFocusable, ScreenHeader } from '@/components';
+import { TVScreen, TVFocusable, ScreenHeader, TVMouseScrollArea } from '@/components';
 import {
   SettingsCategoryRow,
   TvPairingModal,
@@ -215,7 +215,10 @@ export const SettingsScreen: React.FC = () => {
         </View>
       ) : null}
 
+      <TVMouseScrollArea fillContainer>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         offsetFromStart={120}
         contentContainerStyle={styles.content}
       >
@@ -546,6 +549,8 @@ export const SettingsScreen: React.FC = () => {
           </SpatialNavigationView>
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
 
       {/* Modali Rapidi KuroSync da Hero Card */}
       <TvPairingModal

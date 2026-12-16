@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleProp, ViewStyle } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { Image } from 'expo-image';
@@ -9,6 +9,12 @@ import {
   DefaultFocus,
   SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
+import {
+  usePointerDevice,
+  hasExceededDragThreshold,
+  isMousePointerEvent,
+  isPrimaryMouseClick,
+} from '@/services';
 import type { Episode } from '@/types';
 import { styles } from '../player.styles';
 
@@ -45,6 +51,9 @@ export const PlayerEpisodeCard = React.memo<PlayerEpisodeCardProps>(
   }) => {
     const { theme, rt } = useUnistyles();
     void rt.themeName;
+    const { deviceType, deviceTypeRef, setDeviceType } = usePointerDevice();
+    const [isPointerHovered, setIsPointerHovered] = useState(false);
+    const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
     const content = (
       <SpatialFocusableView
@@ -55,13 +64,57 @@ export const PlayerEpisodeCard = React.memo<PlayerEpisodeCardProps>(
         onFocus={() => {
           onFocus(episode);
         }}
+        viewProps={{
+          onPointerEnter: (event: any) => {
+            if (!isMousePointerEvent(event)) return;
+            if (deviceTypeRef.current !== 'remotePointer') {
+              setDeviceType('remotePointer');
+            }
+            setIsPointerHovered(true);
+            onFocus(episode);
+          },
+          onPointerLeave: (event: any) => {
+            if (!isMousePointerEvent(event)) return;
+            setIsPointerHovered(false);
+          },
+          onPointerDown: (event: any) => {
+            if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
+              setDeviceType('remotePointer');
+            }
+            pointerDownRef.current = {
+              x: Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0),
+              y: Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0),
+            };
+          },
+          onPointerCancel: () => {
+            pointerDownRef.current = null;
+          },
+          onClick: (event: any) => {
+            const down = pointerDownRef.current;
+            pointerDownRef.current = null;
+            const endX = Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0);
+            const endY = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0);
+            if (down && hasExceededDragThreshold(down.x, down.y, endX, endY)) {
+              return;
+            }
+            if (!isPrimaryMouseClick(event)) return;
+            event?.stopPropagation?.();
+            if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
+              setDeviceType('remotePointer');
+            }
+            onFocus(episode);
+            onSelect(episode);
+          },
+        }}
       >
-        {({ isFocused }) => (
+        {({ isFocused }) => {
+          const effectiveFocused = isFocused || (isPointerHovered && deviceType === 'remotePointer');
+          return (
           <View
             style={[
               styles.drawerEpInner,
               isCurrent && styles.drawerEpInnerActive,
-              isFocused && styles.drawerEpInnerFocused,
+              effectiveFocused && styles.drawerEpInnerFocused,
             ]}
           >
             {isPlaceholder ? (
@@ -111,7 +164,8 @@ export const PlayerEpisodeCard = React.memo<PlayerEpisodeCardProps>(
               </>
             )}
           </View>
-        )}
+          );
+        }}
       </SpatialFocusableView>
     );
 

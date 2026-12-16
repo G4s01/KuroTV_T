@@ -281,28 +281,28 @@ export const HomeScreen: React.FC = () => {
                 onPlay={handleSelectAnime} onDetail={handleSelectAnime} onToggleFavorite={handleToggleFavorite}
                 onFocusSlider={handleFocusAnime} onSelectSlider={handleSelectAnime} onFocusAction={handleFocusHeroAction}
               />
-              {continueWatching.length > 0 && (
-              <ContinueWatchingRow
-                items={continueWatching} restoreFocusAnimeId={restoreCwFocusId}
-                onResume={handleResumeContinueWatching} onRemove={handleRemoveContinueWatching}
-                onFocus={handleRowFocus} onRefreshCaughtUp={handleRefreshCaughtUp} isRefreshingCaughtUp={isRefreshingCaughtUp}
-              />
-              )}
-              {homeData.all?.length > 0 && (
-              <CarouselRow title="Ultimi Episodi Usciti" items={homeData.all} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
-              )}
-              {homeData.trending?.length > 0 && (
-              <CarouselRow title="Tendenze" items={homeData.trending} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
-              )}
-              {homeData.ongoing?.length > 0 && (
-              <CarouselRow title="Anime in Corso" items={homeData.ongoing} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 1} />
-              )}
-              {homeData.upcoming?.length > 0 && (
-              <CarouselRow title={homeData.upcomingTitle || "Prossime Uscite"} items={homeData.upcoming} onSelect={handleSelectAnime} onFocus={handleRowFocus} onSeeAll={handleSeeAllUpcoming} seeAllLabel="VEDI TUTTE" deferMount={staggerLevel < 2} />
-              )}
-              {homeData.newAdded?.length > 0 && (
-              <CarouselRow title="Nuove Aggiunte" items={homeData.newAdded} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 3} />
-              )}
+          {continueWatching.length > 0 && (
+          <ContinueWatchingRow
+            items={continueWatching} restoreFocusAnimeId={restoreCwFocusId}
+            onResume={handleResumeContinueWatching} onRemove={handleRemoveContinueWatching}
+            onFocus={handleRowFocus} onRefreshCaughtUp={handleRefreshCaughtUp} isRefreshingCaughtUp={isRefreshingCaughtUp}
+          />
+          )}
+          {homeData.all?.length > 0 && (
+          <CarouselRow title="Ultimi Episodi Usciti" items={homeData.all} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
+          )}
+          {homeData.trending?.length > 0 && (
+          <CarouselRow title="Tendenze" items={homeData.trending} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
+          )}
+          {homeData.ongoing?.length > 0 && (
+          <CarouselRow title="Anime in Corso" items={homeData.ongoing} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 1} />
+          )}
+          {homeData.upcoming?.length > 0 && (
+          <CarouselRow title={homeData.upcomingTitle || "Prossime Uscite"} items={homeData.upcoming} onSelect={handleSelectAnime} onFocus={handleRowFocus} onSeeAll={handleSeeAllUpcoming} seeAllLabel="VEDI TUTTE" deferMount={staggerLevel < 2} />
+          )}
+          {homeData.newAdded?.length > 0 && (
+          <CarouselRow title="Nuove Aggiunte" items={homeData.newAdded} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 3} />
+          )}
             </SpatialNavigationView>
           </SpatialNavigationScrollView>
         )}

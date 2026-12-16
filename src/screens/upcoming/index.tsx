@@ -7,7 +7,7 @@ import {
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
 import { CalendarPlus } from 'phosphor-react-native';
-import { TVScreen, ScreenHeader, TVButton } from '@/components';
+import { TVScreen, ScreenHeader, TVButton, TVMouseScrollArea } from '@/components';
 import { useAnimeUpcomingPage } from '@/services';
 import { useDpadPrefetch } from '@/hooks';
 import type { AnimeItem } from '@/types';
@@ -63,7 +63,10 @@ export const UpcomingScreen: React.FC = () => {
 
   return (
     <TVScreen withSidebar>
+      <TVMouseScrollArea fillContainer>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         offsetFromStart={110}
         contentContainerStyle={styles.scrollContent}
       >
@@ -151,6 +154,8 @@ export const UpcomingScreen: React.FC = () => {
           </SpatialNavigationView>
         )}
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
     </TVScreen>
   );
 };

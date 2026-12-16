@@ -10,7 +10,7 @@ import {
 } from "react-tv-space-navigation";
 import { ArrowsClockwise, WarningCircle } from "phosphor-react-native";
 import { getContrastTextColor } from "@/theme";
-import { TVScreen, TVButton } from "@/components";
+import { TVScreen, TVButton, TVMouseScrollArea } from "@/components";
 import { scheduleQueryOptions } from "@/services/queries";
 import { useDpadPrefetch } from "@/hooks";
 import type { AnimeItem, ScheduleHero, ScheduleItem } from "@/types";
@@ -178,7 +178,10 @@ export const ScheduleScreen: React.FC = () => {
           />
 
           {/* Scrollable Hero + Timeline List */}
+          <TVMouseScrollArea style={styles.listScrollView}>
+            {(scrollRef) => (
           <SpatialNavigationScrollView
+            ref={scrollRef as any}
             offsetFromStart={110}
             style={styles.listScrollView}
             contentContainerStyle={styles.listScrollContent}
@@ -205,6 +208,8 @@ export const ScheduleScreen: React.FC = () => {
               />
             </SpatialNavigationView>
           </SpatialNavigationScrollView>
+            )}
+          </TVMouseScrollArea>
         </View>
       )}
     </TVScreen>

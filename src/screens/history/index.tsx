@@ -8,7 +8,7 @@ import {
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
 import { Image } from 'expo-image';
-import { TVScreen, TVFocusable, ScreenHeader, TVConfirmModal, TVEmptyState } from '@/components';
+import { TVScreen, TVFocusable, ScreenHeader, TVConfirmModal, TVEmptyState, TVMouseScrollArea } from '@/components';
 import { AppStorage, WatchHistoryItem } from '@/services';
 import { formatWatchDateTime } from './helpers';
 
@@ -73,7 +73,10 @@ export const HistoryScreen: React.FC = () => {
       withSidebar
       onBack={historyToRemove ? () => setHistoryToRemove(null) : undefined}
     >
+      <TVMouseScrollArea fillContainer>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         offsetFromStart={110}
         contentContainerStyle={styles.container}
       >
@@ -179,6 +182,8 @@ export const HistoryScreen: React.FC = () => {
           </SpatialNavigationView>
         )}
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
 
       {historyToRemove && (
         <TVConfirmModal

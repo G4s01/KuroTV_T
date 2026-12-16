@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useCallback } from 'react';
 import { View, Text } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -18,6 +18,7 @@ import {
 } from 'phosphor-react-native';
 import { SpatialNavigationView } from 'react-tv-space-navigation';
 import { TVFocusable } from '@/components';
+import { isMousePointerEvent, isPrimaryMouseClick } from '@/services';
 import type { AniSkipResult, Episode } from '@/types';
 import {
   formatTime,
@@ -55,6 +56,8 @@ export interface PlayerOSDControlsProps {
   onFastForward?: () => void;
   onOpenQuickControls?: () => void;
   onRestart?: () => void;
+  onSeekToTime?: (seconds: number) => void;
+  onUserPointerActivity?: () => void;
 }
 
 export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
@@ -85,9 +88,30 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
   onFastForward,
   onOpenQuickControls,
   onRestart,
+  onSeekToTime,
+  onUserPointerActivity,
 }) => {
   const { theme, rt } = useUnistyles();
   void rt.themeName;
+  const timelineWidthRef = useRef(0);
+  const isDraggingTimelineRef = useRef(false);
+  const lastDragSeekAtRef = useRef(0);
+
+  const seekFromPointerEvent = useCallback(
+    (event: any, throttle: boolean) => {
+      if (!onSeekToTime || duration <= 0 || timelineWidthRef.current <= 0) return;
+      if (throttle) {
+        const now = Date.now();
+        if (now - lastDragSeekAtRef.current < 60) return;
+        lastDragSeekAtRef.current = now;
+      }
+      const locationX = Number(event?.nativeEvent?.locationX);
+      if (!Number.isFinite(locationX)) return;
+      const ratio = Math.max(0, Math.min(1, locationX / timelineWidthRef.current));
+      onSeekToTime(ratio * duration);
+    },
+    [duration, onSeekToTime],
+  );
 
   const topGradientColors = React.useMemo<[string, string, string]>(
     () => [theme.colors.scrimEnd, theme.colors.scrimStart, 'transparent'],
@@ -213,7 +237,15 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
 
       {/* On-Screen Display (OSD Controls & Header & Timeline) */}
       {visible && (
-        <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
+        <View
+          style={StyleSheet.absoluteFillObject}
+          pointerEvents="box-none"
+          onPointerMoveCapture={(event: any) => {
+            if (isMousePointerEvent(event)) {
+              onUserPointerActivity?.();
+            }
+          }}
+        >
           {/* Top Gradient Header */}
           <LinearGradient
             colors={topGradientColors}
@@ -245,50 +277,91 @@ export const PlayerOSDControls: React.FC<PlayerOSDControlsProps> = ({
             {/* Timeline Progress Bar */}
             <View style={styles.timelineRow}>
               <Text style={styles.timeLabel}>{formatTime(displayTime)}</Text>
-              {chapters.length > 1 ? (
-                <View style={styles.trackChaptersRow}>
-                  {chapters.map((ch) => {
-                    const chLen = ch.endTime - ch.startTime;
-                    let fillPercent = 0;
-                    if (chLen > 0) {
-                      if (displayTime >= ch.endTime) {
-                        fillPercent = 100;
-                      } else if (displayTime > ch.startTime) {
-                        fillPercent = Math.min(
-                          100,
-                          Math.max(0, ((displayTime - ch.startTime) / chLen) * 100),
-                        );
+              <View
+                style={styles.timelineTrackHitArea}
+                onLayout={(event) => {
+                  timelineWidthRef.current = event.nativeEvent.layout.width;
+                }}
+                onStartShouldSetResponder={() => Boolean(onSeekToTime && duration > 0)}
+                onResponderTerminate={() => {
+                  isDraggingTimelineRef.current = false;
+                }}
+                onPointerDown={(event: any) => {
+                  if (!isPrimaryMouseClick(event) || !onSeekToTime || duration <= 0) return;
+                  event?.stopPropagation?.();
+                  isDraggingTimelineRef.current = true;
+                  onUserPointerActivity?.();
+                  seekFromPointerEvent(event, false);
+                }}
+                onPointerMove={(event: any) => {
+                  if (isMousePointerEvent(event)) {
+                    onUserPointerActivity?.();
+                  }
+                  if (!isDraggingTimelineRef.current) return;
+                  seekFromPointerEvent(event, true);
+                }}
+                onPointerUp={(event: any) => {
+                  if (!isDraggingTimelineRef.current) return;
+                  isDraggingTimelineRef.current = false;
+                  event?.stopPropagation?.();
+                  seekFromPointerEvent(event, false);
+                }}
+                onPointerCancel={() => {
+                  isDraggingTimelineRef.current = false;
+                }}
+                onClick={(event: any) => {
+                  isDraggingTimelineRef.current = false;
+                  if (!isPrimaryMouseClick(event) || !onSeekToTime || duration <= 0) return;
+                  event?.stopPropagation?.();
+                  onUserPointerActivity?.();
+                  seekFromPointerEvent(event, false);
+                }}
+              >
+                {chapters.length > 1 ? (
+                  <View pointerEvents="none" style={styles.trackChaptersRow}>
+                    {chapters.map((ch) => {
+                      const chLen = ch.endTime - ch.startTime;
+                      let fillPercent = 0;
+                      if (chLen > 0) {
+                        if (displayTime >= ch.endTime) {
+                          fillPercent = 100;
+                        } else if (displayTime > ch.startTime) {
+                          fillPercent = Math.min(
+                            100,
+                            Math.max(0, ((displayTime - ch.startTime) / chLen) * 100),
+                          );
+                        }
                       }
-                    }
-                    return (
-                      <View
-                        key={ch.id}
-                        style={[
-                          styles.chapterSegment,
-                          {
-                            flex: ch.flex,
-                            backgroundColor: ch.unplayedColor,
-                          },
-                        ]}
-                      >
+                      return (
                         <View
+                          key={ch.id}
                           style={[
-                            styles.chapterSegmentFill,
+                            styles.chapterSegment,
                             {
-                              width: `${fillPercent}%`,
-                              backgroundColor: ch.playedColor,
+                              flex: ch.flex,
+                              backgroundColor: ch.unplayedColor,
                             },
                           ]}
-                        />
-                      </View>
-                    );
-                  })}
-                </View>
-              ) : (
-                <View style={styles.trackBackground}>
-                  <View style={[styles.trackFilled, { width: `${progressPercent}%` }]} />
-                </View>
-              )}
+                        >
+                          <View
+                            style={[
+                              styles.chapterSegmentFill,
+                              {
+                                width: `${fillPercent}%`,
+                                backgroundColor: ch.playedColor,
+                              },
+                            ]}
+                          />
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View pointerEvents="none" style={styles.trackBackground}>
+                    <View style={[styles.trackFilled, { width: `${progressPercent}%` }]} />
+                  </View>
+                )}
+              </View>
               <Text style={styles.timeLabel}>
                 {formatTime(duration)} {displayRemaining > 0 ? `(-${formatTime(displayRemaining)})` : ''}
               </Text>

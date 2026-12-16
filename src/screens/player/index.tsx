@@ -49,6 +49,10 @@ import {
   subscribeMediaSessionAudioDuck,
   HARDWARE_KEYBOARD_EVENT,
   normalizeHardwareKeyName,
+  usePointerDevice,
+  hasExceededDragThreshold,
+  isMousePointerEvent,
+  isPrimaryMouseClick,
   type HardwareKeyboardEventPayload,
   type MediaSessionActionEvent,
   type AniSkipSettings,
@@ -228,8 +232,11 @@ export const PlayerScreen: React.FC = () => {
   const scrubUiAdvancedSV = useSharedValue(false);
 
   // Refs
+  const { deviceTypeRef, setDeviceType } = usePointerDevice();
   const videoRef = useRef<VideoRef>(null);
   const osdTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const videoPointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const lastPointerMoveAtRef = useRef<number>(0);
   const prewarmTimerRef = useRef<NodeJS.Timeout | null>(null);
   const seekAccumulatorRef = useRef<number>(0);
   const seekCommitTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -1519,6 +1526,60 @@ export const PlayerScreen: React.FC = () => {
     },
     [mediaSessionController, setManualReloadVisible],
   );
+
+  // Direct Seek Handler (timeline mouse click / drag)
+  const handleDirectSeekToTime = useCallback(
+    (targetSeconds: number) => {
+      const dur = durationRef.current;
+      if (!Number.isFinite(targetSeconds) || dur <= 0) return;
+      const clamped = Math.max(0, Math.min(dur, targetSeconds));
+      resumeSeekGuardRef.current = null;
+      videoRef.current?.seek(clamped);
+      setCurrentTime(clamped);
+      currentTimeRef.current = clamped;
+      lastAdvanceTimeRef.current = clamped;
+      lastAdvanceTimestampRef.current = Date.now();
+      softKickAttemptedRef.current = false;
+      setManualReloadVisible(false);
+      resetSkipFlagsForTargetTime(clamped);
+      setOsdVisible(true);
+      resetOsdTimer();
+      mediaSessionController.syncPlaybackState(
+        {
+          state: resolveMediaSessionPlaybackStatus({
+            hasError: hasErrorRef.current,
+            hasEnded: hasEndedRef.current,
+            paused: pausedRef.current,
+            isScrubbing: isScrubbingRef.current,
+            isBuffering: isBufferingRef.current,
+            isResolvingVideo: isResolvingVideoRef.current,
+          }),
+          positionMs: Math.round(clamped * 1000),
+          bufferedPositionMs: Math.round(Math.max(clamped, bufferedTimeRef.current) * 1000),
+          playbackSpeed: playbackRateRef.current,
+          canSkipNext: Boolean(nextEpisodeRef.current),
+          canSkipPrevious: Boolean(prevEpisodeRef.current),
+        },
+        { force: true },
+      );
+    },
+    [mediaSessionController, resetOsdTimer, resetSkipFlagsForTargetTime, setManualReloadVisible],
+  );
+
+  const handleUserPointerActivity = useCallback(() => {
+    if (hasErrorRef.current || activeOverlayRef.current !== 'none' || isScrubbingRef.current) {
+      return;
+    }
+    const now = Date.now();
+    if (osdVisibleRef.current && now - lastPointerMoveAtRef.current < 150) {
+      return;
+    }
+    lastPointerMoveAtRef.current = now;
+    if (!osdVisibleRef.current) {
+      setOsdVisible(true);
+    }
+    resetOsdTimer();
+  }, [resetOsdTimer]);
 
   // Restart Episode Handler (restarts currently playing episode from 0:00)
   const handleRestartEpisode = useCallback(() => {
@@ -3514,6 +3575,49 @@ export const PlayerScreen: React.FC = () => {
         />
       ) : null}
 
+      {/* 1b. Free Video Surface Mouse Controls (Hover shows OSD; Primary click toggles Play/Pause) */}
+      <View
+        style={StyleSheet.absoluteFillObject}
+        onPointerMove={(event: any) => {
+          if (!isMousePointerEvent(event)) return;
+          if (deviceTypeRef.current !== 'remotePointer') {
+            setDeviceType('remotePointer');
+          }
+          handleUserPointerActivity();
+        }}
+        onPointerDown={(event: any) => {
+          if (!isMousePointerEvent(event)) return;
+          if (deviceTypeRef.current !== 'remotePointer') {
+            setDeviceType('remotePointer');
+          }
+          videoPointerDownRef.current = {
+            x: Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0),
+            y: Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0),
+          };
+        }}
+        onPointerCancel={() => {
+          videoPointerDownRef.current = null;
+        }}
+        onClick={(event: any) => {
+          const down = videoPointerDownRef.current;
+          videoPointerDownRef.current = null;
+          const endX = Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0);
+          const endY = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0);
+          if (down && hasExceededDragThreshold(down.x, down.y, endX, endY)) {
+            return;
+          }
+          if (!isPrimaryMouseClick(event)) return;
+          if (hasErrorRef.current || activeOverlayRef.current !== 'none' || isScrubbingRef.current) {
+            return;
+          }
+          event?.stopPropagation?.();
+          togglePaused();
+          triggerPlayPauseAnimation();
+          setOsdVisible(true);
+          resetOsdTimer();
+        }}
+      />
+
       {/* 2. Buffering / Loading Indicator */}
       {(isDetailBlocking || isResolvingVideo || ((isBuffering || showManualReload) && !paused)) && !hasError && (
         <View
@@ -3584,6 +3688,8 @@ export const PlayerScreen: React.FC = () => {
         }}
         onSwitchEpisode={handleSwitchEpisode}
         onRestart={handleRestartEpisode}
+        onSeekToTime={handleDirectSeekToTime}
+        onUserPointerActivity={handleUserPointerActivity}
         onOpenEpisodesDrawer={() => {
           setActiveOverlay('episodesDrawer');
           if (osdTimerRef.current) clearTimeout(osdTimerRef.current);

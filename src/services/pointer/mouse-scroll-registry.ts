@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useId, useRef, type RefObject } from 'react';
-import type { View } from 'react-native';
 import {
   clampScrollTarget,
   computeWheelDeltaPx,
   selectTargetScrollContainer,
   type MouseScrollEventPayload,
 } from './pointer-helpers';
+
+export interface MeasurableViewportHandle {
+  measureInWindow?: (
+    callback: (x: number, y: number, width: number, height: number) => void,
+  ) => void;
+}
 
 export interface ScrollableNodeHandle {
   scrollTo?: (options: { x?: number; y?: number; animated?: boolean }) => void;
@@ -23,6 +28,7 @@ interface RegisteredMouseScrollEntry {
 }
 
 const registryMap = new Map<string, RegisteredMouseScrollEntry>();
+const registeredNodes = new Map<string, ScrollableNodeHandle>();
 const hoveredStack: string[] = [];
 
 function addHovered(id: string): void {
@@ -64,8 +70,8 @@ export function dispatchMouseScroll(payload: MouseScrollEventPayload): boolean {
 
 export interface UseMouseWheelScrollOptions {
   horizontal?: boolean;
-  scrollViewRef: RefObject<ScrollableNodeHandle | null>;
-  viewportRef: RefObject<View | null>;
+  scrollViewRef?: RefObject<ScrollableNodeHandle | null>;
+  viewportRef: RefObject<MeasurableViewportHandle | null>;
   enabled?: boolean;
 }
 
@@ -101,14 +107,14 @@ export function useMouseWheelScroll({
       updatedAt: Date.now(),
       maxScroll,
     };
-    const scrollNode = scrollViewRef.current;
+    const scrollNode = scrollViewRef?.current ?? registeredNodes.get(id) ?? null;
     if (!scrollNode?.scrollTo) return;
     if (horizontalRef.current) {
       scrollNode.scrollTo({ x: clamped, animated: true });
     } else {
       scrollNode.scrollTo({ y: clamped, animated: true });
     }
-  }, [scrollViewRef]);
+  }, [id, scrollViewRef]);
 
   const scrollByDelta = useCallback(
     (deltaPx: number) => {
@@ -124,7 +130,7 @@ export function useMouseWheelScroll({
       const viewportNode = viewportRef.current as unknown as {
         measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
       } | null;
-      const scrollNode = scrollViewRef.current;
+      const scrollNode = scrollViewRef?.current ?? registeredNodes.get(id) ?? null;
       const contentNode = (scrollNode?.getInnerViewNode?.() ?? scrollNode) as {
         measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
       } | null;
@@ -154,7 +160,7 @@ export function useMouseWheelScroll({
 
       applyScrollTarget(pending.target + deltaPx, pending.maxScroll);
     },
-    [applyScrollTarget, scrollViewRef, viewportRef],
+    [applyScrollTarget, id, scrollViewRef, viewportRef],
   );
 
   useEffect(() => {
@@ -166,9 +172,21 @@ export function useMouseWheelScroll({
     });
     return () => {
       registryMap.delete(id);
+      registeredNodes.delete(id);
       removeHovered(id);
     };
   }, [id, horizontal, enabled, scrollByDelta]);
+
+  const registerScrollNode = useCallback(
+    (node: ScrollableNodeHandle | null) => {
+      if (node) {
+        registeredNodes.set(id, node);
+      } else {
+        registeredNodes.delete(id);
+      }
+    },
+    [id],
+  );
 
   const onPointerEnter = useCallback(() => {
     if (!enabledRef.current) return;
@@ -204,6 +222,7 @@ export function useMouseWheelScroll({
   return {
     onPointerEnter,
     onPointerLeave,
+    registerScrollNode,
     scrollByDelta,
     scrollPage,
   };

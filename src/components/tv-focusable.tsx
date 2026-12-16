@@ -1,14 +1,14 @@
-import React, { useRef, useEffect, useImperativeHandle } from 'react';
+import React, { useRef, useEffect, useImperativeHandle, useState } from 'react';
 import { StyleProp, ViewStyle, StyleSheet as RNStyleSheet } from 'react-native';
 import {
   SpatialNavigationFocusableView,
   DefaultFocus,
   SpatialNavigationNodeRef,
-  useSpatialNavigationDeviceType,
 } from 'react-tv-space-navigation';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import {
+  usePointerDevice,
   isTextInputFocused,
   blurCurrentlyFocusedTextInput,
   extractPointerButton,
@@ -47,7 +47,8 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
   children,
 }) => {
   const nodeRef = useRef<SpatialNavigationNodeRef | null>(null);
-  const { deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
+  const { deviceType, deviceTypeRef, setDeviceType } = usePointerDevice();
+  const [isPointerHovered, setIsPointerHovered] = useState(false);
   const pointerDownRef = useRef<{ x: number; y: number; button: number } | null>(null);
 
   useImperativeHandle(
@@ -110,8 +111,15 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
           if (deviceTypeRef.current !== 'remotePointer') {
             setDeviceType('remotePointer');
           }
-          if (isTextInputFocused()) return;
-          nodeRef.current?.focus();
+          setIsPointerHovered(true);
+          if (!isTextInputFocused()) {
+            onFocus?.();
+          }
+        },
+        onPointerLeave: (event: any) => {
+          if (!isMousePointerEvent(event)) return;
+          setIsPointerHovered(false);
+          onBlur?.();
         },
         onPointerDown: (event: any) => {
           if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
@@ -158,17 +166,20 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
         accessibilityLabel,
       }}
     >
-      {({ isFocused }: { isFocused: boolean }) => (
-        <FocusableContent
-          isFocused={isFocused}
-          focusScale={focusScale}
-          style={style}
-          focusedStyle={focusedStyle}
-          accessibilityLabel={accessibilityLabel}
-        >
-          {typeof children === 'function' ? children({ isFocused }) : children}
-        </FocusableContent>
-      )}
+      {({ isFocused }: { isFocused: boolean }) => {
+        const effectiveFocused = isFocused || (isPointerHovered && deviceType === 'remotePointer');
+        return (
+          <FocusableContent
+            isFocused={effectiveFocused}
+            focusScale={focusScale}
+            style={style}
+            focusedStyle={focusedStyle}
+            accessibilityLabel={accessibilityLabel}
+          >
+            {typeof children === 'function' ? children({ isFocused: effectiveFocused }) : children}
+          </FocusableContent>
+        );
+      }}
     </SpatialNavigationFocusableView>
   );
 

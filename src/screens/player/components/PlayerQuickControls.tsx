@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gauge, CaretDown } from 'phosphor-react-native';
@@ -19,6 +19,7 @@ export const playbackRates = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
 export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
   visible,
   playbackRate = 1.0,
+  onClose,
   onSelectPlaybackRate,
 }) => {
   const { theme, rt } = useUnistyles();
@@ -43,10 +44,15 @@ export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
           </View>
 
           {/* Indicatore visivo per far capire chiaramente che premendo GIÙ si richiude l'overlay */}
-          <View style={styles.quickCloseHint}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Chiudi controlli rapidi"
+            onPress={onClose}
+            style={styles.quickCloseHint}
+          >
             <CaretDown size={14} weight="bold" color={theme.colors.primary} />
             <Text style={styles.quickCloseHintText}>PREMI GIÙ PER CHIUDERE</Text>
-          </View>
+          </Pressable>
         </View>
 
         <View style={styles.quickControlsBody}>
@@ -92,6 +98,11 @@ export const PlayerQuickControls: React.FC<PlayerQuickControlsProps> = ({
           </SpatialNavigationView>
         </View>
       </LinearGradient>
+      <Pressable
+        accessibilityLabel="Chiudi controlli rapidi"
+        onPress={onClose}
+        style={styles.overlayDismissArea}
+      />
     </View>
   );
 };

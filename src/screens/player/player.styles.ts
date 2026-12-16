@@ -218,8 +218,13 @@ export const styles = StyleSheet.create((theme) => ({
     textAlign: 'center',
     textTransform: 'uppercase',
   },
-  trackBackground: {
+  timelineTrackHitArea: {
     flex: 1,
+    height: 22,
+    justifyContent: 'center',
+  },
+  trackBackground: {
+    width: '100%',
     height: 5,
     borderRadius: 3,
     backgroundColor: theme.colors.surfaceSubtle,
@@ -230,7 +235,7 @@ export const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.primary,
   },
   trackChaptersRow: {
-    flex: 1,
+    width: '100%',
     height: 5,
     flexDirection: 'row',
     alignItems: 'center',
@@ -494,6 +499,9 @@ export const styles = StyleSheet.create((theme) => ({
     justifyContent: 'flex-end',
     backgroundColor: theme.colors.scrimStart,
     zIndex: 50,
+  },
+  overlayDismissArea: {
+    flex: 1,
   },
   drawerInner: {
     minHeight: 315,

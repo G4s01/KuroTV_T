@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useUnistyles } from 'react-native-unistyles';
 import { SpatialNavigationScrollView } from 'react-tv-space-navigation';
 import { CheckCircle } from 'phosphor-react-native';
-import { TVScreen } from '@/components';
+import { TVScreen, TVMouseScrollArea } from '@/components';
 import { SettingsHeader } from './SettingsHeader';
 import { styles } from '../settings.styles';
 
@@ -86,12 +86,17 @@ export const SettingsSubPageShell: React.FC<SettingsSubPageShellProps> = ({
         rightAction={rightAction}
       />
 
-      <SpatialNavigationScrollView
-        offsetFromStart={120}
-        contentContainerStyle={styles.subPageScrollContent}
-      >
-        {children}
-      </SpatialNavigationScrollView>
+      <TVMouseScrollArea fillContainer>
+        {(scrollRef) => (
+          <SpatialNavigationScrollView
+            ref={scrollRef as any}
+            offsetFromStart={120}
+            contentContainerStyle={styles.subPageScrollContent}
+          >
+            {children}
+          </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
     </TVScreen>
   );
 };

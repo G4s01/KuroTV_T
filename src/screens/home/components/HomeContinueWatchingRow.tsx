@@ -86,8 +86,8 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
         <TVMouseScrollArea horizontal showHoverArrows style={styles.continueScrollView}>
           {(scrollRef) => (
         <SpatialNavigationScrollView
-          ref={scrollRef as any}
           horizontal
+          ref={scrollRef as any}
           key={listKey}
           offsetFromStart={20}
           style={styles.continueScrollView}

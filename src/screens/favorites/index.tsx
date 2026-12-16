@@ -7,7 +7,7 @@ import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
-import { TVScreen, AnimeCard, ScreenHeader, TVConfirmModal, TVEmptyState } from '@/components';
+import { TVScreen, AnimeCard, ScreenHeader, TVConfirmModal, TVEmptyState, TVMouseScrollArea } from '@/components';
 import { AppStorage } from '@/services';
 import { AnimeItem } from '@/types';
 
@@ -94,7 +94,10 @@ export const FavoritesScreen: React.FC = () => {
       withSidebar
       onBack={favoriteToRemove ? () => setFavoriteToRemove(null) : undefined}
     >
+      <TVMouseScrollArea fillContainer>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         offsetFromStart={110}
         contentContainerStyle={styles.container}
       >
@@ -151,6 +154,8 @@ export const FavoritesScreen: React.FC = () => {
           </SpatialNavigationView>
         )}
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
 
       {favoriteToRemove && (
         <TVConfirmModal

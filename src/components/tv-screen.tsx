@@ -13,12 +13,12 @@ import {
   SpatialNavigationRoot,
   SpatialNavigationView,
   useLockSpatialNavigation,
-  useSpatialNavigationDeviceType,
 } from "react-tv-space-navigation";
 import { useIsFocused, usePathname, useRouter } from "expo-router";
 
 import {
   SyncManager,
+  usePointerDevice,
   HARDWARE_KEYBOARD_EVENT,
   MOUSE_BUTTON_EVENT,
   isMousePointerEvent,
@@ -79,7 +79,7 @@ export const TVScreen: React.FC<TVScreenProps> = ({
   const activeProfileModalRef = useRef(activeProfileModal);
   const handleBackRef = useRef<() => boolean>(() => false);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
+  const { deviceTypeRef, setDeviceType } = usePointerDevice();
 
   useEffect(() => {
     showExitModalRef.current = showExitModal;

@@ -288,54 +288,45 @@ export const SearchScreen: React.FC = () => {
               />
             </SpatialNavigationView>
           ) : (
-            <TVMouseScrollArea style={styles.resultsScrollView}>
-              {(scrollRef) => (
-            <SpatialNavigationScrollView ref={scrollRef as any} offsetFromStart={90} style={styles.resultsScrollView} contentContainerStyle={styles.resultsScrollContent}>
-              <SpatialNavigationView
-                direction="vertical"
-                key={`search-scroll-content-${isSearchActive ? `results-p${page}` : `idle-${localCompletions.length > 0 ? 'auto' : 'noauto'}`}-${voice.voiceAlternatives.length > 0 ? 'alts' : 'noalts'}-${isInitialLoading ? 'loading' : isError && items.length === 0 ? 'error' : 'empty'}`}
-              >
-                <SearchVoiceAlternatives alternatives={voice.voiceAlternatives} onSelectAlternative={handleSelectAlternative} onFocusResultsPanel={handleFocusResultsPanel} />
-
-                {!isSearchActive && (
-                  <>
-                    <SearchSuggestions query={query} completions={localCompletions} onSelectSuggestion={handleRunSuggestion} onFocusResultsPanel={handleFocusResultsPanel} />
-                    <SearchHistoryChips
-                      activeConfirmModal={isSearchActive ? null : historyConfirmModal}
-                      onChangeConfirmModal={setHistoryConfirmModal}
-                      onFocusResultsPanel={handleFocusResultsPanel}
-                      onSelectHistory={handleRunSuggestion}
+            <TVMouseScrollArea style={styles.resultsScrollView}>{(scrollRef) => (
+              <SpatialNavigationScrollView ref={scrollRef as any} offsetFromStart={90} style={styles.resultsScrollView} contentContainerStyle={styles.resultsScrollContent}>
+                <SpatialNavigationView direction="vertical" key={`search-scroll-content-${isSearchActive ? `results-p${page}` : `idle-${localCompletions.length > 0 ? 'auto' : 'noauto'}`}-${voice.voiceAlternatives.length > 0 ? 'alts' : 'noalts'}-${isInitialLoading ? 'loading' : isError && items.length === 0 ? 'error' : 'empty'}`}>
+                  <SearchVoiceAlternatives alternatives={voice.voiceAlternatives} onSelectAlternative={handleSelectAlternative} onFocusResultsPanel={handleFocusResultsPanel} />
+                  {!isSearchActive && (
+                    <>
+                      <SearchSuggestions query={query} completions={localCompletions} onSelectSuggestion={handleRunSuggestion} onFocusResultsPanel={handleFocusResultsPanel} />
+                      <SearchHistoryChips
+                        activeConfirmModal={isSearchActive ? null : historyConfirmModal}
+                        onChangeConfirmModal={setHistoryConfirmModal}
+                        onFocusResultsPanel={handleFocusResultsPanel}
+                        onSelectHistory={handleRunSuggestion}
+                      />
+                    </>
+                  )}
+                  {isInitialLoading && <SearchResultsSkeleton rowsCount={2} />}
+                  {isSearchActive && !isInitialLoading && isError && items.length === 0 && (
+                    <TVEmptyState
+                      icon={<WarningCircle size={56} color={theme.colors.error} weight="duotone" />}
+                      title="Errore durante la ricerca"
+                      subtitle={`Impossibile completare la ricerca per "${activeSearchQuery}". Verifica la connessione o cambia mirror.`}
+                      actionLabel="RIPROVA"
+                      autoFocusAction={false}
+                      onAction={() => void refetch()}
                     />
-                  </>
-                )}
-
-                {isInitialLoading && <SearchResultsSkeleton rowsCount={2} />}
-
-                {isSearchActive && !isInitialLoading && isError && items.length === 0 && (
-                  <TVEmptyState
-                    icon={<WarningCircle size={56} color={theme.colors.error} weight="duotone" />}
-                    title="Errore durante la ricerca"
-                    subtitle={`Impossibile completare la ricerca per "${activeSearchQuery}". Verifica la connessione o cambia mirror.`}
-                    actionLabel="RIPROVA"
-                    autoFocusAction={false}
-                    onAction={() => void refetch()}
-                  />
-                )}
-
-                {isSearchActive && !isInitialLoading && !isError && items.length === 0 && (
-                  <TVEmptyState
-                    icon={<MagnifyingGlass size={56} color={theme.colors.border} weight="duotone" />}
-                    title="Nessun risultato trovato"
-                    subtitle={`Non abbiamo trovato nessun anime corrispondente a "${activeSearchQuery}". Prova a verificare l'ortografia o cerca un altro titolo.`}
-                    actionLabel="CANCELLA RICERCA"
-                    autoFocusAction={false}
-                    onAction={handleClear}
-                  />
-                )}
-              </SpatialNavigationView>
-            </SpatialNavigationScrollView>
-              )}
-            </TVMouseScrollArea>
+                  )}
+                  {isSearchActive && !isInitialLoading && !isError && items.length === 0 && (
+                    <TVEmptyState
+                      icon={<MagnifyingGlass size={56} color={theme.colors.border} weight="duotone" />}
+                      title="Nessun risultato trovato"
+                      subtitle={`Non abbiamo trovato nessun anime corrispondente a "${activeSearchQuery}". Prova a verificare l'ortografia o cerca un altro titolo.`}
+                      actionLabel="CANCELLA RICERCA"
+                      autoFocusAction={false}
+                      onAction={handleClear}
+                    />
+                  )}
+                </SpatialNavigationView>
+              </SpatialNavigationScrollView>
+            )}</TVMouseScrollArea>
           )}
         </SpatialNavigationView>
       </SpatialNavigationView>

@@ -6,7 +6,7 @@ import {
   SpatialNavigationView,
 } from "react-tv-space-navigation";
 import { getContrastTextColor } from "@/theme";
-import { TVFocusable } from "@/components";
+import { TVFocusable, TVMouseScrollArea } from "@/components";
 import type { ScheduleDay } from "@/types";
 import { scheduleStyles as styles } from "../schedule.styles";
 
@@ -34,7 +34,10 @@ export const ScheduleDaysStrip: React.FC<ScheduleDaysStripProps> = ({
   return (
     <View style={styles.daySelectorOuter}>
       <View style={styles.daySelectorCentered}>
+        <TVMouseScrollArea horizontal showHoverArrows style={styles.daySelectorScrollView}>
+          {(scrollRef) => (
         <SpatialNavigationScrollView
+          ref={scrollRef as any}
           horizontal
           style={styles.daySelectorScrollView}
         >
@@ -101,6 +104,8 @@ export const ScheduleDaysStrip: React.FC<ScheduleDaysStripProps> = ({
             })}
           </SpatialNavigationView>
         </SpatialNavigationScrollView>
+          )}
+        </TVMouseScrollArea>
       </View>
     </View>
   );

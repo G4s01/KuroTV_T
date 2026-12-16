@@ -8,6 +8,7 @@ import {
 import { User } from "phosphor-react-native";
 import { TVFocusable } from "@/components/tv-focusable";
 import { TVBadge } from "@/components/tv-badge";
+import { TVMouseScrollArea } from "@/components/tv-mouse-scroll-area";
 import type { ProfileItem } from "@/services";
 import { styles } from "../settings.styles";
 
@@ -34,7 +35,10 @@ export const KuroSyncProfileStrip: React.FC<KuroSyncProfileStripProps> = ({
     : false;
 
   return (
+    <TVMouseScrollArea horizontal showHoverArrows style={styles.kuroSyncProfileStripScroll}>
+      {(scrollRef) => (
     <SpatialNavigationScrollView
+      ref={scrollRef as any}
       horizontal
       offsetFromStart={24}
       style={styles.kuroSyncProfileStripScroll}
@@ -106,5 +110,7 @@ export const KuroSyncProfileStrip: React.FC<KuroSyncProfileStripProps> = ({
         })}
       </SpatialNavigationView>
     </SpatialNavigationScrollView>
+      )}
+    </TVMouseScrollArea>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -20,7 +20,7 @@ import {
   SpatialNavigationView,
   SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
-import { TVBadge } from '@/components';
+import { TVBadge, TVMouseScrollArea } from '@/components';
 import type { Episode, EpisodeMetadata } from '@/types';
 import { styles } from '../player.styles';
 import { PlayerEpisodeCard } from './PlayerEpisodeCard';
@@ -237,6 +237,11 @@ export const PlayerEpisodesDrawer = React.memo<PlayerEpisodesDrawerProps>(({
       style={[styles.drawerOverlay, animatedOverlayStyle]}
       pointerEvents={visible ? 'auto' : 'none'}
     >
+      <Pressable
+        accessibilityLabel="Chiudi lista episodi"
+        onPress={onClose}
+        style={styles.overlayDismissArea}
+      />
       <SpatialNavigationRoot isActive={visible}>
         <AnimatedLinearGradient
           colors={[
@@ -265,7 +270,12 @@ export const PlayerEpisodesDrawer = React.memo<PlayerEpisodesDrawerProps>(({
                 </Text>
               </View>
 
-              <View style={styles.drawerCloseIconBtn}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Nascondi lista episodi"
+                onPress={onClose}
+                style={styles.drawerCloseIconBtn}
+              >
                 <View style={styles.iconButtonInner}>
                   <ArrowUp
                     size={16}
@@ -273,7 +283,7 @@ export const PlayerEpisodesDrawer = React.memo<PlayerEpisodesDrawerProps>(({
                     weight="bold"
                   />
                 </View>
-              </View>
+              </Pressable>
             </View>
 
             {/* Focused Episode Description & Preview Showcase Section */}
@@ -345,8 +355,10 @@ export const PlayerEpisodesDrawer = React.memo<PlayerEpisodesDrawerProps>(({
               </View>
             )}
 
-            <View style={{ flex: 1 }}>
+            <TVMouseScrollArea horizontal showHoverArrows fillContainer>
+              {(scrollRef) => (
               <SpatialNavigationScrollView
+                ref={scrollRef as any}
                 horizontal
                 offsetFromStart={30}
                 scrollDuration={scrollDuration}
@@ -357,7 +369,8 @@ export const PlayerEpisodesDrawer = React.memo<PlayerEpisodesDrawerProps>(({
                   {renderedEpisodeCards}
                 </SpatialNavigationView>
               </SpatialNavigationScrollView>
-            </View>
+              )}
+            </TVMouseScrollArea>
           </SpatialNavigationView>
         </AnimatedLinearGradient>
       </SpatialNavigationRoot>

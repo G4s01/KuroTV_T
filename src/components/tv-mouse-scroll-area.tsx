@@ -2,12 +2,14 @@ import React, { useRef, useState, type RefObject } from 'react';
 import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { CaretLeft, CaretRight } from 'phosphor-react-native';
-import { useSpatialNavigationDeviceType } from 'react-tv-space-navigation';
 import {
+  usePointerDevice,
   isMousePointerEvent,
   useMouseWheelScroll,
   type ScrollableNodeHandle,
 } from '@/services';
+
+export type ScrollableRefCallback = (node: any) => void;
 
 export interface TVMouseScrollAreaProps {
   horizontal?: boolean;
@@ -21,7 +23,7 @@ export interface TVMouseScrollAreaProps {
   rightArrowAccessibilityLabel?: string;
   children:
     | React.ReactNode
-    | ((scrollRef: RefObject<ScrollableNodeHandle | null>) => React.ReactNode);
+    | ((scrollRef: ScrollableRefCallback) => React.ReactNode);
 }
 
 /**
@@ -42,15 +44,13 @@ export const TVMouseScrollArea: React.FC<TVMouseScrollAreaProps> = ({
 }) => {
   const { theme, rt } = useUnistyles();
   void rt.themeName;
-  const { deviceType } = useSpatialNavigationDeviceType();
-  const internalScrollRef = useRef<ScrollableNodeHandle | null>(null);
-  const activeScrollRef = scrollViewRef ?? internalScrollRef;
-  const viewportRef = useRef<View | null>(null);
+  const { deviceType } = usePointerDevice();
+  const viewportRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const [isHovered, setIsHovered] = useState(false);
 
-  const { onPointerEnter, onPointerLeave, scrollPage } = useMouseWheelScroll({
+  const { onPointerEnter, onPointerLeave, scrollPage, registerScrollNode } = useMouseWheelScroll({
     horizontal,
-    scrollViewRef: activeScrollRef,
+    scrollViewRef,
     viewportRef,
     enabled,
   });
@@ -78,7 +78,7 @@ export const TVMouseScrollArea: React.FC<TVMouseScrollAreaProps> = ({
         }
       }}
     >
-      {typeof children === 'function' ? children(activeScrollRef) : children}
+      {typeof children === 'function' ? children(registerScrollNode) : children}
 
       {shouldRenderArrows && (
         <>

@@ -528,8 +528,8 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
             <TVMouseScrollArea horizontal showHoverArrows style={styles.sliderScrollView}>
               {(scrollRef) => (
             <SpatialNavigationScrollView
-              ref={scrollRef as any}
               horizontal
+              ref={scrollRef as any}
               key={slidersKey}
               offsetFromStart={-380}
               style={styles.sliderScrollView}

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { View, Text, Pressable, Platform, DeviceEventEmitter } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter, usePathname } from 'expo-router';
@@ -24,13 +24,13 @@ import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
   SpatialNavigationNodeRef,
-  useSpatialNavigationDeviceType,
 } from 'react-tv-space-navigation';
 import {
   AppStorage,
   MalAuthService,
   SyncManager,
   addMalDataListener,
+  usePointerDevice,
   extractPointerButton,
   hasExceededDragThreshold,
   isMousePointerEvent,
@@ -76,8 +76,9 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
   const { theme, rt } = useUnistyles();
   void rt.themeName;
 
-  const { deviceType, deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
+  const { deviceType, deviceTypeRef, setDeviceType } = usePointerDevice();
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [isPointerHovering, setIsPointerHovering] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     SyncManager.getStatus(),
@@ -90,7 +91,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
   const itemRefs = useRef<(SpatialNavigationNodeRef | null)[]>([]);
   const profileRef = useRef<SpatialNavigationNodeRef | null>(null);
   const itemsScrollRef = useRef<ScrollableNodeHandle | null>(null);
-  const itemsViewportRef = useRef<View | null>(null);
+  const itemsViewportRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number; button: number } | null>(null);
 
   const {
@@ -102,7 +103,9 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
     viewportRef: itemsViewportRef,
   });
 
-  const isExpanded = focusedIndex !== null || (isPointerHovering && deviceType === 'remotePointer');
+  const isExpanded =
+    focusedIndex !== null ||
+    ((isPointerHovering || hoveredIndex !== null) && deviceType === 'remotePointer');
 
   useEffect(() => {
     const refreshMal = () => {
@@ -175,14 +178,16 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
       clearTimeout(blurTimeoutRef.current);
       blurTimeoutRef.current = null;
     }
-    if (deviceTypeRef.current === 'remoteKeys' && focusedIndex === null && index !== activeIndex) {
-      // Returned from content section to sidebar: redirect focus to active route
-      setTimeout(() => {
-        itemRefs.current[activeIndex]?.focus();
-      }, 0);
-      return;
+    if (focusedIndex === null && index !== activeIndex) {
+      if (deviceTypeRef.current === 'remoteKeys') {
+        // Returned from content section to sidebar: redirect focus to active route
+        setTimeout(() => {
+          itemRefs.current[activeIndex]?.focus();
+        }, 0);
+        return;
+      }
     }
-    if (focusedIndex === null && deviceTypeRef.current !== 'remotePointer') {
+    if (focusedIndex === null) {
       if (focusTimeoutRef.current) {
         clearTimeout(focusTimeoutRef.current);
       }
@@ -208,6 +213,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
 
   const handleProfileSelect = () => {
     setIsPointerHovering(false);
+    setHoveredIndex(null);
     setFocusedIndex(null);
     if (onProfilePress) {
       onProfilePress();
@@ -220,6 +226,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
 
   const handleItemSelect = (route: string) => {
     setIsPointerHovering(false);
+    setHoveredIndex(null);
     if (route === '#exit' || route === 'exit') {
       setFocusedIndex(null);
       onExitPress?.();
@@ -246,33 +253,25 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
     }
   };
 
-  const buildSidebarItemViewProps = (
-    onFocusRequest: () => void,
-    onActivate: () => void,
-    accessibilityLabel?: string,
-  ) => ({
-    onStartShouldSetResponder: () => true,
-    onResponderTerminate: () => {
-      pointerDownRef.current = null;
-    },
-    onResponderRelease: () => {
-      if (pointerDownRef.current === null) {
-        onActivate();
-      } else {
-        setTimeout(() => {
-          pointerDownRef.current = null;
-        }, 0);
-      }
-    },
-    onPointerEnter: (event: any) => {
+  const handleItemPointerEnter = useCallback(
+    (itemIndex: number, event: any) => {
       if (!isMousePointerEvent(event)) return;
       if (deviceTypeRef.current !== 'remotePointer') {
         setDeviceType('remotePointer');
       }
       setIsPointerHovering(true);
-      onFocusRequest();
+      setHoveredIndex(itemIndex);
     },
-    onPointerDown: (event: any) => {
+    [deviceTypeRef, setDeviceType],
+  );
+
+  const handleItemPointerLeave = useCallback((itemIndex: number, event: any) => {
+    if (!isMousePointerEvent(event)) return;
+    setHoveredIndex((prev) => (prev === itemIndex ? null : prev));
+  }, []);
+
+  const handleItemPointerDown = useCallback(
+    (event: any) => {
       if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
         setDeviceType('remotePointer');
       }
@@ -282,10 +281,25 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
         button: extractPointerButton(event),
       };
     },
-    onPointerCancel: () => {
-      pointerDownRef.current = null;
-    },
-    onClick: (event: any) => {
+    [deviceTypeRef, setDeviceType],
+  );
+
+  const handleItemPointerCancel = useCallback(() => {
+    pointerDownRef.current = null;
+  }, []);
+
+  const handleItemResponderRelease = useCallback((onActivate: () => void) => {
+    if (pointerDownRef.current === null) {
+      onActivate();
+    } else {
+      setTimeout(() => {
+        pointerDownRef.current = null;
+      }, 0);
+    }
+  }, []);
+
+  const handleItemClick = useCallback(
+    (onActivate: () => void, event: any) => {
       const down = pointerDownRef.current;
       pointerDownRef.current = null;
       const endX = Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0);
@@ -300,8 +314,8 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
       }
       onActivate();
     },
-    ...(accessibilityLabel ? { accessibilityLabel } : {}),
-  });
+    [deviceTypeRef, setDeviceType],
+  );
 
   const sidebarAnimatedStyle = useAnimatedStyle(() => ({
     width: widthAnim.value,
@@ -349,6 +363,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
           style={styles.backdropPressTarget}
           onPress={() => {
             setIsPointerHovering(false);
+            setHoveredIndex(null);
             setFocusedIndex(null);
           }}
         />
@@ -367,6 +382,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
         onPointerLeave={(event: any) => {
           if (!isMousePointerEvent(event)) return;
           setIsPointerHovering(false);
+          setHoveredIndex(null);
           if (deviceTypeRef.current === 'remotePointer') {
             setFocusedIndex(null);
           }
@@ -380,30 +396,40 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
               onFocus={() => handleItemFocus(PROFILE_INDEX)}
               onBlur={() => handleItemBlur(PROFILE_INDEX)}
               onSelect={handleProfileSelect}
-              viewProps={buildSidebarItemViewProps(
-                () => profileRef.current?.focus(),
-                handleProfileSelect,
-                hasProfile
+              viewProps={{
+                onStartShouldSetResponder: () => true,
+                onResponderTerminate: handleItemPointerCancel,
+                onResponderRelease: () => handleItemResponderRelease(handleProfileSelect),
+                onPointerEnter: (event: any) => handleItemPointerEnter(PROFILE_INDEX, event),
+                onPointerLeave: (event: any) => handleItemPointerLeave(PROFILE_INDEX, event),
+                onPointerDown: handleItemPointerDown,
+                onPointerCancel: handleItemPointerCancel,
+                onClick: (event: any) => handleItemClick(handleProfileSelect, event),
+                accessibilityLabel: hasProfile
                   ? `PROFILO: ${activeProfileName || 'PRINCIPALE'}`
                   : 'ACCEDI / COLLEGA KUROSYNC',
-              )}
+              }}
             >
               {({ isFocused }) => {
                 const isProfileFocused =
                   isFocused && isExpanded && focusedIndex === PROFILE_INDEX;
+                const isPointerProfileHovered =
+                  deviceType === 'remotePointer' && hoveredIndex === PROFILE_INDEX;
+                const isProfileHighlighted = isProfileFocused || isPointerProfileHovered;
 
                 return (
                   <View
                     style={[
                       styles.profileItem,
                       isProfileFocused && styles.navItemFocused,
+                      isPointerProfileHovered && styles.navItemFocused,
                     ]}
                   >
                     <View
                       style={[
                         styles.profileAvatar,
                         hasProfile && styles.profileAvatarConnected,
-                        isProfileFocused && styles.profileAvatarFocused,
+                        isProfileHighlighted && styles.profileAvatarFocused,
                       ]}
                     >
                       {hasProfile ? (
@@ -413,9 +439,9 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
                       ) : (
                         <SignIn
                           size={18}
-                          weight={isProfileFocused ? 'fill' : 'regular'}
+                          weight={isProfileHighlighted ? 'fill' : 'regular'}
                           color={
-                            isProfileFocused
+                            isProfileHighlighted
                               ? theme.colors.text
                               : theme.colors.textSecondary
                           }
@@ -481,17 +507,28 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
                       onFocus={() => handleItemFocus(index)}
                       onBlur={() => handleItemBlur(index)}
                       onSelect={() => handleItemSelect(item.route)}
-                      viewProps={buildSidebarItemViewProps(
-                        () => itemRefs.current[index]?.focus(),
-                        () => handleItemSelect(item.route),
-                      )}
+                      viewProps={{
+                        onStartShouldSetResponder: () => true,
+                        onResponderTerminate: handleItemPointerCancel,
+                        onResponderRelease: () =>
+                          handleItemResponderRelease(() => handleItemSelect(item.route)),
+                        onPointerEnter: (event: any) => handleItemPointerEnter(index, event),
+                        onPointerLeave: (event: any) => handleItemPointerLeave(index, event),
+                        onPointerDown: handleItemPointerDown,
+                        onPointerCancel: handleItemPointerCancel,
+                        onClick: (event: any) =>
+                          handleItemClick(() => handleItemSelect(item.route), event),
+                      }}
                     >
                     {({ isFocused }) => {
                       const Icon = item.icon;
                       const isItemFocused = isFocused && isExpanded && index === focusedIndex;
+                      const isPointerItemHovered =
+                        deviceType === 'remotePointer' && hoveredIndex === index;
+                      const isItemHighlighted = isItemFocused || isPointerItemHovered;
                       // Phosphor icon transitions from regular to fill on D-Pad focus
-                      const iconWeight = isItemFocused ? 'fill' : 'regular';
-                      const iconColor = isItemFocused
+                      const iconWeight = isItemHighlighted ? 'fill' : 'regular';
+                      const iconColor = isItemHighlighted
                         ? theme.colors.text
                         : isRouteActive
                         ? theme.colors.primary
@@ -503,6 +540,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
                             styles.navItem,
                             isRouteActive && isExpanded && styles.navItemRouteActive,
                             isItemFocused && styles.navItemFocused,
+                            isPointerItemHovered && styles.navItemFocused,
                           ]}
                         >
                           {/* Active Left Indicator Bar */}
@@ -524,7 +562,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
                               numberOfLines={1}
                               style={[
                                 styles.navLabel,
-                                (isItemFocused || isRouteActive) && styles.navLabelActive,
+                                (isItemHighlighted || isRouteActive) && styles.navLabelActive,
                               ]}
                             >
                               {item.label}

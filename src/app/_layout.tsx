@@ -13,7 +13,6 @@ import {
   Directions,
   SpatialNavigation,
   SpatialNavigationDeviceTypeProvider,
-  useSpatialNavigationDeviceType,
 } from 'react-tv-space-navigation';
 import {
   Platform,
@@ -39,6 +38,8 @@ import {
   consumePendingSearchQuery,
   subscribeExternalSearchQueries,
   dispatchMouseScroll,
+  PointerDeviceProvider,
+  usePointerDevice,
   MOUSE_SCROLL_EVENT,
   HARDWARE_KEYBOARD_EVENT,
   isTextInputFocused,
@@ -225,7 +226,7 @@ SpatialNavigation.configureRemoteControl({
 });
 
 const DeviceTypeBridge: React.FC = () => {
-  const { deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
+  const { deviceTypeRef, setDeviceType } = usePointerDevice();
 
   useEffect(() => {
     setGlobalDeviceTypeHandler = (mode) => {
@@ -430,7 +431,8 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <SpatialNavigationDeviceTypeProvider>
-        <DeviceTypeBridge />
+        <PointerDeviceProvider>
+          <DeviceTypeBridge />
         <StatusBar hidden />
         <Stack
           screenOptions={{
@@ -461,19 +463,20 @@ export default function RootLayout() {
             <Text style={styles.syncHudText}>{syncRetryBanner}</Text>
           </View>
         )}
-        <TVConfirmModal
-          visible={syncAuthLostModalVisible}
-          title="Sessione KuroSync scaduta"
-          message="Questo dispositivo è stato disconnesso o rimosso dal server KuroSync. Apri le impostazioni per ricollegarlo."
-          confirmLabel="Apri Impostazioni"
-          cancelLabel="Più tardi"
-          confirmVariant="primary"
-          onConfirm={() => {
-            setSyncAuthLostModalVisible(false);
-            router.replace('/settings');
-          }}
-          onCancel={() => setSyncAuthLostModalVisible(false)}
-        />
+          <TVConfirmModal
+            visible={syncAuthLostModalVisible}
+            title="Sessione KuroSync scaduta"
+            message="Questo dispositivo è stato disconnesso o rimosso dal server KuroSync. Apri le impostazioni per ricollegarlo."
+            confirmLabel="Apri Impostazioni"
+            cancelLabel="Più tardi"
+            confirmVariant="primary"
+            onConfirm={() => {
+              setSyncAuthLostModalVisible(false);
+              router.replace('/settings');
+            }}
+            onCancel={() => setSyncAuthLostModalVisible(false)}
+          />
+        </PointerDeviceProvider>
       </SpatialNavigationDeviceTypeProvider>
     </QueryClientProvider>
   );

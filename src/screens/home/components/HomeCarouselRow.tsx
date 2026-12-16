@@ -84,8 +84,8 @@ export const HomeCarouselRow: React.FC<HomeCarouselRowProps> = React.memo(({
       <TVMouseScrollArea horizontal showHoverArrows style={styles.carouselScrollView}>
         {(scrollRef) => (
       <SpatialNavigationScrollView
-        ref={scrollRef as any}
         horizontal
+        ref={scrollRef as any}
         key={listKey}
         offsetFromStart={20}
         style={styles.carouselScrollView}

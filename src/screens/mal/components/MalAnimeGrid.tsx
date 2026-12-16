@@ -7,7 +7,7 @@ import {
   type SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
 import { useUnistyles } from 'react-native-unistyles';
-import { SkeletonBox, SkeletonProvider, TVEmptyState, TVFocusable } from '@/components';
+import { SkeletonBox, SkeletonProvider, TVEmptyState, TVFocusable, TVMouseScrollArea } from '@/components';
 import type {
   MalAnimeListEntry,
   MalIdMappingByAnimeId,
@@ -162,7 +162,10 @@ export const MalAnimeGrid: React.FC<MalAnimeGridProps> = ({
       direction="horizontal"
       style={malStyles.resultsOuterContainer}
     >
+      <TVMouseScrollArea style={malStyles.mainScroll}>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         key={`mal-list-scroll-${activeTab}-${sortBy}-${filterQuery}-p${safePage}`}
         offsetFromStart={110}
         style={malStyles.mainScroll}
@@ -187,6 +190,8 @@ export const MalAnimeGrid: React.FC<MalAnimeGridProps> = ({
           ))}
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
 
       {showPagination && (
         <SpatialNavigationView
