@@ -4,6 +4,7 @@ import { useUnistyles } from 'react-native-unistyles';
 import { Image } from 'expo-image';
 import { SpatialNavigationRoot } from 'react-tv-space-navigation';
 import { X } from 'phosphor-react-native';
+import { isSecondaryMouseClick } from '@/services';
 import { TVFocusable } from '@/components';
 import { styles } from '../detail.styles';
 
@@ -33,7 +34,15 @@ export const DetailCoverModal: React.FC<DetailCoverModalProps> = ({
       onRequestClose={onClose}
     >
       <SpatialNavigationRoot isActive={visible}>
-        <View style={styles.coverModalBackdrop}>
+        <View
+          style={styles.coverModalBackdrop}
+          onClick={(event: any) => {
+            if (isSecondaryMouseClick(event)) {
+              event?.stopPropagation?.();
+              onClose();
+            }
+          }}
+        >
           <View style={styles.coverModalHeader}>
             <Text numberOfLines={1} style={styles.coverModalTitle}>
               {title}

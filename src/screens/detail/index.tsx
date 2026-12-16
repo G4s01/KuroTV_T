@@ -28,6 +28,7 @@ import {
   DetailEpisodesGrid,
   DetailCoverModal,
   DetailScreenSkeleton,
+  type DetailPaginationFocusTarget,
 } from "./components";
 import { useDetailTrailer } from "./use-detail-trailer";
 import { styles } from "./detail.styles";
@@ -147,6 +148,7 @@ export const DetailScreen: React.FC = () => {
   }, [activeEpisodes]);
 
   const [pendingFocusEpisodeNumber, setPendingFocusEpisodeNumber] = useState<number | null>(null);
+  const [pendingPaginationFocus, setPendingPaginationFocus] = useState<DetailPaginationFocusTarget>(null);
 
   // Determine initial batch index from last watched episode
   const initialBatchIndex = useMemo(() => {
@@ -238,6 +240,7 @@ export const DetailScreen: React.FC = () => {
   }, [animeId]);
 
   const handleEpisodeFocus = useCallback((episode: Episode) => {
+    setPendingPaginationFocus(null);
     if (pendingFocusEpisodeNumber === episode.number) {
       setPendingFocusEpisodeNumber(null);
     }
@@ -255,15 +258,31 @@ export const DetailScreen: React.FC = () => {
     setFocusedEpisode(null);
   }, []);
 
+  const handleClearPaginationFocus = useCallback(() => {
+    setPendingPaginationFocus(null);
+  }, []);
+
   const handleSelectServer = useCallback((serverId: string) => {
     setUserSelectedServerId(serverId);
     setSelectedBatchIndex(0);
     setFocusedEpisode(null);
+    setPendingFocusEpisodeNumber(null);
+    setPendingPaginationFocus(null);
   }, []);
 
-  const handleSelectBatch = useCallback((idx: number, focusEpisodeNumber?: number | null) => {
+  const handleSelectBatch = useCallback((
+    idx: number,
+    focusEpisodeNumber?: number | null,
+    source?: 'prev' | 'next',
+  ) => {
     setSelectedBatchIndex(idx);
     setFocusedEpisode(null);
+    if (source) {
+      setPendingFocusEpisodeNumber(null);
+      setPendingPaginationFocus(source);
+      return;
+    }
+    setPendingPaginationFocus(null);
     if (focusEpisodeNumber !== undefined) {
       setPendingFocusEpisodeNumber(focusEpisodeNumber);
     }
@@ -430,9 +449,11 @@ export const DetailScreen: React.FC = () => {
           backdropUrl={backdropUrl}
           posterUrl={posterUrl}
           pendingFocusEpisodeNumber={pendingFocusEpisodeNumber}
+          pendingPaginationFocus={pendingPaginationFocus}
           onEpisodeFocus={handleEpisodeFocus}
           onEpisodeSelect={handlePlayEpisode}
           onClearFocusedEpisode={handleClearFocusedEpisode}
+          onClearPaginationFocus={handleClearPaginationFocus}
         />
       </SpatialNavigationView>
 

@@ -48,13 +48,35 @@ export function normalizeMalSettings(value: unknown): MalSettings {
 
   const raw = value as Record<string, unknown>;
 
+  const parseBooleanFlag = (input: unknown): boolean | undefined => {
+    if (typeof input === 'boolean') return input;
+    if (typeof input === 'number') {
+      if (input === 1) return true;
+      if (input === 0) return false;
+      return undefined;
+    }
+    if (typeof input === 'string') {
+      const normalized = input.trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1') return true;
+      if (normalized === 'false' || normalized === '0') return false;
+    }
+    return undefined;
+  };
+
   let autoSyncMode: MalAutoSyncMode = DEFAULT_MAL_SETTINGS.autoSyncMode;
+  let inferredThresholdEnabled = false;
   if (
     raw.autoSyncMode === 'off' ||
     raw.autoSyncMode === 'episodes' ||
     raw.autoSyncMode === 'completed_only'
   ) {
     autoSyncMode = raw.autoSyncMode;
+  } else if (
+    raw.autoSyncMode === 'threshold' ||
+    raw.autoSyncMode === 'watching_threshold'
+  ) {
+    autoSyncMode = 'episodes';
+    inferredThresholdEnabled = true;
   } else if (typeof raw.autoSyncOnComplete === 'boolean') {
     autoSyncMode = raw.autoSyncOnComplete ? 'episodes' : 'off';
   }
@@ -74,6 +96,10 @@ export function normalizeMalSettings(value: unknown): MalSettings {
       )
     : DEFAULT_MAL_SETTINGS.watchingThresholdEpisodes;
 
+  const parsedThresholdEnabled = parseBooleanFlag(raw.watchingThresholdEnabled);
+  const watchingThresholdEnabled =
+    parsedThresholdEnabled !== undefined ? parsedThresholdEnabled : inferredThresholdEnabled;
+
   const audioPreference: MalAudioPreference =
     raw.audioPreference === 'sub' ||
     raw.audioPreference === 'ita' ||
@@ -84,7 +110,7 @@ export function normalizeMalSettings(value: unknown): MalSettings {
   return {
     autoSyncMode,
     autoSyncOnComplete: autoSyncMode !== 'off',
-    watchingThresholdEnabled: Boolean(raw.watchingThresholdEnabled),
+    watchingThresholdEnabled,
     watchingThresholdEpisodes,
     audioPreference,
   };

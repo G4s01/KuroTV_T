@@ -5,7 +5,7 @@ import { useUnistyles } from "react-native-unistyles";
 import { useRouter, useIsFocused } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { SpatialNavigationScrollView, SpatialNavigationView } from "react-tv-space-navigation";
-import { TVScreen, TVFocusable, TVButton, TVConfirmModal } from "@/components";
+import { TVScreen, TVFocusable, TVButton, TVConfirmModal, TVMouseScrollArea } from "@/components";
 import {
   useAnimeHome, useAniListMedia, useTmdbBackdrop, TmdbService, AppStorage,
   animeQueryKeys, episodeVideoQueryOptions, animeDetailQueryOptions, type ContinueWatchingItem,
@@ -210,21 +210,25 @@ export const HomeScreen: React.FC = () => {
   if (showLoadingSkeleton) {
     return (
       <TVScreen withSidebar onBack={itemToRemove ? () => setItemToRemove(null) : undefined}>
-        <SpatialNavigationScrollView offsetFromStart={100} contentContainerStyle={styles.loadingScrollContent}>
-          <SpatialNavigationView direction="vertical" key={`home-loading-${continueWatching.length > 0 ? "cw" : "nocw"}`}>
-            <HomeLoadingStatusBar
-              autoFocusActions={continueWatching.length === 0} onRetry={handleManualRetry}
-              onChangeSource={handleOpenSourceSettings} onFocusAction={() => { focusedCwDuringLoadRef.current = null; }}
-            />
-            {continueWatching.length > 0 && (
-              <ContinueWatchingRow
-                items={continueWatching} autoFocusFirst onResume={handleResumeContinueWatching}
-                onRemove={handleRemoveContinueWatching} onFocus={handleFocusCwDuringLoad}
-              />
-            )}
-            <HomeSkeleton showHero={continueWatching.length === 0} carouselRowsCount={2} />
-          </SpatialNavigationView>
-        </SpatialNavigationScrollView>
+        <TVMouseScrollArea fillContainer>
+          {(scrollRef) => (
+            <SpatialNavigationScrollView ref={scrollRef as any} offsetFromStart={100} contentContainerStyle={styles.loadingScrollContent}>
+              <SpatialNavigationView direction="vertical" key={`home-loading-${continueWatching.length > 0 ? "cw" : "nocw"}`}>
+                <HomeLoadingStatusBar
+                  autoFocusActions={continueWatching.length === 0} onRetry={handleManualRetry}
+                  onChangeSource={handleOpenSourceSettings} onFocusAction={() => { focusedCwDuringLoadRef.current = null; }}
+                />
+                {continueWatching.length > 0 && (
+                  <ContinueWatchingRow
+                    items={continueWatching} autoFocusFirst onResume={handleResumeContinueWatching}
+                    onRemove={handleRemoveContinueWatching} onFocus={handleFocusCwDuringLoad}
+                  />
+                )}
+                <HomeSkeleton showHero={continueWatching.length === 0} carouselRowsCount={2} />
+              </SpatialNavigationView>
+            </SpatialNavigationScrollView>
+          )}
+        </TVMouseScrollArea>
         {removeConfirmModal}
       </TVScreen>
     );
@@ -268,37 +272,41 @@ export const HomeScreen: React.FC = () => {
           <Text style={styles.backgroundSyncText}>AGGIORNAMENTO CATALOGO...</Text>
         </View>
       )}
-      <SpatialNavigationScrollView offsetFromStart={120} contentContainerStyle={styles.scrollContent}>
-        <SpatialNavigationView direction="vertical" key={`home-rows-container-${continueWatching.length > 0 ? "cw" : "nocw"}`}>
-          <HomeHero
-            focusedAnime={focusedAnime} backdropImageUrl={backdropImageUrl} aniListData={aniListData} isFav={isFav} sliders={sliders}
-            onPlay={handleSelectAnime} onDetail={handleSelectAnime} onToggleFavorite={handleToggleFavorite}
-            onFocusSlider={handleFocusAnime} onSelectSlider={handleSelectAnime} onFocusAction={handleFocusHeroAction}
-          />
-          {continueWatching.length > 0 && (
-          <ContinueWatchingRow
-            items={continueWatching} restoreFocusAnimeId={restoreCwFocusId}
-            onResume={handleResumeContinueWatching} onRemove={handleRemoveContinueWatching}
-            onFocus={handleRowFocus} onRefreshCaughtUp={handleRefreshCaughtUp} isRefreshingCaughtUp={isRefreshingCaughtUp}
-          />
-          )}
-          {homeData.all?.length > 0 && (
-          <CarouselRow title="Ultimi Episodi Usciti" items={homeData.all} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
-          )}
-          {homeData.trending?.length > 0 && (
-          <CarouselRow title="Tendenze" items={homeData.trending} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
-          )}
-          {homeData.ongoing?.length > 0 && (
-          <CarouselRow title="Anime in Corso" items={homeData.ongoing} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 1} />
-          )}
-          {homeData.upcoming?.length > 0 && (
-          <CarouselRow title={homeData.upcomingTitle || "Prossime Uscite"} items={homeData.upcoming} onSelect={handleSelectAnime} onFocus={handleRowFocus} onSeeAll={handleSeeAllUpcoming} seeAllLabel="VEDI TUTTE" deferMount={staggerLevel < 2} />
-          )}
-          {homeData.newAdded?.length > 0 && (
-          <CarouselRow title="Nuove Aggiunte" items={homeData.newAdded} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 3} />
-          )}
-        </SpatialNavigationView>
-      </SpatialNavigationScrollView>
+      <TVMouseScrollArea fillContainer>
+        {(scrollRef) => (
+          <SpatialNavigationScrollView ref={scrollRef as any} offsetFromStart={120} contentContainerStyle={styles.scrollContent}>
+            <SpatialNavigationView direction="vertical" key={`home-rows-container-${continueWatching.length > 0 ? "cw" : "nocw"}`}>
+              <HomeHero
+                focusedAnime={focusedAnime} backdropImageUrl={backdropImageUrl} aniListData={aniListData} isFav={isFav} sliders={sliders}
+                onPlay={handleSelectAnime} onDetail={handleSelectAnime} onToggleFavorite={handleToggleFavorite}
+                onFocusSlider={handleFocusAnime} onSelectSlider={handleSelectAnime} onFocusAction={handleFocusHeroAction}
+              />
+              {continueWatching.length > 0 && (
+              <ContinueWatchingRow
+                items={continueWatching} restoreFocusAnimeId={restoreCwFocusId}
+                onResume={handleResumeContinueWatching} onRemove={handleRemoveContinueWatching}
+                onFocus={handleRowFocus} onRefreshCaughtUp={handleRefreshCaughtUp} isRefreshingCaughtUp={isRefreshingCaughtUp}
+              />
+              )}
+              {homeData.all?.length > 0 && (
+              <CarouselRow title="Ultimi Episodi Usciti" items={homeData.all} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
+              )}
+              {homeData.trending?.length > 0 && (
+              <CarouselRow title="Tendenze" items={homeData.trending} onSelect={handleSelectAnime} onFocus={handleRowFocus} />
+              )}
+              {homeData.ongoing?.length > 0 && (
+              <CarouselRow title="Anime in Corso" items={homeData.ongoing} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 1} />
+              )}
+              {homeData.upcoming?.length > 0 && (
+              <CarouselRow title={homeData.upcomingTitle || "Prossime Uscite"} items={homeData.upcoming} onSelect={handleSelectAnime} onFocus={handleRowFocus} onSeeAll={handleSeeAllUpcoming} seeAllLabel="VEDI TUTTE" deferMount={staggerLevel < 2} />
+              )}
+              {homeData.newAdded?.length > 0 && (
+              <CarouselRow title="Nuove Aggiunte" items={homeData.newAdded} onSelect={handleSelectAnime} onFocus={handleRowFocus} deferMount={staggerLevel < 3} />
+              )}
+            </SpatialNavigationView>
+          </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
       {removeConfirmModal}
     </TVScreen>
   );

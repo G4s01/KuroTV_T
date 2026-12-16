@@ -8,7 +8,7 @@ import {
   SpatialNavigationView,
   type SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
-import { AnimeCard, TVFocusable } from '@/components';
+import { AnimeCard, TVFocusable, TVMouseScrollArea } from '@/components';
 import type { AnimeItem } from '@/types';
 import { styles } from '../home.styles';
 
@@ -81,7 +81,10 @@ export const HomeCarouselRow: React.FC<HomeCarouselRowProps> = React.memo(({
           isRowActiveRef.current = false;
         }}
       >
+      <TVMouseScrollArea horizontal showHoverArrows style={styles.carouselScrollView}>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         horizontal
         key={listKey}
         offsetFromStart={20}
@@ -138,6 +141,8 @@ export const HomeCarouselRow: React.FC<HomeCarouselRowProps> = React.memo(({
           )}
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
       </SpatialNavigationNode>
     </View>
   );

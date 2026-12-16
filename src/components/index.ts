@@ -11,5 +11,6 @@ export * from './sun-moon';
 export * from './theme-icons';
 export * from './exit-modal';
 export * from './tv-confirm-modal';
+export * from './tv-mouse-scroll-area';
 export * from './qr-code-svg';
 export * from './skeleton';

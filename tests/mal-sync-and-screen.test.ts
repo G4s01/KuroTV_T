@@ -91,6 +91,16 @@ describe('MAL Settings Synchronization & TV Screen', () => {
         MAX_MAL_WATCHING_THRESHOLD_EPISODES,
       );
       assert.equal(clampedHigh.audioPreference, 'ita');
+
+      const thresholdAlias = normalizeMalSettings({
+        autoSyncMode: 'threshold',
+        watchingThresholdEnabled: 'false' as any,
+        watchingThresholdEpisodes: '3' as any,
+      });
+      assert.equal(thresholdAlias.autoSyncMode, 'episodes');
+      assert.equal(thresholdAlias.autoSyncOnComplete, true);
+      assert.equal(thresholdAlias.watchingThresholdEnabled, false);
+      assert.equal(thresholdAlias.watchingThresholdEpisodes, 3);
     });
 
     it('merges remote sharedSettings.malSettings cleanly without fabricating absent keys', () => {
@@ -601,6 +611,23 @@ describe('MAL Settings Synchronization & TV Screen', () => {
           assert.equal(content.includes('StyleSheet.create'), false, `${file} must keep styles in mal.styles.ts`);
         }
       }
+
+      const diffModalSrc = fs.readFileSync(
+        path.join(malDir, 'components/MalSyncDiffModal.tsx'),
+        'utf8',
+      );
+      assert.ok(
+        diffModalSrc.includes('RIMUOVI') &&
+          diffModalSrc.includes('onRemoveFromSync') &&
+          diffModalSrc.includes('keepEpisodesUpTo') &&
+          diffModalSrc.includes('RIMUOVI DALLA CODA SYNC'),
+        'MalSyncDiffModal must expose RIMUOVI button next to IGNORA with confirmation modal',
+      );
+      assert.ok(
+        indexSrc.includes('handleRemoveFromSync') &&
+          indexSrc.includes('MalSyncService.removeFromSyncQueue'),
+        'MalScreen must wire handleRemoveFromSync to MalSyncService.removeFromSyncQueue',
+      );
     });
   });
 });

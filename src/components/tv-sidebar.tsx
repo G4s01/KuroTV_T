@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
-import { View, Text, Platform, DeviceEventEmitter } from 'react-native';
+import { View, Text, Pressable, Platform, DeviceEventEmitter } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter, usePathname } from 'expo-router';
 import Animated, {
@@ -24,12 +24,19 @@ import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
   SpatialNavigationNodeRef,
+  useSpatialNavigationDeviceType,
 } from 'react-tv-space-navigation';
 import {
   AppStorage,
   MalAuthService,
   SyncManager,
   addMalDataListener,
+  extractPointerButton,
+  hasExceededDragThreshold,
+  isMousePointerEvent,
+  isPrimaryMouseClick,
+  useMouseWheelScroll,
+  type ScrollableNodeHandle,
   type SyncStatus,
 } from '@/services';
 import { MalIcon } from './theme-icons';
@@ -69,7 +76,9 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
   const { theme, rt } = useUnistyles();
   void rt.themeName;
 
+  const { deviceType, deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [isPointerHovering, setIsPointerHovering] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     SyncManager.getStatus(),
   );
@@ -80,8 +89,20 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
   const focusTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const itemRefs = useRef<(SpatialNavigationNodeRef | null)[]>([]);
   const profileRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const itemsScrollRef = useRef<ScrollableNodeHandle | null>(null);
+  const itemsViewportRef = useRef<View | null>(null);
+  const pointerDownRef = useRef<{ x: number; y: number; button: number } | null>(null);
 
-  const isExpanded = focusedIndex !== null;
+  const {
+    onPointerEnter: onItemsScrollPointerEnter,
+    onPointerLeave: onItemsScrollPointerLeave,
+  } = useMouseWheelScroll({
+    horizontal: false,
+    scrollViewRef: itemsScrollRef,
+    viewportRef: itemsViewportRef,
+  });
+
+  const isExpanded = focusedIndex !== null || (isPointerHovering && deviceType === 'remotePointer');
 
   useEffect(() => {
     const refreshMal = () => {
@@ -154,14 +175,14 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
       clearTimeout(blurTimeoutRef.current);
       blurTimeoutRef.current = null;
     }
-    if (focusedIndex === null && index !== activeIndex) {
+    if (deviceTypeRef.current === 'remoteKeys' && focusedIndex === null && index !== activeIndex) {
       // Returned from content section to sidebar: redirect focus to active route
       setTimeout(() => {
         itemRefs.current[activeIndex]?.focus();
       }, 0);
       return;
     }
-    if (focusedIndex === null) {
+    if (focusedIndex === null && deviceTypeRef.current !== 'remotePointer') {
       if (focusTimeoutRef.current) {
         clearTimeout(focusTimeoutRef.current);
       }
@@ -186,6 +207,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
   };
 
   const handleProfileSelect = () => {
+    setIsPointerHovering(false);
     setFocusedIndex(null);
     if (onProfilePress) {
       onProfilePress();
@@ -197,6 +219,7 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
   };
 
   const handleItemSelect = (route: string) => {
+    setIsPointerHovering(false);
     if (route === '#exit' || route === 'exit') {
       setFocusedIndex(null);
       onExitPress?.();
@@ -210,16 +233,75 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
       router.replace(route as any);
     } else {
       setFocusedIndex(null);
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' })
-        );
-      } else if (typeof DeviceEventEmitter.emit === 'function') {
-        DeviceEventEmitter.emit('onHWKeyEvent', { eventType: 'right', eventKeyAction: 0 });
-        DeviceEventEmitter.emit('onHWKeyEvent', { eventType: 'right', eventKeyAction: 1 });
+      if (deviceTypeRef.current !== 'remotePointer') {
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' })
+          );
+        } else if (typeof DeviceEventEmitter.emit === 'function') {
+          DeviceEventEmitter.emit('onHWKeyEvent', { eventType: 'right', eventKeyAction: 0 });
+          DeviceEventEmitter.emit('onHWKeyEvent', { eventType: 'right', eventKeyAction: 1 });
+        }
       }
     }
   };
+
+  const buildSidebarItemViewProps = (
+    onFocusRequest: () => void,
+    onActivate: () => void,
+    accessibilityLabel?: string,
+  ) => ({
+    onStartShouldSetResponder: () => true,
+    onResponderTerminate: () => {
+      pointerDownRef.current = null;
+    },
+    onResponderRelease: () => {
+      if (pointerDownRef.current === null) {
+        onActivate();
+      } else {
+        setTimeout(() => {
+          pointerDownRef.current = null;
+        }, 0);
+      }
+    },
+    onPointerEnter: (event: any) => {
+      if (!isMousePointerEvent(event)) return;
+      if (deviceTypeRef.current !== 'remotePointer') {
+        setDeviceType('remotePointer');
+      }
+      setIsPointerHovering(true);
+      onFocusRequest();
+    },
+    onPointerDown: (event: any) => {
+      if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
+        setDeviceType('remotePointer');
+      }
+      pointerDownRef.current = {
+        x: Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0),
+        y: Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0),
+        button: extractPointerButton(event),
+      };
+    },
+    onPointerCancel: () => {
+      pointerDownRef.current = null;
+    },
+    onClick: (event: any) => {
+      const down = pointerDownRef.current;
+      pointerDownRef.current = null;
+      const endX = Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0);
+      const endY = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0);
+      if (down && hasExceededDragThreshold(down.x, down.y, endX, endY)) {
+        return;
+      }
+      if (!isPrimaryMouseClick(event)) return;
+      event?.stopPropagation?.();
+      if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
+        setDeviceType('remotePointer');
+      }
+      onActivate();
+    },
+    ...(accessibilityLabel ? { accessibilityLabel } : {}),
+  });
 
   const sidebarAnimatedStyle = useAnimatedStyle(() => ({
     width: widthAnim.value,
@@ -262,10 +344,34 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
       <Animated.View
         pointerEvents={isExpanded ? 'auto' : 'none'}
         style={[styles.backdrop, backdropAnimatedStyle]}
-      />
+      >
+        <Pressable
+          style={styles.backdropPressTarget}
+          onPress={() => {
+            setIsPointerHovering(false);
+            setFocusedIndex(null);
+          }}
+        />
+      </Animated.View>
 
       {/* Collapsible Sidebar Container */}
-      <Animated.View style={[styles.container, sidebarAnimatedStyle]}>
+      <Animated.View
+        style={[styles.container, sidebarAnimatedStyle]}
+        onPointerEnter={(event: any) => {
+          if (!isMousePointerEvent(event)) return;
+          if (deviceTypeRef.current !== 'remotePointer') {
+            setDeviceType('remotePointer');
+          }
+          setIsPointerHovering(true);
+        }}
+        onPointerLeave={(event: any) => {
+          if (!isMousePointerEvent(event)) return;
+          setIsPointerHovering(false);
+          if (deviceTypeRef.current === 'remotePointer') {
+            setFocusedIndex(null);
+          }
+        }}
+      >
         <SpatialNavigationView direction="vertical" style={styles.sidebarSpatialRoot}>
           {/* Top Section: Interactive Profile Selector (mirrors mobile TabletNavigationRail) */}
           <View style={styles.profileSection}>
@@ -274,13 +380,13 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
               onFocus={() => handleItemFocus(PROFILE_INDEX)}
               onBlur={() => handleItemBlur(PROFILE_INDEX)}
               onSelect={handleProfileSelect}
-              viewProps={{
-                onStartShouldSetResponder: () => true,
-                onResponderRelease: handleProfileSelect,
-                accessibilityLabel: hasProfile
+              viewProps={buildSidebarItemViewProps(
+                () => profileRef.current?.focus(),
+                handleProfileSelect,
+                hasProfile
                   ? `PROFILO: ${activeProfileName || 'PRINCIPALE'}`
                   : 'ACCEDI / COLLEGA KUROSYNC',
-              }}
+              )}
             >
               {({ isFocused }) => {
                 const isProfileFocused =
@@ -349,30 +455,37 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
           <View style={styles.profileDivider} />
 
           {/* Navigation Items */}
-          <SpatialNavigationScrollView
+          <View
+            ref={itemsViewportRef}
             style={styles.itemsScroll}
-            offsetFromStart={40}
-            contentContainerStyle={styles.itemsScrollContent}
+            onPointerEnter={onItemsScrollPointerEnter}
+            onPointerLeave={onItemsScrollPointerLeave}
           >
-            <View key={isMalConnected ? 'sidebar-items-mal' : 'sidebar-items-base'}>
-              <SpatialNavigationView direction="vertical" style={styles.itemsList}>
-              {sidebarItems.map((item, index) => {
-                const isRouteActive = index === activeIndex;
+            <SpatialNavigationScrollView
+              ref={itemsScrollRef as any}
+              style={styles.itemsScroll}
+              offsetFromStart={40}
+              contentContainerStyle={styles.itemsScrollContent}
+            >
+              <View key={isMalConnected ? 'sidebar-items-mal' : 'sidebar-items-base'}>
+                <SpatialNavigationView direction="vertical" style={styles.itemsList}>
+                {sidebarItems.map((item, index) => {
+                  const isRouteActive = index === activeIndex;
 
-                return (
-                  <SpatialNavigationFocusableView
-                    key={item.key}
-                    ref={(node) => {
-                      itemRefs.current[index] = node;
-                    }}
-                    onFocus={() => handleItemFocus(index)}
-                    onBlur={() => handleItemBlur(index)}
-                    onSelect={() => handleItemSelect(item.route)}
-                    viewProps={{
-                      onStartShouldSetResponder: () => true,
-                      onResponderRelease: () => handleItemSelect(item.route),
-                    }}
-                  >
+                  return (
+                    <SpatialNavigationFocusableView
+                      key={item.key}
+                      ref={(node) => {
+                        itemRefs.current[index] = node;
+                      }}
+                      onFocus={() => handleItemFocus(index)}
+                      onBlur={() => handleItemBlur(index)}
+                      onSelect={() => handleItemSelect(item.route)}
+                      viewProps={buildSidebarItemViewProps(
+                        () => itemRefs.current[index]?.focus(),
+                        () => handleItemSelect(item.route),
+                      )}
+                    >
                     {({ isFocused }) => {
                       const Icon = item.icon;
                       const isItemFocused = isFocused && isExpanded && index === focusedIndex;
@@ -424,8 +537,9 @@ export const TVSidebar: React.FC<TVSidebarProps> = ({
                 );
               })}
               </SpatialNavigationView>
-            </View>
-          </SpatialNavigationScrollView>
+              </View>
+            </SpatialNavigationScrollView>
+          </View>
         </SpatialNavigationView>
       </Animated.View>
     </>
@@ -441,6 +555,9 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     backgroundColor: theme.colors.overlay,
     zIndex: 90,
+  },
+  backdropPressTarget: {
+    flex: 1,
   },
   container: {
     position: 'absolute',

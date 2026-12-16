@@ -38,6 +38,7 @@ import {
   MalMatchPickerModal,
   MalSyncDiffModal,
   type MalPaginationFocusTarget,
+  type MalRemoveFromSyncTarget,
 } from './components';
 import {
   SORT_CYCLE,
@@ -347,6 +348,37 @@ export function MalScreen() {
     [isApplyingSync, queryClient, listQueryKey, showBanner]
   );
 
+  const handleRemoveFromSync = useCallback(
+    (target: MalRemoveFromSyncTarget) => {
+      MalSyncService.removeFromSyncQueue({
+        animeIds: target.animeIds,
+        malId: target.malId,
+        keepEpisodesUpTo: target.keepEpisodesUpTo,
+      });
+      const removedAnimeSet = new Set(target.animeIds);
+      setSyncDiff((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          proposals: prev.proposals.filter((p) => {
+            if (typeof target.malId === 'number' && target.malId > 0 && p.malId === target.malId) {
+              return false;
+            }
+            return !p.animeIds.some((id) => removedAnimeSet.has(id));
+          }),
+          unmapped: prev.unmapped.filter((u) => !removedAnimeSet.has(u.animeId)),
+        };
+      });
+      setPendingCount(MalSyncService.getPendingUpdatesCount());
+      setStorageRevision((r) => r + 1);
+      showBanner({
+        tone: 'success',
+        text: `"${target.title}" RIMOSSO DALLA CODA SYNC.`,
+      });
+    },
+    [showBanner]
+  );
+
   const handleIgnoreAnime = useCallback(
     (animeIds: string[], title: string) => {
       addMalIgnoredAnimeIds(animeIds);
@@ -638,6 +670,7 @@ export function MalScreen() {
           void handleApplyProposals(selected);
         }}
         onIgnoreAnime={handleIgnoreAnime}
+        onRemoveFromSync={handleRemoveFromSync}
         onOpenAnimeDetail={(series: MalUnmappedLocalSeries) => {
           setIsDiffModalOpen(false);
           openAnimeDetail(series.animeId, series.title);

@@ -292,7 +292,7 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
     it('should render horizontal 20-episode batch tabs when episodeBatches.length > 1', () => {
       const content = fs.readFileSync(gridPath, 'utf8');
       assert.ok(
-        content.includes('episodeBatches.length > 1 && ('),
+        content.includes('episodeBatches.length > 1') && content.includes('showPagination && ('),
         'Batch tabs must render when there are multiple batches',
       );
       assert.ok(
@@ -707,81 +707,115 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
       );
     });
 
-    it('should define tall vertical batchSideButton and batchSideButtonInner with constant 2px border and focus ring', () => {
+    it('should define Search/MAL-style right vertical pageRail styles with constant 2px border and focus ring', () => {
       const stylesContent = fs.readFileSync(stylesPath, 'utf8');
-      const sideButtonMatch = stylesContent.match(/batchSideButton:\s*\{[\s\S]*?\}/);
-      assert.ok(sideButtonMatch, 'Should find batchSideButton in detail.styles.ts');
+      const railMatch = stylesContent.match(/pageRail:\s*\{[\s\S]*?\}/);
+      assert.ok(railMatch, 'Should find pageRail in detail.styles.ts');
       assert.ok(
-        sideButtonMatch[0].includes("alignSelf: 'stretch'") || sideButtonMatch[0].includes('alignSelf: "stretch"'),
-        'batchSideButton must use alignSelf: stretch to span the full vertical height of the grid',
+        railMatch[0].includes('width: 54') && railMatch[0].includes("overflow: 'visible'"),
+        'pageRail must define width: 54 and overflow: visible',
       );
 
-      const sideButtonInnerMatch = stylesContent.match(/batchSideButtonInner:\s*\{[\s\S]*?\}/);
-      assert.ok(sideButtonInnerMatch, 'Should find batchSideButtonInner in detail.styles.ts');
+      const railButtonMatch = stylesContent.match(/pageRailButton:\s*\{[\s\S]*?\}/);
+      assert.ok(railButtonMatch, 'Should find pageRailButton in detail.styles.ts');
       assert.ok(
-        sideButtonInnerMatch[0].includes('borderWidth: 2') &&
-          sideButtonInnerMatch[0].includes("borderColor: 'transparent'"),
-        'batchSideButtonInner must define constant 2px transparent border in idle (Rule 8)',
+        railButtonMatch[0].includes('width: 48') && railButtonMatch[0].includes('minHeight: 76'),
+        'pageRailButton must match Search/MAL pill dimensions (width: 48, minHeight: 76)',
       );
 
-      const innerFocusedMatch = stylesContent.match(/batchSideButtonInnerFocused:\s*\{[\s\S]*?\}/);
-      assert.ok(innerFocusedMatch, 'Should find batchSideButtonInnerFocused');
+      const railButtonInnerMatch = stylesContent.match(/pageRailButtonInner:\s*\{[\s\S]*?\}/);
+      assert.ok(railButtonInnerMatch, 'Should find pageRailButtonInner in detail.styles.ts');
       assert.ok(
-        innerFocusedMatch[0].includes('borderColor: theme.colors.focusRing'),
-        'batchSideButtonInnerFocused must highlight with theme.colors.focusRing',
+        railButtonInnerMatch[0].includes('borderWidth: 2') &&
+          railButtonInnerMatch[0].includes('borderColor: theme.colors.borderSubtle') &&
+          railButtonInnerMatch[0].includes('theme.colors.surfaceGlass') &&
+          !railButtonInnerMatch[0].includes('rgba('),
+        'pageRailButtonInner must define constant 2px border and semantic surfaceGlass background (Rule 8)',
+      );
+
+      const railNextInnerMatch = stylesContent.match(/pageRailNextInner:\s*\{[\s\S]*?\}/);
+      assert.ok(railNextInnerMatch, 'Should find pageRailNextInner in detail.styles.ts');
+      assert.ok(
+        railNextInnerMatch[0].includes('borderColor: theme.colors.primary') &&
+          railNextInnerMatch[0].includes('backgroundColor: theme.colors.primaryTint'),
+        'pageRailNextInner must highlight SUCC with primary border and primaryTint',
+      );
+
+      const innerFocusedMatch = stylesContent.match(/pageRailButtonInnerFocused:\s*\{[\s\S]*?\}/);
+      assert.ok(innerFocusedMatch, 'Should find pageRailButtonInnerFocused');
+      assert.ok(
+        innerFocusedMatch[0].includes('borderColor: theme.colors.focusRing') &&
+          innerFocusedMatch[0].includes('theme.colors.surfaceGlassElevated') &&
+          !innerFocusedMatch[0].includes('rgba('),
+        'pageRailButtonInnerFocused must highlight with theme.colors.focusRing and surfaceGlassElevated',
       );
     });
 
-    it('should flank episode grid with left (PREC) and right (SUCC) vertical batch buttons conditionally', () => {
+    it('should render Search/MAL-style right vertical pageRail with PREC, counter, and SUCC conditionally', () => {
       const gridContent = fs.readFileSync(gridPath, 'utf8');
       assert.ok(
-        gridContent.includes('styles.gridOuterContainer'),
-        'DetailEpisodesGrid must wrap grid and side buttons in styles.gridOuterContainer',
+        gridContent.includes('styles.gridOuterContainer') &&
+          gridContent.includes('styles.pageRail') &&
+          gridContent.includes('styles.pageRailCounter'),
+        'DetailEpisodesGrid must wrap grid and right-side pageRail in styles.gridOuterContainer',
       );
 
       // Previous batch button check
       assert.ok(
         gridContent.includes('hasPrevBatch && prevBatch && ('),
-        'Left batch button must conditionally render only when earlier batches exist',
+        'PREC button must conditionally render only when earlier batches exist',
       );
       assert.ok(
-        gridContent.includes('onSelectBatch(activeBatchIndex - 1'),
-        'Left batch button must advance to previous batch (activeBatchIndex - 1)',
+        gridContent.includes("handleSelectRailBatch(activeBatchIndex - 1, 'prev')") &&
+          gridContent.includes("onSelectBatch(nextIndex, null, source)"),
+        'PREC button must advance to previous batch while retaining rail focus',
       );
       assert.ok(
         gridContent.includes('<CaretLeft'),
-        'Left batch button must render CaretLeft icon',
+        'PREC button must render CaretLeft icon',
       );
       assert.ok(
-        gridContent.includes('>PREC<') || gridContent.includes('PREC'),
-        'Left batch button must display PREC indicator',
+        gridContent.includes('PREC'),
+        'PREC button must display PREC label',
+      );
+
+      // Counter check
+      assert.ok(
+        gridContent.includes('styles.pageRailCounterCurrent') &&
+          gridContent.includes('styles.pageRailDivider') &&
+          gridContent.includes('styles.pageRailCounterTotal') &&
+          gridContent.includes('SCAGLIONE ${activeBatchIndex + 1} DI ${episodeBatches.length}'),
+        'pageRail must render current/total batch counter between PREC and SUCC',
       );
 
       // Next batch button check
       assert.ok(
         gridContent.includes('hasNextBatch && nextBatch && ('),
-        'Right batch button must conditionally render only when subsequent batches exist',
+        'SUCC button must conditionally render only when subsequent batches exist',
       );
       assert.ok(
-        gridContent.includes('onSelectBatch(activeBatchIndex + 1'),
-        'Right batch button must advance to next batch (activeBatchIndex + 1)',
+        gridContent.includes("handleSelectRailBatch(activeBatchIndex + 1, 'next')") &&
+          gridContent.includes("onSelectBatch(nextIndex, null, source)"),
+        'SUCC button must advance to next batch while retaining rail focus',
       );
       assert.ok(
         gridContent.includes('<CaretRight'),
-        'Right batch button must render CaretRight icon',
+        'SUCC button must render CaretRight icon',
       );
       assert.ok(
-        gridContent.includes('>SUCC<') || gridContent.includes('SUCC'),
-        'Right batch button must display SUCC indicator',
+        gridContent.includes('SUCC'),
+        'SUCC button must display SUCC label',
       );
     });
 
-    it('should pass noOuterBorderFocused to side batch buttons to prevent duplicate rings per Rule 8', () => {
+    it('should pass noOuterBorderFocused and focusScale 1.03 to pageRail buttons to prevent duplicate rings per Rule 8', () => {
       const gridContent = fs.readFileSync(gridPath, 'utf8');
-      const sideButtonMatches = gridContent.match(/styles\.batchSideButton[\s\S]*?focusedStyle=\{styles\.noOuterBorderFocused\}/g);
+      const railButtonMatches = gridContent.match(
+        /focusScale=\{1\.03\}[\s\S]*?style=\{styles\.pageRailButton\}[\s\S]*?focusedStyle=\{styles\.noOuterBorderFocused\}/g,
+      );
       assert.ok(
-        sideButtonMatches && sideButtonMatches.length >= 2,
-        'Both previous and next side batch buttons must pass focusedStyle={styles.noOuterBorderFocused}',
+        railButtonMatches && railButtonMatches.length >= 2,
+        'Both PREC and SUCC pageRail buttons must pass focusScale={1.03} and focusedStyle={styles.noOuterBorderFocused}',
       );
     });
 
@@ -809,72 +843,150 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
       assert.strictEqual(b2 < batches.length - 1, false, 'Batch 2 must have no next batch');
     });
 
-    it('should configure batchSideButton with height 100% and top/bottom padding to stretch across the full grid height without overflowing', () => {
-      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
-      const sideButtonMatch = stylesContent.match(/batchSideButton:\s*\{[\s\S]*?\}/);
-      assert.ok(sideButtonMatch, 'Should find batchSideButton');
-      assert.ok(
-        sideButtonMatch[0].includes("height: '100%'") || sideButtonMatch[0].includes('height: "100%"'),
-        'batchSideButton must specify height: 100% to prevent Yoga vertical height collapse',
-      );
-      assert.ok(
-        sideButtonMatch[0].includes('paddingTop: 8') && sideButtonMatch[0].includes('paddingBottom: 60'),
-        'batchSideButton must use paddingTop: 8 and paddingBottom: 60 to align with card content area without overflowing',
-      );
-
-      const placeholderMatch = stylesContent.match(/batchSidePlaceholder:\s*\{[\s\S]*?\}/);
-      assert.ok(placeholderMatch, 'Should find batchSidePlaceholder in detail.styles.ts');
-      assert.ok(
-        placeholderMatch[0].includes('width: 44'),
-        'batchSidePlaceholder must match width: 44',
-      );
-    });
-
-    it('should configure gridOuterContainer with overflow: visible and render batchSidePlaceholder for horizontal layout stability', () => {
-      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
-      const outerMatch = stylesContent.match(/gridOuterContainer:\s*\{[\s\S]*?\}/);
-      assert.ok(outerMatch, 'Should find gridOuterContainer');
-      assert.ok(
-        outerMatch[0].includes("overflow: 'visible'") || outerMatch[0].includes('overflow: "visible"'),
-        'gridOuterContainer must specify overflow: visible per Rule 4',
-      );
-
+    it('should retain focus on PREC/SUCC across batch changes and gracefully transfer at boundaries', () => {
       const gridContent = fs.readFileSync(gridPath, 'utf8');
       assert.ok(
-        gridContent.includes('!hasPrevBatch && episodeBatches.length > 1 && ('),
-        'Must render batchSidePlaceholder on the left when hasPrevBatch is false in multi-batch series',
+        gridContent.includes('prevButtonRef') &&
+          gridContent.includes('nextButtonRef') &&
+          gridContent.includes('pendingPaginationFocus') &&
+          gridContent.includes('autoFocusPrev') &&
+          gridContent.includes('autoFocusNext'),
+        'DetailEpisodesGrid must retain pagination rail focus via refs and autoFocus fallbacks',
       );
       assert.ok(
-        gridContent.includes('!hasNextBatch && episodeBatches.length > 1 && ('),
-        'Must render batchSidePlaceholder on the right when hasNextBatch is false in multi-batch series',
-      );
-    });
-
-    it('should use stable sideButtonsOffset for multi-batch anime to prevent card sizing and column jitter between batches', () => {
-      const gridContent = fs.readFileSync(gridPath, 'utf8');
-      assert.ok(
-        gridContent.includes('sideButtonsOffset = episodeBatches.length > 1 ? 96 : 0'),
-        'sideButtonsOffset must be stably 96 for multi-batch anime to prevent card size jitter across batches',
-      );
-    });
-
-    it('should safely hand off focus to target episode when advancing batches (including episode 0)', () => {
-      const gridContent = fs.readFileSync(gridPath, 'utf8');
-      assert.ok(
-        gridContent.includes('const targetEp = episodeBatches[prevIdx]?.episodes[0]?.number ?? null;') &&
-          gridContent.includes('onSelectBatch(activeBatchIndex - 1, targetEp);'),
-        'Previous side button must compute targetEp and pass to onSelectBatch without falsy suppression',
-      );
-      assert.ok(
-        gridContent.includes('const targetEp = episodeBatches[nextIdx]?.episodes[0]?.number ?? null;') &&
-          gridContent.includes('onSelectBatch(activeBatchIndex + 1, targetEp);'),
-        'Next side button must compute targetEp and pass to onSelectBatch without falsy suppression',
+        gridContent.includes('key={`detail-pagination-${hasPrevBatch ? \'p\' : \'np\'}-${hasNextBatch ? \'n\' : \'nn\'}`}'),
+        'pageRail must re-key when PREC/SUCC visibility toggles so LRUD vertical order stays exact',
       );
 
       const indexContent = fs.readFileSync(indexPath, 'utf8');
       assert.ok(
-        indexContent.includes('handleSelectBatch = useCallback((idx: number, focusEpisodeNumber?: number | null)'),
-        'handleSelectBatch in DetailScreen must accept focusEpisodeNumber and set pendingFocusEpisodeNumber',
+        indexContent.includes('pendingPaginationFocus') &&
+          indexContent.includes('setPendingPaginationFocus(source)') &&
+          indexContent.includes('handleClearPaginationFocus'),
+        'DetailScreen must coordinate pendingPaginationFocus across rail and batch tabs/cards',
+      );
+    });
+
+    it('should configure gridOuterContainer with overflow: visible, gap 10, and static LRUD key', () => {
+      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
+      const outerMatch = stylesContent.match(/gridOuterContainer:\s*\{[\s\S]*?\}/);
+      assert.ok(outerMatch, 'Should find gridOuterContainer');
+      assert.ok(
+        outerMatch[0].includes("overflow: 'visible'") && outerMatch[0].includes('gap: 10'),
+        'gridOuterContainer must specify overflow: visible and gap: 10',
+      );
+
+      const placeholderMatch = stylesContent.match(/pageRailPlaceholder:\s*\{[\s\S]*?\}/);
+      assert.ok(placeholderMatch && placeholderMatch[0].includes('width: 54'), 'pageRailPlaceholder must match width: 54');
+
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('key="detail-episodes-outer"') &&
+          gridContent.includes('key="detail-episodes-slot"') &&
+          gridContent.includes('styles.episodesSlot') &&
+          gridContent.includes('key={`episodes-scroll-b${activeBatchIndex}`}'),
+        'DetailEpisodesGrid must keep static outer key + persistent episodesSlot to preserve [episodesSlot, pageRail] LRUD order across batch remounts',
+      );
+      assert.ok(
+        gridContent.includes('isRailTransitionRef'),
+        'DetailEpisodesGrid must guard against transient LRUD recalculateFocus bounces during rail key transitions',
+      );
+    });
+
+    it('should preserve [episodesSlot, pageRail] D-Pad navigation across multi-batch transitions (0 -> 1 -> 2 -> 1 -> 0)', () => {
+      const lrud = new Lrud();
+      lrud.registerNode('split', { orientation: 'horizontal' });
+      lrud.registerNode('left', { parent: 'split', orientation: 'vertical' });
+      lrud.registerNode('poster', { parent: 'left', isFocusable: true });
+      lrud.registerNode('right', { parent: 'split', orientation: 'vertical' });
+      lrud.registerNode('tabs', { parent: 'right', orientation: 'horizontal' });
+      lrud.registerNode('tab0', { parent: 'tabs', isFocusable: true });
+      lrud.registerNode('outer', { parent: 'right', orientation: 'horizontal' });
+      lrud.registerNode('epSlot', { parent: 'outer', orientation: 'vertical' });
+
+      const mountGrid = (gridId: string, startEp: number, cols = 3, count = 6) => {
+        lrud.registerNode(gridId, { parent: 'epSlot', orientation: 'vertical', isIndexAlign: true });
+        for (let r = 0; r * cols < count; r++) {
+          const rowId = `${gridId}_r${r}`;
+          lrud.registerNode(rowId, { parent: gridId, orientation: 'horizontal' });
+          for (let c = 0; c < cols && r * cols + c < count; c++) {
+            const epNum = startEp + r * cols + c;
+            lrud.registerNode(`${gridId}_ep${epNum}`, { parent: rowId, isFocusable: true });
+          }
+        }
+      };
+
+      // Batch 0: [epSlot (0), rail0 (1)]
+      mountGrid('grid0', 1);
+      lrud.registerNode('rail0', { parent: 'outer', orientation: 'vertical' });
+      lrud.registerNode('succ0', { parent: 'rail0', isFocusable: true });
+
+      lrud.assignFocus('grid0_ep1');
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid0_ep2');
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid0_ep5');
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid0_ep6');
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'succ0');
+
+      // Transition 0 -> 1 (rail re-keys np-n -> p-n)
+      lrud.unregisterNode('grid0', { forceRefocus: true });
+      lrud.unregisterNode('rail0', { forceRefocus: true });
+      mountGrid('grid1', 21);
+      lrud.registerNode('rail1', { parent: 'outer', orientation: 'vertical' });
+      lrud.registerNode('prec1', { parent: 'rail1', isFocusable: true });
+      lrud.registerNode('succ1', { parent: 'rail1', isFocusable: true });
+      lrud.assignFocus('succ1');
+
+      // Transition 1 -> 2 (rail stays mounted as p-n while grid1 unmounts & grid2 mounts inside epSlot!)
+      lrud.unregisterNode('grid1', { forceRefocus: true });
+      mountGrid('grid2', 41);
+      assert.deepStrictEqual(
+        lrud.getNode('outer')?.children?.map((c) => c.id),
+        ['epSlot', 'rail1'],
+        'epSlot must stay index 0 and pageRail index 1 when middle batches swap',
+      );
+
+      // Pressing LEFT from SUCC in batch 2 must enter batch 2 episodes, NOT DetailHeroPanel!
+      lrud.handleKeyEvent({ direction: 'left' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid2_ep41');
+
+      // Navigating within batch 2 episodes (RIGHT, DOWN, LEFT, LEFT back to Hero)
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid2_ep42');
+      lrud.handleKeyEvent({ direction: 'down' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid2_ep45');
+      lrud.handleKeyEvent({ direction: 'left' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid2_ep44');
+      lrud.handleKeyEvent({ direction: 'left' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'poster');
+
+      // Re-entering batch 2 from Hero and moving right into pageRail
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'grid2_ep44');
+      lrud.handleKeyEvent({ direction: 'right' });
+      lrud.handleKeyEvent({ direction: 'right' });
+      lrud.handleKeyEvent({ direction: 'right' });
+      assert.strictEqual(lrud.currentFocusNode?.id, 'succ1');
+    });
+
+    it('should use stable railOffset (64) for multi-batch anime to prevent card sizing and column jitter between batches', () => {
+      const gridContent = fs.readFileSync(gridPath, 'utf8');
+      assert.ok(
+        gridContent.includes('const railOffset = showPagination ? 64 : 0;'),
+        'railOffset must be stably 64 for multi-batch anime to prevent card size jitter across batches',
+      );
+    });
+
+    it('should clear pagination focus when handling episode focus or selecting a batch tab', () => {
+      const indexContent = fs.readFileSync(indexPath, 'utf8');
+      assert.ok(
+        indexContent.includes('handleSelectBatch = useCallback((') &&
+          indexContent.includes('focusEpisodeNumber?: number | null') &&
+          indexContent.includes("source?: 'prev' | 'next'"),
+        'handleSelectBatch in DetailScreen must distinguish rail pagination from batch tab focus handoff',
       );
     });
 
@@ -888,53 +1000,11 @@ describe('Detail Modular Architecture & TV Leanback Components', () => {
       );
     });
 
-    it('should verify dead chunky badge and label styles are removed from detail.styles.ts', () => {
+    it('should verify old batchSideButton styles are removed in favor of pageRail', () => {
       const stylesContent = fs.readFileSync(stylesPath, 'utf8');
-      assert.ok(!stylesContent.includes('batchSideButtonBadge:'), 'batchSideButtonBadge must be removed');
-      assert.ok(!stylesContent.includes('batchSideButtonLabel:'), 'batchSideButtonLabel must be removed');
-      assert.ok(!stylesContent.includes('batchSideButtonRange:'), 'batchSideButtonRange must be removed');
-    });
-
-    it('should configure delicate, semi-transparent pill style for batchSideButtonInner with width 24 and centered single icon', () => {
-      const stylesContent = fs.readFileSync(stylesPath, 'utf8');
-      const innerMatch = stylesContent.match(/batchSideButtonInner:\s*\{[\s\S]*?\}/);
-      assert.ok(innerMatch, 'Should find batchSideButtonInner');
-      assert.ok(
-        innerMatch[0].includes('width: 24'),
-        'batchSideButtonInner must be slim with width: 24',
-      );
-      assert.ok(
-        innerMatch[0].includes('borderRadius: theme.radius.full'),
-        'batchSideButtonInner must use pill shape borderRadius: theme.radius.full',
-      );
-      assert.ok(
-        innerMatch[0].includes('theme.colors.surfaceGlass') &&
-          !innerMatch[0].includes('rgba('),
-        'batchSideButtonInner must use semantic theme.colors.surfaceGlass background without hardcoded rgba',
-      );
-
-      const innerFocusedMatch = stylesContent.match(/batchSideButtonInnerFocused:\s*\{[\s\S]*?\}/);
-      assert.ok(innerFocusedMatch, 'Should find batchSideButtonInnerFocused');
-      assert.ok(
-        innerFocusedMatch[0].includes('theme.colors.surfaceGlassElevated') &&
-          !innerFocusedMatch[0].includes('rgba('),
-        'batchSideButtonInnerFocused must use semantic theme.colors.surfaceGlassElevated background without hardcoded rgba',
-      );
-
-      const gridContent = fs.readFileSync(gridPath, 'utf8');
-      assert.ok(
-        !gridContent.includes('styles.batchSideButtonBadge') &&
-          !gridContent.includes('styles.batchSideButtonLabel'),
-        'Must remove text badges and labels from side buttons in favor of single clean icon',
-      );
-    });
-
-    it('should assign dynamic LRUD key to gridOuterContainer to rebuild spatial tree in exact visual order on batch change', () => {
-      const gridContent = fs.readFileSync(gridPath, 'utf8');
-      assert.ok(
-        gridContent.includes('key={`episodes-grid-${activeBatchIndex}-outer`}'),
-        'gridOuterContainer must have key matching episodes-grid-${activeBatchIndex}-outer',
-      );
+      assert.ok(!stylesContent.includes('batchSideButton:'), 'batchSideButton must be removed');
+      assert.ok(!stylesContent.includes('batchSidePlaceholder:'), 'batchSidePlaceholder must be removed');
+      assert.ok(!stylesContent.includes('batchSideButtonInner:'), 'batchSideButtonInner must be removed');
     });
 
     it('should pass target episode when selecting batch tabs to auto-focus first episode of selected batch', () => {

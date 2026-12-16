@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { View, Text, useWindowDimensions } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import {
   SpatialNavigationScrollView,
   SpatialNavigationView,
+  type SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
 import {
   HardDrives,
@@ -12,12 +13,14 @@ import {
   CaretRight,
   SquaresFour,
 } from 'phosphor-react-native';
-import { TVFocusable, TVBadge } from '@/components';
+import { TVFocusable, TVBadge, TVMouseScrollArea } from '@/components';
 import type { Episode, VideoServer } from '@/types';
 import type { EpisodeBatch } from '../helpers';
 import { DetailEpisodeCard } from './DetailEpisodeCard';
 import { DetailEpisodesSkeleton } from './DetailEpisodesSkeleton';
 import { styles } from '../detail.styles';
+
+export type DetailPaginationFocusTarget = 'prev' | 'next' | null;
 
 export interface DetailEpisodesGridProps {
   isLoading?: boolean;
@@ -28,15 +31,21 @@ export interface DetailEpisodesGridProps {
   onSelectServer: (serverId: string) => void;
   episodeBatches: EpisodeBatch[];
   activeBatchIndex: number;
-  onSelectBatch: (index: number, focusEpisodeNumber?: number | null) => void;
+  onSelectBatch: (
+    index: number,
+    focusEpisodeNumber?: number | null,
+    source?: 'prev' | 'next',
+  ) => void;
   progressMap: Map<number, number>;
   episodeMetadataMap: Record<number, any>;
   backdropUrl: string | null | undefined;
   posterUrl: string | null | undefined;
   pendingFocusEpisodeNumber?: number | null;
+  pendingPaginationFocus?: DetailPaginationFocusTarget;
   onEpisodeFocus: (episode: Episode) => void;
   onEpisodeSelect: (episode: Episode) => void;
   onClearFocusedEpisode: () => void;
+  onClearPaginationFocus?: () => void;
 }
 
 export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(({
@@ -54,25 +63,98 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
   backdropUrl,
   posterUrl,
   pendingFocusEpisodeNumber = null,
+  pendingPaginationFocus = null,
   onEpisodeFocus,
   onEpisodeSelect,
   onClearFocusedEpisode,
+  onClearPaginationFocus,
 }) => {
   const { theme, rt } = useUnistyles();
   void rt.themeName;
   const hasEpisodes = activeEpisodes.length > 0;
 
+  const prevButtonRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const nextButtonRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const isRailTransitionRef = useRef<boolean>(false);
+
+  const showPagination = episodeBatches.length > 1;
   const hasPrevBatch = activeBatchIndex > 0;
   const hasNextBatch = activeBatchIndex < episodeBatches.length - 1;
   const prevBatch = hasPrevBatch ? episodeBatches[activeBatchIndex - 1] : null;
   const nextBatch = hasNextBatch ? episodeBatches[activeBatchIndex + 1] : null;
 
+  useEffect(() => {
+    if (!pendingPaginationFocus || !showPagination) {
+      isRailTransitionRef.current = false;
+      return;
+    }
+    const targetRef =
+      pendingPaginationFocus === 'next'
+        ? hasNextBatch
+          ? nextButtonRef
+          : hasPrevBatch
+            ? prevButtonRef
+            : null
+        : hasPrevBatch
+          ? prevButtonRef
+          : hasNextBatch
+            ? nextButtonRef
+            : null;
+    if (!targetRef) {
+      isRailTransitionRef.current = false;
+      return;
+    }
+    try {
+      targetRef.current?.focus();
+    } catch {
+      // Node registration may still be flushing; deferred focus below handles it
+    }
+    const timer = setTimeout(() => {
+      try {
+        targetRef.current?.focus();
+      } catch {
+        // Ignore if unmounted
+      } finally {
+        isRailTransitionRef.current = false;
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeBatchIndex, hasPrevBatch, hasNextBatch, showPagination, pendingPaginationFocus]);
+
+  const handleEpisodeCardFocus = useCallback(
+    (episode: Episode) => {
+      if (isRailTransitionRef.current) return;
+      onEpisodeFocus(episode);
+    },
+    [onEpisodeFocus],
+  );
+
+  const handleHeaderControlFocus = useCallback(() => {
+    if (!isRailTransitionRef.current) {
+      onClearPaginationFocus?.();
+    }
+    onClearFocusedEpisode();
+  }, [onClearFocusedEpisode, onClearPaginationFocus]);
+
+  const handleRailButtonFocus = useCallback(() => {
+    isRailTransitionRef.current = false;
+    onClearFocusedEpisode();
+  }, [onClearFocusedEpisode]);
+
+  const handleSelectRailBatch = useCallback(
+    (nextIndex: number, source: 'prev' | 'next') => {
+      isRailTransitionRef.current = true;
+      onSelectBatch(nextIndex, null, source);
+    },
+    [onSelectBatch],
+  );
+
   // Dynamic responsive grid calculation for episodes based on available viewport width (40% left / 60% right, 156+10 target)
   const { width: windowWidth } = useWindowDimensions();
-  const sideButtonsOffset = episodeBatches.length > 1 ? 96 : 0;
+  const railOffset = showPagination ? 64 : 0;
   const availableGridWidth = Math.max(
     300,
-    windowWidth * 0.60 - 88 - sideButtonsOffset,
+    windowWidth * 0.60 - 88 - railOffset,
   );
   const numColumns = Math.max(
     2,
@@ -91,6 +173,15 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
     }
     return rows;
   }, [displayedEpisodes, numColumns]);
+
+  const autoFocusPrev =
+    pendingPaginationFocus === 'prev'
+      ? hasPrevBatch
+      : pendingPaginationFocus === 'next' && !hasNextBatch && hasPrevBatch;
+  const autoFocusNext =
+    pendingPaginationFocus === 'next'
+      ? hasNextBatch
+      : pendingPaginationFocus === 'prev' && !hasPrevBatch && hasNextBatch;
 
   return (
     <SpatialNavigationView direction="vertical" style={styles.rightPanel}>
@@ -116,7 +207,10 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
                 label={`${servers.length} disponibili`}
               />
             </View>
+            <TVMouseScrollArea horizontal showHoverArrows style={styles.horizontalScrollView}>
+              {(scrollRef) => (
             <SpatialNavigationScrollView
+              ref={scrollRef as any}
               horizontal
               offsetFromStart={16}
               style={styles.horizontalScrollView}
@@ -128,7 +222,7 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
                   return (
                     <TVFocusable
                       key={server.id}
-                      onFocus={onClearFocusedEpisode}
+                      onFocus={handleHeaderControlFocus}
                       onSelect={() => onSelectServer(server.id)}
                       style={[
                         styles.serverPill,
@@ -162,11 +256,13 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
                 })}
               </SpatialNavigationView>
             </SpatialNavigationScrollView>
+              )}
+            </TVMouseScrollArea>
           </View>
         )}
 
         {/* Episode Batch Tabs (Scaglioni: 1-20, 21-40, etc.) */}
-        {episodeBatches.length > 1 && (
+        {showPagination && (
           <View style={styles.batchSelectorContainer}>
             <View style={styles.batchLabelRow}>
               <SquaresFour size={16} color={theme.colors.primary} />
@@ -178,7 +274,10 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
               />
             </View>
             <View style={styles.batchTabsContainer}>
+              <TVMouseScrollArea horizontal showHoverArrows style={styles.batchTabsScrollView}>
+                {(scrollRef) => (
               <SpatialNavigationScrollView
+                ref={scrollRef as any}
                 horizontal
                 offsetFromStart={16}
                 style={styles.batchTabsScrollView}
@@ -191,7 +290,7 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
                       <TVFocusable
                         key={`batch-tab-${idx}-${batch.label}`}
                         accessibilityLabel={`Scaglione episodi ${batch.label}`}
-                        onFocus={onClearFocusedEpisode}
+                        onFocus={handleHeaderControlFocus}
                         onSelect={() => onSelectBatch(idx, batch.episodes[0]?.number)}
                         style={[
                           styles.batchTab,
@@ -214,6 +313,8 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
                   })}
                 </SpatialNavigationView>
               </SpatialNavigationScrollView>
+                )}
+              </TVMouseScrollArea>
             </View>
           </View>
         )}
@@ -221,9 +322,8 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
 
       {/* Episode Grid, Skeleton/Loading State, or Empty State */}
       {isLoading ? (
-        episodeBatches.length > 1 ? (
+        showPagination ? (
           <View style={styles.gridOuterContainer} pointerEvents="none">
-            <View style={styles.batchSidePlaceholder} />
             <DetailEpisodesSkeleton
               numColumns={numColumns}
               cardWidth={cardWidth}
@@ -231,7 +331,7 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
               rowsCount={2}
               label="Caricamento episodi in corso..."
             />
-            <View style={styles.batchSidePlaceholder} />
+            <View style={styles.pageRailPlaceholder} />
           </View>
         ) : (
           <DetailEpisodesSkeleton
@@ -255,137 +355,168 @@ export const DetailEpisodesGrid: React.FC<DetailEpisodesGridProps> = React.memo(
         </View>
       ) : (
         <SpatialNavigationView
-          key={`episodes-grid-${activeBatchIndex}-outer`}
+          key="detail-episodes-outer"
           direction="horizontal"
           style={styles.gridOuterContainer}
         >
-          {/* Previous Batch Vertical Button (Left side of grid) */}
-          {hasPrevBatch && prevBatch && (
-            <TVFocusable
-              onFocus={onClearFocusedEpisode}
-              onSelect={() => {
-                const prevIdx = activeBatchIndex - 1;
-                const targetEp = episodeBatches[prevIdx]?.episodes[0]?.number ?? null;
-                onSelectBatch(activeBatchIndex - 1, targetEp);
-              }}
-              style={styles.batchSideButton}
-              focusedStyle={styles.noOuterBorderFocused}
-              accessibilityLabel={`Scaglione precedente (PREC) ${prevBatch.label}`}
-            >
-              {({ isFocused }) => (
-                <View
-                  style={[
-                    styles.batchSideButtonInner,
-                    isFocused && styles.batchSideButtonInnerFocused,
-                  ]}
-                >
-                  <CaretLeft
-                    size={18}
-                    weight="bold"
-                    color={
-                      isFocused
-                        ? theme.colors.focusRing
-                        : theme.colors.textMuted
-                    }
-                  />
-                </View>
-              )}
-            </TVFocusable>
-          )}
-          {!hasPrevBatch && episodeBatches.length > 1 && (
-            <View style={styles.batchSidePlaceholder} />
-          )}
-
-          <SpatialNavigationScrollView
-            offsetFromStart={20}
-            style={styles.panelScrollView}
-            contentContainerStyle={styles.episodesGridContent}
+          {/* Persistent slot keeps LRUD child order [episodesSlot (0), pageRail (1)] across batch remounts */}
+          <SpatialNavigationView
+            key="detail-episodes-slot"
+            direction="vertical"
+            style={styles.episodesSlot}
           >
-            <SpatialNavigationView
-              direction="vertical"
-              alignInGrid
-              key={`episodes-grid-${activeBatchIndex}`}
-              style={styles.episodesGrid}
+            <TVMouseScrollArea fillContainer>
+              {(scrollRef) => (
+            <SpatialNavigationScrollView
+              ref={scrollRef as any}
+              key={`episodes-scroll-b${activeBatchIndex}`}
+              offsetFromStart={20}
+              style={styles.panelScrollView}
+              contentContainerStyle={styles.episodesGridContent}
             >
-              {episodeRows.map((row, rIdx) => (
-                <SpatialNavigationView
-                  key={`ep-row-${rIdx}`}
-                  direction="horizontal"
-                  style={styles.episodeRow}
-                >
-                  {row.map((episode) => {
-                    const progressPercent = progressMap.get(episode.number);
-                    const epMeta = episodeMetadataMap[episode.number];
-                    const epThumbnail =
-                      epMeta?.thumbnail ||
-                      episode.thumbnail ||
-                      backdropUrl ||
-                      posterUrl ||
-                      null;
-                    const epTitle =
-                      epMeta?.title ||
-                      episode.title ||
-                      `Episodio ${episode.number}`;
+              <SpatialNavigationView
+                direction="vertical"
+                alignInGrid
+                key={`episodes-grid-${activeBatchIndex}`}
+                style={styles.episodesGrid}
+              >
+                {episodeRows.map((row, rIdx) => (
+                  <SpatialNavigationView
+                    key={`ep-row-${rIdx}`}
+                    direction="horizontal"
+                    style={styles.episodeRow}
+                  >
+                    {row.map((episode) => {
+                      const progressPercent = progressMap.get(episode.number);
+                      const epMeta = episodeMetadataMap[episode.number];
+                      const epThumbnail =
+                        epMeta?.thumbnail ||
+                        episode.thumbnail ||
+                        backdropUrl ||
+                        posterUrl ||
+                        null;
+                      const epTitle =
+                        epMeta?.title ||
+                        episode.title ||
+                        `Episodio ${episode.number}`;
 
-                    const isAutoFocusTarget =
-                      pendingFocusEpisodeNumber !== null &&
-                      episode.number === pendingFocusEpisodeNumber;
+                      const isAutoFocusTarget =
+                        !pendingPaginationFocus &&
+                        pendingFocusEpisodeNumber !== null &&
+                        episode.number === pendingFocusEpisodeNumber;
 
-                    return (
-                      <DetailEpisodeCard
-                        key={episode.id || `ep-${episode.number}`}
-                        episode={episode}
-                        cardWidth={cardWidth}
-                        cardHeight={cardHeight}
-                        isAutoFocusTarget={isAutoFocusTarget}
-                        progressPercent={progressPercent}
-                        epThumbnail={epThumbnail}
-                        epTitle={epTitle}
-                        onFocus={onEpisodeFocus}
-                        onSelect={onEpisodeSelect}
-                      />
-                    );
-                  })}
-                </SpatialNavigationView>
-              ))}
-            </SpatialNavigationView>
-          </SpatialNavigationScrollView>
-
-          {!hasNextBatch && episodeBatches.length > 1 && (
-            <View style={styles.batchSidePlaceholder} />
-          )}
-          {/* Next Batch Vertical Button (Right side of grid) */}
-          {hasNextBatch && nextBatch && (
-            <TVFocusable
-              onFocus={onClearFocusedEpisode}
-              onSelect={() => {
-                const nextIdx = activeBatchIndex + 1;
-                const targetEp = episodeBatches[nextIdx]?.episodes[0]?.number ?? null;
-                onSelectBatch(activeBatchIndex + 1, targetEp);
-              }}
-              style={styles.batchSideButton}
-              focusedStyle={styles.noOuterBorderFocused}
-              accessibilityLabel={`Scaglione successivo (SUCC) ${nextBatch.label}`}
-            >
-              {({ isFocused }) => (
-                <View
-                  style={[
-                    styles.batchSideButtonInner,
-                    isFocused && styles.batchSideButtonInnerFocused,
-                  ]}
-                >
-                  <CaretRight
-                    size={18}
-                    weight="bold"
-                    color={
-                      isFocused
-                        ? theme.colors.focusRing
-                        : theme.colors.textMuted
-                    }
-                  />
-                </View>
+                      return (
+                        <DetailEpisodeCard
+                          key={episode.id || `ep-${episode.number}`}
+                          episode={episode}
+                          cardWidth={cardWidth}
+                          cardHeight={cardHeight}
+                          isAutoFocusTarget={isAutoFocusTarget}
+                          progressPercent={progressPercent}
+                          epThumbnail={epThumbnail}
+                          epTitle={epTitle}
+                          onFocus={handleEpisodeCardFocus}
+                          onSelect={onEpisodeSelect}
+                        />
+                      );
+                    })}
+                  </SpatialNavigationView>
+                ))}
+              </SpatialNavigationView>
+            </SpatialNavigationScrollView>
               )}
-            </TVFocusable>
+            </TVMouseScrollArea>
+          </SpatialNavigationView>
+
+          {showPagination && (
+            <SpatialNavigationView
+              key={`detail-pagination-${hasPrevBatch ? 'p' : 'np'}-${hasNextBatch ? 'n' : 'nn'}`}
+              direction="vertical"
+              style={styles.pageRail}
+            >
+              {hasPrevBatch && prevBatch && (
+                <TVFocusable
+                  focusRef={prevButtonRef}
+                  autoFocus={autoFocusPrev}
+                  focusScale={1.03}
+                  accessibilityLabel={`Scaglione precedente (${activeBatchIndex} di ${episodeBatches.length}: ${prevBatch.label})`}
+                  onFocus={handleRailButtonFocus}
+                  onSelect={() => handleSelectRailBatch(activeBatchIndex - 1, 'prev')}
+                  style={styles.pageRailButton}
+                  focusedStyle={styles.noOuterBorderFocused}
+                >
+                  {({ isFocused }) => (
+                    <View
+                      style={[
+                        styles.pageRailButtonInner,
+                        isFocused && styles.pageRailButtonInnerFocused,
+                      ]}
+                    >
+                      <CaretLeft
+                        size={18}
+                        weight="bold"
+                        color={isFocused ? theme.colors.focusRing : theme.colors.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.pageRailButtonText,
+                          isFocused && styles.pageRailButtonTextFocused,
+                        ]}
+                      >
+                        PREC
+                      </Text>
+                    </View>
+                  )}
+                </TVFocusable>
+              )}
+
+              <View
+                style={styles.pageRailCounter}
+                accessibilityLabel={`SCAGLIONE ${activeBatchIndex + 1} DI ${episodeBatches.length}`}
+              >
+                <Text style={styles.pageRailCounterCurrent}>{activeBatchIndex + 1}</Text>
+                <View style={styles.pageRailDivider} />
+                <Text style={styles.pageRailCounterTotal}>{episodeBatches.length}</Text>
+              </View>
+
+              {hasNextBatch && nextBatch && (
+                <TVFocusable
+                  focusRef={nextButtonRef}
+                  autoFocus={autoFocusNext}
+                  focusScale={1.03}
+                  accessibilityLabel={`Scaglione successivo (${activeBatchIndex + 2} di ${episodeBatches.length}: ${nextBatch.label})`}
+                  onFocus={handleRailButtonFocus}
+                  onSelect={() => handleSelectRailBatch(activeBatchIndex + 1, 'next')}
+                  style={styles.pageRailButton}
+                  focusedStyle={styles.noOuterBorderFocused}
+                >
+                  {({ isFocused }) => (
+                    <View
+                      style={[
+                        styles.pageRailButtonInner,
+                        styles.pageRailNextInner,
+                        isFocused && styles.pageRailButtonInnerFocused,
+                      ]}
+                    >
+                      <CaretRight
+                        size={18}
+                        weight="bold"
+                        color={isFocused ? theme.colors.focusRing : theme.colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.pageRailButtonText,
+                          styles.pageRailNextText,
+                          isFocused && styles.pageRailButtonTextFocused,
+                        ]}
+                      >
+                        SUCC
+                      </Text>
+                    </View>
+                  )}
+                </TVFocusable>
+              )}
+            </SpatialNavigationView>
           )}
         </SpatialNavigationView>
       )}

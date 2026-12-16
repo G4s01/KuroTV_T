@@ -351,7 +351,7 @@ describe('P1.3 — MyAnimeList Inherited via KuroSync & Player Auto-Sync', () =>
     });
     assert.strictEqual(dedup.status, 'deduped');
 
-    // 3. Watching threshold blocks ep 2 on a new uncached anime when threshold=3
+    // 3. Watching threshold blocks ep 2 on a new uncached anime when threshold=3, and syncs ep 3
     saveMalSettings({ watchingThresholdEnabled: true, watchingThresholdEpisodes: 3 }, 'prof-autosync');
     const below = await MalSyncService.enqueueOrAutoSyncEpisode({
       animeId: 'dandadan.xyz',
@@ -361,6 +361,92 @@ describe('P1.3 — MyAnimeList Inherited via KuroSync & Player Auto-Sync', () =>
       totalEpisodes: 12,
     });
     assert.strictEqual(below.status, 'below_watching_threshold');
+
+    const atThreshold = await MalSyncService.enqueueOrAutoSyncEpisode({
+      animeId: 'dandadan.xyz',
+      malId: 57334,
+      episodeNumber: 3,
+      title: 'DanDaDan',
+      totalEpisodes: 12,
+    });
+    assert.strictEqual(atThreshold.status, 'synced');
+    assert.strictEqual(atThreshold.targetStatus, 'watching');
+    assert.strictEqual(atThreshold.targetEpisodes, 3);
+
+    // 3b. Empty MAL_LIST_CACHE on TV resolves remote MAL 'watching' status so ep 2 syncs immediately
+    const statusAwareClient = axios.create();
+    const statusPatchCalls: Array<{ url: string; method: string; data: string }> = [];
+    statusAwareClient.request = async (cfg: any) => {
+      statusPatchCalls.push({
+        url: String(cfg.url || ''),
+        method: String(cfg.method || 'GET'),
+        data: String(cfg.data || ''),
+      });
+      if (String(cfg.method).toUpperCase() === 'GET') {
+        if (String(cfg.url).includes('/anime/99001')) {
+          return {
+            data: {
+              id: 99001,
+              title: 'Already Watching Anime',
+              num_episodes: 24,
+              status: 'finished_airing',
+              my_list_status: {
+                status: 'watching',
+                num_episodes_watched: 1,
+                score: 0,
+              },
+            },
+          } as any;
+        }
+        return {
+          data: {
+            id: 99002,
+            title: 'Already Completed Anime',
+            num_episodes: 12,
+            status: 'finished_airing',
+            my_list_status: {
+              status: 'completed',
+              num_episodes_watched: 12,
+              score: 9,
+            },
+          },
+        } as any;
+      }
+      return {
+        data: {
+          status: 'watching',
+          num_episodes_watched: 2,
+          score: 0,
+        },
+      } as any;
+    };
+    MalClient.setAxiosInstanceForTest(statusAwareClient);
+
+    const watchingFromRemote = await MalSyncService.enqueueOrAutoSyncEpisode({
+      animeId: 'already-watching.xyz',
+      malId: 99001,
+      episodeNumber: 2,
+      title: 'Already Watching Anime',
+      totalEpisodes: 24,
+    });
+    assert.strictEqual(watchingFromRemote.status, 'synced');
+    assert.strictEqual(watchingFromRemote.targetStatus, 'watching');
+    assert.strictEqual(watchingFromRemote.targetEpisodes, 2);
+
+    const completedFromRemote = await MalSyncService.enqueueOrAutoSyncEpisode({
+      animeId: 'already-completed.xyz',
+      malId: 99002,
+      episodeNumber: 3,
+      title: 'Already Completed Anime',
+      totalEpisodes: 12,
+    });
+    assert.strictEqual(completedFromRemote.status, 'skipped_completed');
+    assert.strictEqual(
+      statusPatchCalls.some((c) => c.method === 'PATCH' && c.url.includes('/anime/99002')),
+      false,
+    );
+
+    MalClient.setAxiosInstanceForTest(mockClient);
 
     // 4. completed_only skips partial ep and syncs final ep as completed
     saveMalSettings({ autoSyncMode: 'completed_only', watchingThresholdEnabled: false }, 'prof-autosync');
@@ -445,5 +531,157 @@ describe('P1.3 — MyAnimeList Inherited via KuroSync & Player Auto-Sync', () =>
     assert.ok(malSectionSrc.includes('watchingThresholdEnabled'));
     assert.ok(malSectionSrc.includes('SINCRONIZZA CODA'));
     assert.ok(malSectionSrc.includes('getPendingUpdatesCount'));
+  });
+
+  it('recomputes MAL highwater and removes accidental episodes cleanly without ignoring the series', async () => {
+    createMockProfileStorage('prof-remove');
+    applyRemoteMalAuthRecordForScope('prof-remove', {
+      profileId: 'prof-remove',
+      clientId: 'clientid1234567890abcdef',
+      accessToken: 'acc-remove',
+      refreshToken: 'ref-remove',
+      expiresAt: Date.now() + 3600_000,
+      tokenType: 'Bearer',
+      username: 'OtakuRemove',
+      userId: 888,
+      updatedAt: 1000,
+    });
+    saveMalSettings(
+      {
+        autoSyncMode: 'episodes',
+        watchingThresholdEnabled: false,
+      },
+      'prof-remove',
+    );
+
+    const {
+      computeLocalAppToMalDiffSnapshot,
+      getMalIgnoredAnimeIds,
+      saveMalListCache,
+    } = await import('../src/services/mal');
+
+    // 1. Accidental ep 1 on a not_in_list series queued offline -> removeFromSyncQueue clears it
+    const offlineClient = axios.create();
+    offlineClient.request = async () => {
+      throw { response: { status: 503, data: { error: 'offline' } }, message: '503' };
+    };
+    MalClient.setAxiosInstanceForTest(offlineClient);
+
+    recordAnimeMalMapping({
+      id: 'accidental.xyz',
+      title: 'Accidental Anime',
+      malId: 77001,
+      totalEpisodes: 12,
+    } as AnimeDetail);
+    AppStorage.saveWatchProgress({
+      animeId: 'accidental.xyz',
+      animeTitle: 'Accidental Anime',
+      episodeId: 'acc-ep-1',
+      episodeNumber: 1,
+      currentTime: 1300,
+      duration: 1400,
+      totalEpisodes: 12,
+    });
+    AppStorage.recordMalWatchedHighwater('accidental.xyz', 1);
+    await MalSyncService.enqueueOrAutoSyncEpisode({
+      animeId: 'accidental.xyz',
+      malId: 77001,
+      episodeNumber: 1,
+      title: 'Accidental Anime',
+      totalEpisodes: 12,
+    });
+    assert.strictEqual(AppStorage.getMalWatchedHighwaterForAnime('accidental.xyz'), 1);
+    assert.strictEqual(MalSyncService.getPendingUpdatesCount(), 1);
+
+    // Deleting the single episode from watch history lowers/clears highwater & prunes pending queue
+    AppStorage.removeWatchHistoryItem('accidental.xyz', 'acc-ep-1', 1);
+    assert.strictEqual(AppStorage.getMalWatchedHighwaterForAnime('accidental.xyz'), 0);
+    assert.strictEqual(MalSyncService.getPendingUpdatesCount(), 0);
+
+    // 2. Series watching on MAL at ep 4, user accidentally watched ep 5
+    recordAnimeMalMapping({
+      id: 'partial.xyz',
+      title: 'Partial Anime',
+      malId: 77002,
+      totalEpisodes: 24,
+    } as AnimeDetail);
+    saveMalListCache({
+      watching: [
+        {
+          malId: 77002,
+          title: 'Partial Anime',
+          numEpisodes: 24,
+          status: 'watching',
+          watchedEpisodes: 4,
+          score: 0,
+        },
+      ],
+      plan_to_watch: [],
+      completed: [],
+      updatedAt: Date.now(),
+    });
+
+    for (const ep of [4, 5]) {
+      AppStorage.saveWatchProgress({
+        animeId: 'partial.xyz',
+        animeTitle: 'Partial Anime',
+        episodeId: `partial-ep-${ep}`,
+        episodeNumber: ep,
+        currentTime: 1300,
+        duration: 1400,
+        totalEpisodes: 24,
+      });
+      AppStorage.recordMalWatchedHighwater('partial.xyz', ep);
+    }
+    await MalSyncService.enqueueOrAutoSyncEpisode({
+      animeId: 'partial.xyz',
+      malId: 77002,
+      episodeNumber: 5,
+      title: 'Partial Anime',
+      totalEpisodes: 24,
+    });
+
+    const diffBefore = computeLocalAppToMalDiffSnapshot();
+    assert.strictEqual(diffBefore.proposals.length, 1);
+    assert.strictEqual(diffBefore.proposals[0].targetEpisodes, 5);
+    assert.strictEqual(MalSyncService.getPendingUpdatesCount(), 1);
+
+    const removed = MalSyncService.removeFromSyncQueue({
+      animeIds: ['partial.xyz'],
+      malId: 77002,
+      keepEpisodesUpTo: 4,
+    });
+    assert.strictEqual(removed.removedPendingCount, 1);
+    assert.strictEqual(MalSyncService.getPendingUpdatesCount(), 0);
+    // Ep 4 remains, ep 5 is gone, highwater recomputed to 4
+    assert.strictEqual(AppStorage.getMalWatchedHighwaterForAnime('partial.xyz'), 4);
+    assert.ok(AppStorage.getWatchProgress('partial.xyz', 4));
+    assert.strictEqual(AppStorage.getWatchProgress('partial.xyz', 5), undefined);
+    // Diff has no proposal now, and series was NOT added to MAL_IGNORED_ANIME_IDS
+    const diffAfter = computeLocalAppToMalDiffSnapshot();
+    assert.strictEqual(diffAfter.proposals.length, 0);
+    assert.strictEqual(getMalIgnoredAnimeIds().includes('partial.xyz'), false);
+
+    // Re-watching ep 5 later in the same session still syncs (session dedup for ep 5 cleared)
+    const okClient = axios.create();
+    const calls: string[] = [];
+    okClient.request = async (cfg: any) => {
+      calls.push(`${String(cfg.method).toUpperCase()} ${String(cfg.url)}`);
+      return { data: { status: 'watching', num_episodes_watched: 5, score: 0 } } as any;
+    };
+    MalClient.setAxiosInstanceForTest(okClient);
+    const resync = await MalSyncService.enqueueOrAutoSyncEpisode({
+      animeId: 'partial.xyz',
+      malId: 77002,
+      episodeNumber: 5,
+      title: 'Partial Anime',
+      totalEpisodes: 24,
+    });
+    assert.strictEqual(resync.status, 'synced');
+    assert.ok(calls.some((c) => c.startsWith('PATCH') && c.includes('/anime/77002')));
+
+    // clearWatchHistory clears highwater & pending queue cleanly
+    AppStorage.clearWatchHistory();
+    assert.deepStrictEqual(AppStorage.getMalWatchedHighwater(), {});
   });
 });

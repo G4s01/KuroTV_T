@@ -13,6 +13,7 @@ import {
   Directions,
   SpatialNavigation,
   SpatialNavigationDeviceTypeProvider,
+  useSpatialNavigationDeviceType,
 } from 'react-tv-space-navigation';
 import {
   Platform,
@@ -37,6 +38,15 @@ import {
   MalSyncService,
   consumePendingSearchQuery,
   subscribeExternalSearchQueries,
+  dispatchMouseScroll,
+  MOUSE_SCROLL_EVENT,
+  HARDWARE_KEYBOARD_EVENT,
+  isTextInputFocused,
+  blurCurrentlyFocusedTextInput,
+  resolveGlobalKeyboardDirection,
+  isGlobalSearchShortcut,
+  type HardwareKeyboardEventPayload,
+  type MouseScrollEventPayload,
   type UpdateManifest,
 } from '@/services';
 import { UpdateModal, TVConfirmModal } from '@/components';
@@ -86,11 +96,15 @@ const subscribers: SpatialCallback[] = [];
 const activeDownKeys = new Set<string>();
 let activeRoutePathname = '/';
 let globalVoiceSearchHandler: (() => void) | null = null;
+let globalKeyboardSearchHandler: (() => void) | null = null;
 let lastGlobalVoiceTriggerAt = 0;
+let setGlobalDeviceTypeHandler: ((mode: 'remoteKeys' | 'remotePointer') => void) | null = null;
 
 if (Platform.OS !== 'web') {
   const hwKeyGlobal = globalThis as typeof globalThis & {
     __kurotvHwKeySubscription?: { remove?: () => void };
+    __kurotvHwKeyboardSubscription?: { remove?: () => void };
+    __kurotvMouseScrollSubscription?: { remove?: () => void };
   };
   hwKeyGlobal.__kurotvHwKeySubscription?.remove?.();
   hwKeyGlobal.__kurotvHwKeySubscription = DeviceEventEmitter.addListener('onHWKeyEvent', (event: any) => {
@@ -129,19 +143,63 @@ if (Platform.OS !== 'web') {
 
     const dir = nativeKeyMapping[eventType];
     if (dir) {
+      if (isTextInputFocused()) {
+        if (dir === Directions.UP || dir === Directions.DOWN) {
+          blurCurrentlyFocusedTextInput();
+        } else {
+          return;
+        }
+      }
       const activeSubscriber = subscribers[subscribers.length - 1];
       console.log('[KuroTV_Key] forwarding dir:', dir, 'to subscriber index:', subscribers.length - 1);
       if (activeSubscriber) {
+        setGlobalDeviceTypeHandler?.('remoteKeys');
         activeSubscriber(dir);
       }
     }
   });
+
+  hwKeyGlobal.__kurotvHwKeyboardSubscription?.remove?.();
+  hwKeyGlobal.__kurotvHwKeyboardSubscription = DeviceEventEmitter.addListener(
+    HARDWARE_KEYBOARD_EVENT,
+    (event: HardwareKeyboardEventPayload) => {
+      if (!event || isTextInputFocused()) return;
+      const cleanPath = (activeRoutePathname || '/').replace(/\/$/, '') || '/';
+      if (isGlobalSearchShortcut(event, cleanPath)) {
+        globalKeyboardSearchHandler?.();
+        return;
+      }
+      const navDir = resolveGlobalKeyboardDirection(event, cleanPath);
+      if (!navDir) return;
+      const mappedDir = nativeKeyMapping[navDir];
+      if (!mappedDir) return;
+      const activeSubscriber = subscribers[subscribers.length - 1];
+      if (activeSubscriber) {
+        setGlobalDeviceTypeHandler?.('remoteKeys');
+        activeSubscriber(mappedDir);
+      }
+    },
+  );
+
+  hwKeyGlobal.__kurotvMouseScrollSubscription?.remove?.();
+  hwKeyGlobal.__kurotvMouseScrollSubscription = DeviceEventEmitter.addListener(
+    MOUSE_SCROLL_EVENT,
+    (event: MouseScrollEventPayload) => {
+      if (!event) return;
+      setGlobalDeviceTypeHandler?.('remotePointer');
+      dispatchMouseScroll(event);
+    },
+  );
 }
 
 SpatialNavigation.configureRemoteControl({
   remoteControlSubscriber: (callback) => {
     if (Platform.OS === 'web') {
       const listener = (event: KeyboardEvent) => {
+        const tag = (event.target as { tagName?: string } | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || isTextInputFocused()) {
+          return;
+        }
         const dir = webKeyMapping[event.code];
         if (dir) {
           callback(dir);
@@ -166,6 +224,23 @@ SpatialNavigation.configureRemoteControl({
   },
 });
 
+const DeviceTypeBridge: React.FC = () => {
+  const { deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
+
+  useEffect(() => {
+    setGlobalDeviceTypeHandler = (mode) => {
+      if (deviceTypeRef.current !== mode) {
+        setDeviceType(mode);
+      }
+    };
+    return () => {
+      setGlobalDeviceTypeHandler = null;
+    };
+  }, [deviceTypeRef, setDeviceType]);
+
+  return null;
+};
+
 export default function RootLayout() {
   const { theme } = useUnistyles();
   const router = useRouter();
@@ -185,6 +260,9 @@ export default function RootLayout() {
         pathname: '/search',
         params: { voiceTrigger: String(Date.now()) },
       } as any);
+    };
+    globalKeyboardSearchHandler = () => {
+      router.replace('/search' as any);
     };
 
     const routeExternalQuery = (externalQuery: string) => {
@@ -213,6 +291,7 @@ export default function RootLayout() {
 
     return () => {
       globalVoiceSearchHandler = null;
+      globalKeyboardSearchHandler = null;
       unsubExternal();
     };
   }, [router]);
@@ -303,8 +382,11 @@ export default function RootLayout() {
           } else if (res.wasLoggedOut) {
             setSyncAuthLostModalVisible(true);
           }
-          if (MalAuthService.isConnected() && MalSyncService.getPendingUpdatesCount() > 0) {
-            void MalSyncService.flushPendingUpdates().catch(() => {});
+          if (MalAuthService.isConnected()) {
+            if (MalSyncService.getPendingUpdatesCount() > 0) {
+              void MalSyncService.flushPendingUpdates().catch(() => {});
+            }
+            void MalSyncService.warmListCacheIfStale().catch(() => {});
           }
         })
         .catch(() => {
@@ -318,6 +400,7 @@ export default function RootLayout() {
         const flushMalIfConnected = () => {
           if (MalAuthService.isConnected()) {
             void MalSyncService.flushPendingUpdates().catch(() => {});
+            void MalSyncService.warmListCacheIfStale().catch(() => {});
           }
         };
         if (SyncManager.isConnected()) {
@@ -347,6 +430,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <SpatialNavigationDeviceTypeProvider>
+        <DeviceTypeBridge />
         <StatusBar hidden />
         <Stack
           screenOptions={{

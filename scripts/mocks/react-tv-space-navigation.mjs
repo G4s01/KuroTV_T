@@ -20,6 +20,19 @@ export const SpatialNavigation = {
   configureRemoteControl: () => {},
 };
 
+export const useSpatialNavigationDeviceType = () => ({
+  deviceType: 'remoteKeys',
+  deviceTypeRef: { current: 'remoteKeys' },
+  setDeviceType: () => {},
+  getScrollingIntervalId: () => null,
+  setScrollingIntervalId: () => {},
+});
+
+export const useLockSpatialNavigation = () => ({
+  lock: () => {},
+  unlock: () => {},
+});
+
 export default {
   Directions,
   SpatialNavigationRoot,

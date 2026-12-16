@@ -63,6 +63,7 @@ export interface MalSyncBridge {
   ) => boolean;
   clearProfileDataForScope?: (scopeId: string) => void;
   onSyncScopeChanged?: () => void;
+  onSyncPullSuccess?: () => void;
 }
 
 let registeredMalBridge: MalSyncBridge | null = null;
@@ -1737,6 +1738,12 @@ class SyncManagerClass {
 
       this.isSyncing = false;
       this.notify();
+
+      try {
+        registeredMalBridge?.onSyncPullSuccess?.();
+      } catch {
+        // Non-fatal
+      }
 
       return {
         ok: true,

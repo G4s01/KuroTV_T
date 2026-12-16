@@ -5,6 +5,7 @@ import {
   StyleProp,
   ViewStyle,
   BackHandler,
+  DeviceEventEmitter,
   Platform,
 } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -12,10 +13,20 @@ import {
   SpatialNavigationRoot,
   SpatialNavigationView,
   useLockSpatialNavigation,
+  useSpatialNavigationDeviceType,
 } from "react-tv-space-navigation";
 import { useIsFocused, usePathname, useRouter } from "expo-router";
 
-import { SyncManager, type SyncStatus } from "@/services";
+import {
+  SyncManager,
+  HARDWARE_KEYBOARD_EVENT,
+  MOUSE_BUTTON_EVENT,
+  isMousePointerEvent,
+  isSecondaryMouseClick,
+  type HardwareKeyboardEventPayload,
+  type MouseButtonEventPayload,
+  type SyncStatus,
+} from "@/services";
 import { TvPairingModal } from "@/screens/settings/components/TvPairingModal";
 import { SyncMasterLoginModal } from "@/screens/settings/components/SyncMasterLoginModal";
 import { SyncProfileSwitcherModal } from "@/screens/settings/components/SyncProfileSwitcherModal";
@@ -66,7 +77,9 @@ export const TVScreen: React.FC<TVScreenProps> = ({
 
   const showExitModalRef = useRef(showExitModal);
   const activeProfileModalRef = useRef(activeProfileModal);
+  const handleBackRef = useRef<() => boolean>(() => false);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
 
   useEffect(() => {
     showExitModalRef.current = showExitModal;
@@ -138,9 +151,34 @@ export const TVScreen: React.FC<TVScreenProps> = ({
       return true;
     };
 
+    handleBackRef.current = handleBack;
+
     const subscription = BackHandler.addEventListener(
       "hardwareBackPress",
       handleBack,
+    );
+
+    const mouseButtonSubscription = DeviceEventEmitter.addListener(
+      MOUSE_BUTTON_EVENT,
+      (evt: MouseButtonEventPayload) => {
+        if (evt?.button === "back" && evt?.action === "up") {
+          handleBack();
+        }
+      },
+    );
+
+    const hwKeyboardSubscription = DeviceEventEmitter.addListener(
+      HARDWARE_KEYBOARD_EVENT,
+      (evt: HardwareKeyboardEventPayload) => {
+        if (
+          evt?.key === "Escape" &&
+          evt?.eventKeyAction === 1 &&
+          !evt?.isRepeat &&
+          !evt?.isEditingText
+        ) {
+          handleBack();
+        }
+      },
     );
 
     let removeWebListener: (() => void) | undefined;
@@ -157,7 +195,10 @@ export const TVScreen: React.FC<TVScreenProps> = ({
     }
 
     return () => {
+      handleBackRef.current = () => false;
       subscription.remove();
+      mouseButtonSubscription.remove();
+      hwKeyboardSubscription.remove();
       removeWebListener?.();
     };
   }, [withSidebar, isFocused, pathname, router, onBack]);
@@ -185,7 +226,25 @@ export const TVScreen: React.FC<TVScreenProps> = ({
       onDirectionHandledWithoutMovement={onDirectionHandledWithoutMovement}
     >
       <SpatialNavigationLockBridge paused={isNavigationPaused} />
-      <View style={[styles.container, style]}>
+      <View
+        style={[styles.container, style]}
+        onPointerMoveCapture={(event: any) => {
+          if (deviceTypeRef.current !== "remotePointer" && isMousePointerEvent(event)) {
+            setDeviceType("remotePointer");
+          }
+        }}
+        onPointerDownCapture={(event: any) => {
+          if (deviceTypeRef.current !== "remotePointer" && isMousePointerEvent(event)) {
+            setDeviceType("remotePointer");
+          }
+        }}
+        onClick={(event: any) => {
+          if (isSecondaryMouseClick(event)) {
+            event?.stopPropagation?.();
+            handleBackRef.current?.();
+          }
+        }}
+      >
         {withSidebar ? (
           <SpatialNavigationView direction="horizontal" style={styles.layoutWrapper}>
             <TVSidebar

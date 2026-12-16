@@ -313,16 +313,16 @@ describe('Skeleton Animations & Leanback Performance Suite', () => {
       assert.ok(externalLinksIdx > infoTableIdx, 'External links skeleton must appear at bottom after info table');
     });
 
-    it('should preserve 44px side button placeholders in DetailEpisodesGrid during loading when episodeBatches > 1', () => {
+    it('should preserve 54px right rail placeholder in DetailEpisodesGrid during loading when episodeBatches > 1', () => {
       const gridContent = fs.readFileSync(
         path.resolve(rootDir, 'src/screens/detail/components/DetailEpisodesGrid.tsx'),
         'utf8'
       );
       assert.ok(
-        gridContent.includes('episodeBatches.length > 1 ? (') &&
-          gridContent.includes('styles.batchSidePlaceholder') &&
+        gridContent.includes('showPagination ? (') &&
+          gridContent.includes('styles.pageRailPlaceholder') &&
           gridContent.includes('<DetailEpisodesSkeleton'),
-        'DetailEpisodesGrid must wrap skeleton with batchSidePlaceholder when episodeBatches > 1 to prevent 44px shift'
+        'DetailEpisodesGrid must wrap skeleton with pageRailPlaceholder when episodeBatches > 1 to prevent 64px shift'
       );
     });
 

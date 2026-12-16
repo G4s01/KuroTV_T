@@ -232,10 +232,26 @@ function withTVOrientation(config) {
         'import android.content.Intent\nimport android.os.Build'
       );
     }
+    if (!contents.includes('import android.content.Context')) {
+      contents = contents.replace(
+        'import android.app.SearchManager',
+        'import android.app.SearchManager\nimport android.content.Context'
+      );
+    }
     if (!contents.includes('import android.view.KeyEvent')) {
       contents = contents.replace(
         'import android.os.Bundle',
-        'import android.os.Bundle\nimport android.view.KeyEvent'
+        'import android.os.Bundle\nimport android.view.KeyCharacterMap\nimport android.view.KeyEvent\nimport android.view.MotionEvent\nimport android.view.inputmethod.InputMethodManager\nimport android.widget.EditText'
+      );
+    } else if (!contents.includes('import android.view.KeyCharacterMap')) {
+      contents = contents.replace(
+        'import android.view.KeyEvent',
+        'import android.view.KeyCharacterMap\nimport android.view.KeyEvent\nimport android.view.MotionEvent\nimport android.view.inputmethod.InputMethodManager\nimport android.widget.EditText'
+      );
+    } else if (!contents.includes('import android.view.MotionEvent')) {
+      contents = contents.replace(
+        'import android.view.KeyEvent',
+        'import android.view.KeyEvent\nimport android.view.MotionEvent'
       );
     }
     if (!contents.includes('import com.facebook.react.bridge.Arguments')) {
@@ -251,7 +267,9 @@ function withTVOrientation(config) {
       );
     }
 
-    const customMethodsBlock = `  private fun resolveCurrentReactContext(): ReactContext? {
+    const customMethodsBlock = `  private var escapeDownOnActivity: Boolean = false
+
+  private fun resolveCurrentReactContext(): ReactContext? {
     return try {
       reactDelegate?.currentReactContext ?: reactHost?.currentReactContext
     } catch (_: Exception) {
@@ -348,6 +366,122 @@ function withTVOrientation(config) {
       keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
   }
 
+  private fun dismissEditTextFocus(editText: EditText) {
+    editText.clearFocus()
+    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(editText.windowToken, 0)
+    restoreRootViewFocus()
+  }
+
+  private fun isModifierOnlyKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_SHIFT_LEFT ||
+      keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT ||
+      keyCode == KeyEvent.KEYCODE_CTRL_LEFT ||
+      keyCode == KeyEvent.KEYCODE_CTRL_RIGHT ||
+      keyCode == KeyEvent.KEYCODE_ALT_LEFT ||
+      keyCode == KeyEvent.KEYCODE_ALT_RIGHT ||
+      keyCode == KeyEvent.KEYCODE_META_LEFT ||
+      keyCode == KeyEvent.KEYCODE_META_RIGHT ||
+      keyCode == KeyEvent.KEYCODE_CAPS_LOCK ||
+      keyCode == KeyEvent.KEYCODE_NUM_LOCK ||
+      keyCode == KeyEvent.KEYCODE_SCROLL_LOCK
+  }
+
+  private fun isLegacyHwKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+      keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+      keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+      keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+      keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+      keyCode == KeyEvent.KEYCODE_ENTER ||
+      keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+      keyCode == KeyEvent.KEYCODE_BUTTON_SELECT ||
+      keyCode == KeyEvent.KEYCODE_MENU ||
+      keyCode == KeyEvent.KEYCODE_INFO ||
+      keyCode == KeyEvent.KEYCODE_CAPTIONS ||
+      keyCode == KeyEvent.KEYCODE_CHANNEL_UP ||
+      keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN ||
+      keyCode == KeyEvent.KEYCODE_GUIDE ||
+      keyCode == KeyEvent.KEYCODE_DVR ||
+      keyCode == KeyEvent.KEYCODE_BOOKMARK ||
+      keyCode == KeyEvent.KEYCODE_PROG_RED ||
+      keyCode == KeyEvent.KEYCODE_PROG_GREEN ||
+      keyCode == KeyEvent.KEYCODE_PROG_BLUE ||
+      keyCode == KeyEvent.KEYCODE_PROG_YELLOW ||
+      isMediaTransportKey(keyCode)
+  }
+
+  private fun resolvePrintableChar(event: KeyEvent): String? {
+    if (event.isCtrlPressed || event.isMetaPressed) return null
+    val unicode = event.getUnicodeChar(event.metaState)
+    if (unicode == 0 || (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0) return null
+    if (unicode <= 0x1F || unicode == 0x7F) return null
+    return String(Character.toChars(unicode))
+  }
+
+  private fun resolveKeyName(event: KeyEvent, printableChar: String?): String {
+    return when (event.keyCode) {
+      KeyEvent.KEYCODE_ESCAPE -> "Escape"
+      KeyEvent.KEYCODE_TAB -> "Tab"
+      KeyEvent.KEYCODE_DEL -> "Backspace"
+      KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
+      KeyEvent.KEYCODE_SPACE -> " "
+      KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+      KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
+      else -> {
+        if (printableChar != null) {
+          printableChar
+        } else {
+          val baseUnicode = event.getUnicodeChar(0)
+          if (baseUnicode > 0x1F && baseUnicode != 0x7F && (baseUnicode and KeyCharacterMap.COMBINING_ACCENT) == 0) {
+            String(Character.toChars(baseUnicode))
+          } else {
+            KeyEvent.keyCodeToString(event.keyCode)
+          }
+        }
+      }
+    }
+  }
+
+  private fun emitHardwareKeyboardEvent(
+    event: KeyEvent,
+    keyName: String,
+    printableChar: String?,
+    isEditingText: Boolean,
+  ): Boolean {
+    val action = event.action
+    if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false
+    val reactContext = resolveCurrentReactContext() ?: return false
+    if (!reactContext.hasActiveReactInstance()) return false
+    val payload = Arguments.createMap().apply {
+      putInt("keyCode", event.keyCode)
+      putInt("eventKeyAction", action)
+      putString("key", keyName)
+      if (printableChar != null) {
+        putString("char", printableChar)
+      } else {
+        putNull("char")
+      }
+      if (event.keyCode == KeyEvent.KEYCODE_SPACE) {
+        putString("code", "Space")
+      }
+      putBoolean("isRepeat", event.repeatCount > 0)
+      putBoolean("shiftKey", event.isShiftPressed)
+      putBoolean("ctrlKey", event.isCtrlPressed)
+      putBoolean("altKey", event.isAltPressed)
+      putBoolean("metaKey", event.isMetaPressed)
+      putBoolean("isEditingText", isEditingText)
+    }
+    return try {
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("onHardwareKeyboardEvent", payload)
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (event.keyCode == KeyEvent.KEYCODE_BACK ||
         event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
@@ -368,6 +502,72 @@ function withTVOrientation(config) {
         return true
       }
     }
+
+    val focusedEditText = currentFocus as? EditText
+    if (focusedEditText != null) {
+      if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+          return true
+        }
+        if (event.action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+          dismissEditTextFocus(focusedEditText)
+        }
+        return true
+      }
+      if (event.keyCode == KeyEvent.KEYCODE_TAB) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          dismissEditTextFocus(focusedEditText)
+        }
+        return true
+      }
+      if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          dismissEditTextFocus(focusedEditText)
+        }
+        val target = reactDelegate?.reactRootView ?: findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
+        if (target != null) {
+          target.dispatchKeyEvent(event)
+          return true
+        }
+        return super.dispatchKeyEvent(event)
+      }
+      focusedEditText.dispatchKeyEvent(event)
+      return true
+    }
+
+    if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+      if (event.action == KeyEvent.ACTION_DOWN) {
+        if (event.repeatCount == 0) {
+          escapeDownOnActivity = true
+        }
+        return true
+      }
+      if (event.action == KeyEvent.ACTION_UP) {
+        val wasDown = escapeDownOnActivity
+        escapeDownOnActivity = false
+        if (wasDown && event.repeatCount == 0) {
+          emitHardwareKeyboardEvent(event, "Escape", null, false)
+        }
+        return true
+      }
+    }
+
+    if (!isModifierOnlyKey(event.keyCode) && !isLegacyHwKey(event.keyCode)) {
+      val printableChar = resolvePrintableChar(event)
+      val isSpecialNavOrTypingKey = event.keyCode == KeyEvent.KEYCODE_TAB ||
+        event.keyCode == KeyEvent.KEYCODE_SPACE ||
+        event.keyCode == KeyEvent.KEYCODE_DEL ||
+        event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL ||
+        event.keyCode == KeyEvent.KEYCODE_PAGE_UP ||
+        event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN
+      val isCtrlOrMetaShortcut = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
+      if (isSpecialNavOrTypingKey || printableChar != null || isCtrlOrMetaShortcut) {
+        val keyName = resolveKeyName(event, printableChar)
+        emitHardwareKeyboardEvent(event, keyName, printableChar, false)
+        return true
+      }
+    }
+
     if (isHorizontalDpadKey(event.keyCode)) {
       emitRawDpadHorizontalEvent(event)
     }
@@ -377,6 +577,63 @@ function withTVOrientation(config) {
       return true
     }
     return super.dispatchKeyEvent(event)
+  }
+
+  private fun emitMouseScrollEvent(event: MotionEvent, vScroll: Float, hScroll: Float) {
+    val reactContext = resolveCurrentReactContext() ?: return
+    if (!reactContext.hasActiveReactInstance()) return
+    val shiftPressed = (event.metaState and KeyEvent.META_SHIFT_ON) != 0
+    val ctrlPressed = (event.metaState and KeyEvent.META_CTRL_ON) != 0
+    val payload = Arguments.createMap().apply {
+      putDouble("vScroll", vScroll.toDouble())
+      putDouble("hScroll", hScroll.toDouble())
+      putBoolean("shiftKey", shiftPressed)
+      putBoolean("ctrlKey", ctrlPressed)
+    }
+    try {
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("onMouseScrollEvent", payload)
+    } catch (_: Exception) {
+      // Ignore bridge emit errors safely
+    }
+  }
+
+  private fun emitMouseButtonEvent(button: String, action: String) {
+    val reactContext = resolveCurrentReactContext() ?: return
+    if (!reactContext.hasActiveReactInstance()) return
+    val payload = Arguments.createMap().apply {
+      putString("button", button)
+      putString("action", action)
+    }
+    try {
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("onMouseButtonEvent", payload)
+    } catch (_: Exception) {
+      // Ignore bridge emit errors safely
+    }
+  }
+
+  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+        event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE &&
+        event.actionButton == MotionEvent.BUTTON_BACK) {
+      emitMouseButtonEvent("back", "up")
+      return true
+    }
+    if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+      if (super.dispatchGenericMotionEvent(event)) {
+        return true
+      }
+      val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+      val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+      if (vScroll != 0f || hScroll != 0f) {
+        emitMouseScrollEvent(event, vScroll, hScroll)
+        return true
+      }
+    }
+    return super.dispatchGenericMotionEvent(event)
   }
 
   private fun restoreRootViewFocus() {
@@ -405,6 +662,8 @@ function withTVOrientation(config) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) {
       restoreRootViewFocus()
+    } else {
+      escapeDownOnActivity = false
     }
   }\n\n`;
 
@@ -416,6 +675,8 @@ function withTVOrientation(config) {
       !contents.includes('isMediaTransportKey') ||
       !contents.includes('isHorizontalDpadKey') ||
       !contents.includes('emitRawDpadHorizontalEvent') ||
+      !contents.includes('emitHardwareKeyboardEvent') ||
+      !contents.includes('emitMouseScrollEvent') ||
       !contents.includes('onWindowFocusChanged')
     ) {
       contents = contents.replace(
@@ -443,16 +704,28 @@ function withTVOrientation(config) {
     return modConfig;
   });
 
-  // 5. Register KuroDevicePackage in MainApplication for native ABI, SHA-256 & voice detection
+  // 5. Register KuroDevicePackage & enable W3C pointer events in MainApplication
   config = withMainApplication(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
+    if (!contents.includes('com.facebook.react.config.ReactFeatureFlags')) {
+      contents = contents.replace(
+        'import com.facebook.react.common.ReleaseLevel',
+        'import com.facebook.react.common.ReleaseLevel\nimport com.facebook.react.config.ReactFeatureFlags'
+      );
+    }
+    if (!contents.includes('ReactFeatureFlags.dispatchPointerEvents = true') && contents.includes('loadReactNative(this)')) {
+      contents = contents.replace(
+        'loadReactNative(this)',
+        '@Suppress("DEPRECATION")\n    run { ReactFeatureFlags.dispatchPointerEvents = true }\n    loadReactNative(this)'
+      );
+    }
     if (!contents.includes('KuroDevicePackage()') && contents.includes('PackageList(this).packages.apply {')) {
       contents = contents.replace(
         'PackageList(this).packages.apply {',
         'PackageList(this).packages.apply {\n          add(KuroDevicePackage())'
       );
-      modConfig.modResults.contents = contents;
     }
+    modConfig.modResults.contents = contents;
 
     try {
       const packageDir = path.dirname(modConfig.modResults.path);

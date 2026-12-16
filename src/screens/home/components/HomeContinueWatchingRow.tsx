@@ -10,7 +10,7 @@ import {
 } from 'react-tv-space-navigation';
 import { useUnistyles } from 'react-native-unistyles';
 import { ArrowsClockwise } from 'phosphor-react-native';
-import { TVFocusable, TVBadge } from '@/components';
+import { TVFocusable, TVBadge, TVMouseScrollArea } from '@/components';
 import type { ContinueWatchingItem } from '@/services';
 import { styles } from '../home.styles';
 
@@ -83,7 +83,10 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
     <View style={styles.continueSection}>
       <Text style={styles.carouselTitle}>Continua a Guardare</Text>
       <SpatialNavigationNode orientation="horizontal">
+        <TVMouseScrollArea horizontal showHoverArrows style={styles.continueScrollView}>
+          {(scrollRef) => (
         <SpatialNavigationScrollView
+          ref={scrollRef as any}
           horizontal
           key={listKey}
           offsetFromStart={20}
@@ -218,6 +221,8 @@ export const HomeContinueWatchingRow: React.FC<HomeContinueWatchingRowProps> = R
           )}
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+          )}
+        </TVMouseScrollArea>
       </SpatialNavigationNode>
     </View>
   );

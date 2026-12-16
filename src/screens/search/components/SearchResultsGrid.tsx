@@ -7,7 +7,7 @@ import {
   type SpatialNavigationNodeRef,
 } from 'react-tv-space-navigation';
 import { CaretLeft, CaretRight } from 'phosphor-react-native';
-import { AnimeCard, TVFocusable } from '@/components';
+import { AnimeCard, TVFocusable, TVMouseScrollArea } from '@/components';
 import type { AnimeItem } from '@/types';
 import { chunkSearchRows, getSearchGridLayout } from '../helpers';
 import { styles } from '../search.styles';
@@ -99,7 +99,10 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = React.memo(({
       direction="horizontal"
       style={styles.resultsOuterContainer}
     >
+      <TVMouseScrollArea style={styles.resultsScrollView}>
+        {(scrollRef) => (
       <SpatialNavigationScrollView
+        ref={scrollRef as any}
         key={`search-results-scroll-p${currentPage}`}
         offsetFromStart={24}
         style={styles.resultsScrollView}
@@ -147,6 +150,8 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = React.memo(({
           ))}
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
 
       {showPagination && onSelectPage && (
         <SpatialNavigationView

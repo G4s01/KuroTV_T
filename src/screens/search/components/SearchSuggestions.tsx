@@ -6,7 +6,7 @@ import {
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
 import { MagnifyingGlass } from 'phosphor-react-native';
-import { TVFocusable } from '@/components';
+import { TVFocusable, TVMouseScrollArea } from '@/components';
 import { computeLocalAutocompleteSuggestions } from '../helpers';
 import { styles } from '../search.styles';
 
@@ -40,7 +40,9 @@ export const SearchSuggestions: React.FC<SearchSuggestionsProps> = ({
       {/* Instant 0ms Local Autocomplete Strip while typing */}
       <View style={styles.completionSection}>
         <Text style={styles.completionHeaderText}>COMPLETAMENTO RAPIDO</Text>
-        <SpatialNavigationScrollView horizontal style={styles.completionStripScroll}>
+        <TVMouseScrollArea horizontal showHoverArrows style={styles.completionStripScroll}>
+          {(scrollRef) => (
+        <SpatialNavigationScrollView ref={scrollRef as any} horizontal style={styles.completionStripScroll}>
           <SpatialNavigationView direction="horizontal" style={styles.completionStripRow}>
             {localCompletions.map((title) => (
               <TVFocusable
@@ -71,6 +73,8 @@ export const SearchSuggestions: React.FC<SearchSuggestionsProps> = ({
             ))}
           </SpatialNavigationView>
         </SpatialNavigationScrollView>
+          )}
+        </TVMouseScrollArea>
       </View>
     </SpatialNavigationView>
   );

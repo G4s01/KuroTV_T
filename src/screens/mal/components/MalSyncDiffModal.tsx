@@ -5,6 +5,7 @@ import {
   CloudArrowUp,
   EyeSlash,
   Square,
+  Trash,
   X,
 } from 'phosphor-react-native';
 import {
@@ -21,12 +22,20 @@ import type {
 import { formatProposalTransition } from '../helpers';
 import { malStyles } from '../mal.styles';
 
+export interface MalRemoveFromSyncTarget {
+  animeIds: string[];
+  malId?: number | null;
+  keepEpisodesUpTo?: number;
+  title: string;
+}
+
 interface MalSyncDiffModalProps {
   visible: boolean;
   diff: MalDiffResult | null;
   isApplying: boolean;
   onApply: (selectedProposals: MalSyncProposal[]) => void;
   onIgnoreAnime: (animeIds: string[], title: string) => void;
+  onRemoveFromSync: (target: MalRemoveFromSyncTarget) => void;
   onOpenAnimeDetail: (series: MalUnmappedLocalSeries) => void;
   onClose: () => void;
 }
@@ -36,6 +45,7 @@ interface MalSyncDiffContentProps {
   isApplying: boolean;
   onApply: (selectedProposals: MalSyncProposal[]) => void;
   onIgnoreAnime: (animeIds: string[], title: string) => void;
+  onRemoveFromSync: (target: MalRemoveFromSyncTarget) => void;
   onOpenAnimeDetail: (series: MalUnmappedLocalSeries) => void;
   onClose: () => void;
 }
@@ -45,6 +55,7 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
   isApplying,
   onApply,
   onIgnoreAnime,
+  onRemoveFromSync,
   onOpenAnimeDetail,
   onClose,
 }) => {
@@ -61,11 +72,11 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
     animeIds: string[];
     title: string;
   } | null>(null);
+  const [pendingRemove, setPendingRemove] =
+    useState<MalRemoveFromSyncTarget | null>(null);
 
   const proposals = diff.proposals;
   const unmappedLocal = diff.unmapped;
-  const allSelected =
-    proposals.length > 0 && selectedMalIds.size === proposals.length;
 
   const toggleProposal = (malId: number) => {
     setSelectedMalIds((prev) => {
@@ -90,8 +101,10 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
   const selectedList = proposals
     .filter((p) => selectedMalIds.has(p.malId))
     .map((p) => ({ ...p, selected: true }));
+  const allSelected =
+    proposals.length > 0 && selectedList.length === proposals.length;
 
-  const modalActive = !isConfirmApplyOpen && !pendingIgnore;
+  const modalActive = !isConfirmApplyOpen && !pendingIgnore && !pendingRemove;
 
   return (
     <Modal
@@ -99,7 +112,7 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
       transparent
       animationType="fade"
       onRequestClose={() => {
-        if (!isConfirmApplyOpen && !pendingIgnore && !isApplying) {
+        if (!isConfirmApplyOpen && !pendingIgnore && !pendingRemove && !isApplying) {
           onClose();
         }
       }}
@@ -212,6 +225,32 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
                             )}
                           </TVFocusable>
 
+                          <TVButton
+                            variant="ghost"
+                            size="sm"
+                            label="RIMUOVI"
+                            icon={
+                              <Trash
+                                size={15}
+                                color={theme.colors.error}
+                                weight="bold"
+                              />
+                            }
+                            onSelect={() => {
+                              const keepEpisodesUpTo =
+                                proposal.currentMalStatus === 'watching' &&
+                                proposal.currentMalEpisodes > 0
+                                  ? proposal.currentMalEpisodes
+                                  : 0;
+                              setPendingRemove({
+                                animeIds: proposal.animeIds,
+                                malId: proposal.malId,
+                                keepEpisodesUpTo,
+                                title: proposal.title,
+                              });
+                            }}
+                          />
+
                           {proposal.animeIds.length > 0 && (
                             <TVButton
                               variant="ghost"
@@ -279,6 +318,27 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
                               </View>
                             )}
                           </TVFocusable>
+
+                          <TVButton
+                            variant="ghost"
+                            size="sm"
+                            label="RIMUOVI"
+                            icon={
+                              <Trash
+                                size={15}
+                                color={theme.colors.error}
+                                weight="bold"
+                              />
+                            }
+                            onSelect={() =>
+                              setPendingRemove({
+                                animeIds: [series.animeId],
+                                malId: null,
+                                keepEpisodesUpTo: 0,
+                                title: series.title,
+                              })
+                            }
+                          />
 
                           <TVButton
                             variant="ghost"
@@ -359,6 +419,28 @@ const MalSyncDiffContent: React.FC<MalSyncDiffContentProps> = ({
       />
 
       <TVConfirmModal
+        visible={Boolean(pendingRemove)}
+        title="RIMUOVI DALLA CODA SYNC"
+        message={
+          pendingRemove
+            ? pendingRemove.keepEpisodesUpTo && pendingRemove.keepEpisodesUpTo > 0
+              ? `Rimuovere "${pendingRemove.title}" dalla coda di sync MAL eliminando il tracciamento locale oltre l'episodio ${pendingRemove.keepEpisodesUpTo} (già su MAL)? La serie non verrà ignorata.`
+              : `Rimuovere "${pendingRemove.title}" dalla coda di sync MAL azzerando il tracciamento locale degli episodi visti? La serie non verrà ignorata.`
+            : ''
+        }
+        confirmLabel="RIMUOVI"
+        cancelLabel="ANNULLA"
+        confirmVariant="danger"
+        onConfirm={() => {
+          if (pendingRemove) {
+            onRemoveFromSync(pendingRemove);
+          }
+          setPendingRemove(null);
+        }}
+        onCancel={() => setPendingRemove(null)}
+      />
+
+      <TVConfirmModal
         visible={Boolean(pendingIgnore)}
         title="IGNORA SERIE NEL SYNC"
         message={
@@ -387,6 +469,7 @@ export const MalSyncDiffModal: React.FC<MalSyncDiffModalProps> = ({
   isApplying,
   onApply,
   onIgnoreAnime,
+  onRemoveFromSync,
   onOpenAnimeDetail,
   onClose,
 }) => {
@@ -398,6 +481,7 @@ export const MalSyncDiffModal: React.FC<MalSyncDiffModalProps> = ({
       isApplying={isApplying}
       onApply={onApply}
       onIgnoreAnime={onIgnoreAnime}
+      onRemoveFromSync={onRemoveFromSync}
       onOpenAnimeDetail={onOpenAnimeDetail}
       onClose={onClose}
     />

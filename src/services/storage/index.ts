@@ -257,6 +257,45 @@ function matchesHistoryTarget(
   return false;
 }
 
+function computeRemainingCompletedMaxForAnime(animeId: string): number {
+  if (!animeId) return 0;
+  let maxEp = 0;
+
+  const prefix = `${StorageKeys.WATCH_PROGRESS_PREFIX}${animeId}.`;
+  for (const key of storage.getAllKeys()) {
+    if (!key.startsWith(prefix)) continue;
+    const item = AppStorage.getObject<WatchProgressItem>(key);
+    if (!item || item.animeId !== animeId) continue;
+    const isComp = Boolean(
+      item.isCompleted || (typeof item.percentage === 'number' && item.percentage >= 90),
+    );
+    if (isComp && Number.isInteger(item.episodeNumber) && item.episodeNumber > maxEp) {
+      maxEp = item.episodeNumber;
+    }
+  }
+
+  const history = AppStorage.getWatchHistory();
+  for (const item of history) {
+    if (!item || item.animeId !== animeId) continue;
+    const isComp = Boolean(
+      item.isCompleted || (typeof item.progressPercent === 'number' && item.progressPercent >= 90),
+    );
+    if (isComp && Number.isInteger(item.episodeNumber) && item.episodeNumber > maxEp) {
+      maxEp = item.episodeNumber;
+    }
+  }
+
+  const continueList = AppStorage.getContinueWatching();
+  for (const item of continueList) {
+    if (!item || item.animeId !== animeId || item.isCaughtUp !== true) continue;
+    if (Number.isInteger(item.episodeNumber) && item.episodeNumber > maxEp) {
+      maxEp = item.episodeNumber;
+    }
+  }
+
+  return maxEp;
+}
+
 function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
   removedCount: number;
   modified: boolean;
@@ -266,6 +305,8 @@ function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
 
   let modified = false;
   let removedCount = 0;
+  const affectedAnimeIds = new Set<string>();
+  const matchedEpisodeNumbersByAnime = new Map<string, Set<number>>();
 
   // 1. Remove matching entries from watch history in a single pass
   const rawHistory = AppStorage.getObject<WatchHistoryItem[]>(StorageKeys.WATCH_HISTORY);
@@ -273,6 +314,15 @@ function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
     const filtered = rawHistory.filter((item) => {
       const isTarget = validTargets.some((target) => matchesHistoryTarget(item, target));
       if (isTarget) {
+        affectedAnimeIds.add(item.animeId);
+        if (Number.isInteger(item.episodeNumber) && item.episodeNumber > 0) {
+          let eps = matchedEpisodeNumbersByAnime.get(item.animeId);
+          if (!eps) {
+            eps = new Set<number>();
+            matchedEpisodeNumbersByAnime.set(item.animeId, eps);
+          }
+          eps.add(item.episodeNumber);
+        }
         AppStorage.recordSyncDeletion('watch_history', `${item.animeId}:${item.episodeNumber}`);
         AppStorage.recordSyncDeletion('watch_progress', `${item.animeId}:${item.episodeNumber}`);
       }
@@ -288,6 +338,7 @@ function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
   // 2. Remove episode progress key(s)
   const wildcardAnimeIds = new Set<string>();
   for (const target of validTargets) {
+    affectedAnimeIds.add(target.animeId);
     if (target.episodeNumber !== undefined) {
       AppStorage.recordSyncDeletion('watch_progress', `${target.animeId}:${target.episodeNumber}`);
       AppStorage.recordSyncDeletion('watch_history', `${target.animeId}:${target.episodeNumber}`);
@@ -298,6 +349,16 @@ function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
       }
     } else if (!target.episodeId) {
       wildcardAnimeIds.add(target.animeId);
+    }
+  }
+
+  for (const [animeId, epNums] of matchedEpisodeNumbersByAnime.entries()) {
+    for (const epNum of epNums) {
+      const progressKey = `${StorageKeys.WATCH_PROGRESS_PREFIX}${animeId}.${epNum}`;
+      if (storage.contains(progressKey)) {
+        storage.remove(progressKey);
+        modified = true;
+      }
     }
   }
 
@@ -370,6 +431,18 @@ function removeWatchHistoryTargets(targets: WatchHistoryDeleteTarget[]): {
 
     if (continueModified) {
       AppStorage.setObject(StorageKeys.CONTINUE_WATCHING, updatedContinue);
+      modified = true;
+    }
+  }
+
+  // 4. Recompute MAL watched highwater & prune pending MAL updates for affected anime
+  for (const animeId of affectedAnimeIds) {
+    const prevHighwater = AppStorage.getMalWatchedHighwaterForAnime(animeId);
+    const nextMax = AppStorage.recomputeMalWatchedHighwaterForAnime(animeId);
+    if (nextMax !== prevHighwater) {
+      modified = true;
+    }
+    if (AppStorage.pruneMalPendingUpdatesForAnime(animeId, nextMax)) {
       modified = true;
     }
   }
@@ -1437,6 +1510,8 @@ export const AppStorage = {
         storage.remove(key);
       }
     }
+    AppStorage.clearMalWatchedHighwater();
+    AppStorage.remove(AppStorage.getMalScopedStorageKey(StorageKeys.MAL_PENDING_UPDATES));
     notifyStorageListeners(AppStorage.getSettings());
   },
 
@@ -2353,6 +2428,69 @@ export const AppStorage = {
       const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_WATCHED_HIGHWATER, scopeId);
       AppStorage.setObject(key, current);
     }
+  },
+
+  recomputeMalWatchedHighwaterForAnime: (animeId: string, scopeId?: string): number => {
+    if (!animeId) return 0;
+    const nextMax = computeRemainingCompletedMaxForAnime(animeId);
+    const current = AppStorage.getMalWatchedHighwater(scopeId);
+    const prev = current[animeId] || 0;
+    if (nextMax === prev) return nextMax;
+
+    const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_WATCHED_HIGHWATER, scopeId);
+    if (nextMax > 0) {
+      current[animeId] = nextMax;
+      AppStorage.setObject(key, current);
+    } else if (Object.prototype.hasOwnProperty.call(current, animeId)) {
+      delete current[animeId];
+      if (Object.keys(current).length > 0) {
+        AppStorage.setObject(key, current);
+      } else {
+        AppStorage.remove(key);
+      }
+    }
+    return nextMax;
+  },
+
+  clearMalWatchedHighwaterForAnime: (animeId: string, scopeId?: string): void => {
+    if (!animeId) return;
+    const current = AppStorage.getMalWatchedHighwater(scopeId);
+    if (!Object.prototype.hasOwnProperty.call(current, animeId)) return;
+    delete current[animeId];
+    const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_WATCHED_HIGHWATER, scopeId);
+    if (Object.keys(current).length > 0) {
+      AppStorage.setObject(key, current);
+    } else {
+      AppStorage.remove(key);
+    }
+  },
+
+  pruneMalPendingUpdatesForAnime: (
+    animeId: string,
+    maxValidEp = 0,
+    scopeId?: string,
+  ): boolean => {
+    if (!animeId) return false;
+    const key = AppStorage.getMalScopedStorageKey(StorageKeys.MAL_PENDING_UPDATES, scopeId);
+    const raw = AppStorage.getObject<unknown>(key);
+    if (!Array.isArray(raw) || raw.length === 0) return false;
+
+    const filtered = raw.filter((entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const candidate = entry as { animeId?: unknown; watchedEpisodes?: unknown };
+      if (candidate.animeId !== animeId) return true;
+      if (maxValidEp <= 0) return false;
+      const ep = typeof candidate.watchedEpisodes === 'number' ? candidate.watchedEpisodes : 0;
+      return ep <= maxValidEp;
+    });
+
+    if (filtered.length === raw.length) return false;
+    if (filtered.length > 0) {
+      AppStorage.setObject(key, filtered);
+    } else {
+      AppStorage.remove(key);
+    }
+    return true;
   },
 
   clearMalWatchedHighwater: (scopeId?: string): void => {

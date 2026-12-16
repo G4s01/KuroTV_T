@@ -14,7 +14,7 @@ import {
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
 import { Play, Info, Heart, Star, Sparkle } from 'phosphor-react-native';
-import { TVFocusable } from '@/components';
+import { TVFocusable, TVMouseScrollArea } from '@/components';
 import type { AnimeItem } from '@/types';
 import { styles } from '../home.styles';
 
@@ -525,7 +525,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         <View style={styles.sliderStripContainer}>
           <Text style={styles.sliderStripLabel}>TITOLI IN EVIDENZA</Text>
           <SpatialNavigationNode orientation="horizontal">
+            <TVMouseScrollArea horizontal showHoverArrows style={styles.sliderScrollView}>
+              {(scrollRef) => (
             <SpatialNavigationScrollView
+              ref={scrollRef as any}
               horizontal
               key={slidersKey}
               offsetFromStart={-380}
@@ -577,6 +580,8 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                 })}
               </SpatialNavigationView>
             </SpatialNavigationScrollView>
+              )}
+            </TVMouseScrollArea>
           </SpatialNavigationNode>
         </View>
       )}

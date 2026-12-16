@@ -25,6 +25,7 @@ export interface SearchVirtualKeyboardProps {
   voiceLanguage?: VoiceLanguage;
   voiceMicRef?: React.RefObject<SpatialNavigationNodeRef | null>;
   fallbackKeyRef?: React.RefObject<SpatialNavigationNodeRef | null>;
+  searchBarFocusRef?: React.RefObject<SpatialNavigationNodeRef | null>;
   onKeyPress: (char: string) => void;
   onChangeQuery?: (nextQuery: string) => void;
   onBackspace: () => void;
@@ -45,6 +46,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   voiceLanguage = 'it-IT',
   voiceMicRef,
   fallbackKeyRef,
+  searchBarFocusRef,
   onKeyPress,
   onChangeQuery,
   onBackspace,
@@ -64,7 +66,8 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
   const screenHeight = windowHeight > 0 ? windowHeight : 540;
   const [caretVisible, setCaretVisible] = useState(true);
   const [isSystemInputOpen, setIsSystemInputOpen] = useState(false);
-  const searchBarRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const internalSearchBarRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const searchBarRef = searchBarFocusRef ?? internalSearchBarRef;
   const systemInputRef = useRef<any>(null);
 
   useEffect(() => {
@@ -97,7 +100,7 @@ export const SearchVirtualKeyboard: React.FC<SearchVirtualKeyboardProps> = ({
         }, 20);
       }
     },
-    [onSystemInputActiveChange],
+    [onSystemInputActiveChange, searchBarRef],
   );
 
   // Responsive sizing adapted to screen content height so all rows fit cleanly on TV screens

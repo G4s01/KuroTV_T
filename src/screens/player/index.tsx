@@ -39,6 +39,7 @@ import {
   AppStorage,
   SyncManager,
   MalSyncService,
+  extractSlugFromUrl,
   getMappedMalIdForAnime,
   recordAnimeMalMapping,
   sanitizeTitleForSearch,
@@ -46,6 +47,9 @@ import {
   isMediaSessionSupported,
   subscribeMediaSessionActions,
   subscribeMediaSessionAudioDuck,
+  HARDWARE_KEYBOARD_EVENT,
+  normalizeHardwareKeyName,
+  type HardwareKeyboardEventPayload,
   type MediaSessionActionEvent,
   type AniSkipSettings,
 } from '@/services';
@@ -100,6 +104,17 @@ type ProgressSavePayload = Parameters<typeof AppStorage.saveWatchProgress>[0] & 
   duration: number;
 };
 
+function hasCrossedCompletionThreshold(currentTime: number, duration: number): boolean {
+  if (duration <= 0 || currentTime <= 0) return false;
+  const endingThreshold = AppStorage.getEndingThreshold() ?? 90;
+  return (
+    currentTime / duration >= 0.9 ||
+    (endingThreshold > 0 &&
+      duration - currentTime <= endingThreshold &&
+      currentTime > 30)
+  );
+}
+
 function saveWatchProgressAndSync(
   payload: ProgressSavePayload,
   immediate = false,
@@ -117,14 +132,14 @@ function saveWatchProgressAndSync(
       immediate,
     );
   }
-  const endingThreshold = AppStorage.getEndingThreshold() ?? 90;
-  const crossedCompletionThreshold =
-    payload.duration > 0 &&
-    (payload.currentTime / payload.duration >= 0.9 ||
-      (endingThreshold > 0 &&
-        payload.duration - payload.currentTime <= endingThreshold &&
-        payload.currentTime > 30));
-  if (saved?.isCompleted === true && crossedCompletionThreshold) {
+  const crossedCompletionThreshold = hasCrossedCompletionThreshold(
+    payload.currentTime,
+    payload.duration,
+  );
+  const completedForMal =
+    crossedCompletionThreshold &&
+    (saved?.isCompleted === true || !AppStorage.isHistoryEnabled());
+  if (completedForMal) {
     const resolvedMalId =
       typeof pureMalId === 'number' && Number.isFinite(pureMalId) && pureMalId > 0
         ? Math.floor(pureMalId)
@@ -133,7 +148,7 @@ function saveWatchProgressAndSync(
       void MalSyncService.enqueueOrAutoSyncEpisode({
         animeId: payload.animeId,
         malId: resolvedMalId,
-        episodeNumber: saved.episodeNumber,
+        episodeNumber: saved?.episodeNumber ?? payload.episodeNumber,
         title: payload.animeTitle,
         totalEpisodes: payload.totalEpisodes,
         isOngoingSeries: payload.isOngoing,
@@ -176,6 +191,7 @@ export const PlayerScreen: React.FC = () => {
   const [videoError, setVideoError] = useState<string | null>(null);
   const [hasEnded, setHasEnded] = useState<boolean>(false);
   const [isAudioDucked, setIsAudioDucked] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
 
   // OSD & Overlays State
   const [osdVisible, setOsdVisible] = useState<boolean>(false);
@@ -403,15 +419,43 @@ export const PlayerScreen: React.FC = () => {
   }, [animeSlug]);
   useEffect(() => {
     animeDetailRef.current = animeDetail;
+    const normalizedSlug = extractSlugFromUrl(animeSlug) || animeSlug;
+    const detailMatchesSlug =
+      Boolean(animeDetail) &&
+      (animeDetail?.id === animeSlug ||
+        animeDetail?.id === normalizedSlug ||
+        extractSlugFromUrl(animeDetail?.id) === normalizedSlug);
     if (
+      detailMatchesSlug &&
       animeDetail &&
-      animeDetail.id === animeSlug &&
       typeof animeDetail.malId === 'number' &&
       Number.isFinite(animeDetail.malId) &&
       animeDetail.malId > 0
     ) {
-      pureMalIdRef.current = Math.floor(animeDetail.malId);
+      const resolvedMalId = Math.floor(animeDetail.malId);
+      pureMalIdRef.current = resolvedMalId;
       recordAnimeMalMapping(animeDetail);
+
+      // If the current episode already crossed completion before animeDetail finished loading,
+      // trigger MAL auto-sync immediately now that pureMalIdRef is available.
+      const completedNow =
+        hasEndedRef.current ||
+        hasCrossedCompletionThreshold(currentTimeRef.current, durationRef.current);
+      if (animeSlug && completedNow) {
+        const statusLower = animeDetail.status?.toLowerCase() || '';
+        const isOngoing =
+          String(animeDetail.totalEpisodes ?? '').includes('?') ||
+          statusLower.includes('ongoing') ||
+          statusLower.includes('in corso');
+        void MalSyncService.enqueueOrAutoSyncEpisode({
+          animeId: animeSlug,
+          malId: resolvedMalId,
+          episodeNumber: currentEpisodeNumberRef.current,
+          title: animeDetail.title || undefined,
+          totalEpisodes: animeDetail.totalEpisodes,
+          isOngoingSeries: isOngoing,
+        }).catch(() => {});
+      }
     } else {
       pureMalIdRef.current = null;
     }
@@ -3099,6 +3143,105 @@ export const PlayerScreen: React.FC = () => {
     [],
   );
 
+  // Physical Keyboard Shortcuts Handler (Space/K = Play/Pause, J/L = ±10s/±5s, M = Mute, S = AniSkip)
+  const processHardwareKeyboardEvent = useCallback(
+    (evt: HardwareKeyboardEventPayload) => {
+      if (!evt || evt.eventKeyAction !== 0 || evt.isEditingText) return;
+      if (evt.ctrlKey || evt.altKey || evt.metaKey) return;
+
+      const key = normalizeHardwareKeyName(evt);
+      if (key === ' ' || evt.code === 'Space' || key === 'k') {
+        if (evt.isRepeat) return;
+        if (isScrubbingRef.current) {
+          commitScrubbing();
+          return;
+        }
+        if (!hasError) {
+          togglePaused();
+          triggerPlayPauseAnimation();
+          if (osdVisible) resetOsdTimer();
+        }
+        return;
+      }
+
+      if (key === 'j' || key === 'l') {
+        if (isModalActive || hasError) return;
+        const dir: -1 | 1 = key === 'l' ? 1 : -1;
+        if (isScrubbingRef.current) {
+          const next = applyFineScrubStep(
+            readCurrentScrubTimeOnJS(),
+            dir,
+            durationRef.current,
+            SCRUB_FINE_STEP_SECONDS,
+          );
+          scrubDirectionRef.current = dir;
+          scrubDirection.set(dir);
+          writeScrubCurrentTimeFromJS(next);
+          scheduleLivePreviewSeek(next, { immediate: true });
+          return;
+        }
+        handleSeekDelta(dir * 10);
+        if (osdVisible) resetOsdTimer();
+        return;
+      }
+
+      if (key === 'm') {
+        if (evt.isRepeat || isModalActive || hasError) return;
+        setIsMuted((prev) => {
+          const next = !prev;
+          showNotice(next ? 'AUDIO DISATTIVATO' : 'AUDIO RIATTIVATO');
+          return next;
+        });
+        if (osdVisible) resetOsdTimer();
+        return;
+      }
+
+      if (key === 's') {
+        if (evt.isRepeat || isModalActive || hasError || isScrubbingRef.current) return;
+        if (isSkipPromptVisible && activeSkipPrompt) {
+          if (activeSkipPrompt.action === 'next' && nextEpisode) {
+            skippedIntervalIdsRef.current.add(activeSkipPrompt.promptId);
+            setSkippedIntervalIds((prev) => new Set(prev).add(activeSkipPrompt.promptId));
+            handleSwitchEpisode(nextEpisode, { markCurrentCompleted: true });
+            return;
+          }
+          if (activeSkipPrompt.skip) {
+            handleExecuteSkip(activeSkipPrompt.skip);
+          }
+        }
+      }
+    },
+    [
+      activeSkipPrompt,
+      commitScrubbing,
+      handleExecuteSkip,
+      handleSeekDelta,
+      handleSwitchEpisode,
+      hasError,
+      isModalActive,
+      isSkipPromptVisible,
+      nextEpisode,
+      osdVisible,
+      readCurrentScrubTimeOnJS,
+      resetOsdTimer,
+      scheduleLivePreviewSeek,
+      scrubDirection,
+      showNotice,
+      togglePaused,
+      triggerPlayPauseAnimation,
+      writeScrubCurrentTimeFromJS,
+    ],
+  );
+
+  const hardwareKeyboardHandlerRef = useRef<(evt: HardwareKeyboardEventPayload) => void>(() => {});
+  useEffect(() => {
+    hardwareKeyboardHandlerRef.current = processHardwareKeyboardEvent;
+  }, [processHardwareKeyboardEvent]);
+
+  const handleHardwareKeyboardEvent = useCallback((evt: HardwareKeyboardEventPayload) => {
+    hardwareKeyboardHandlerRef.current(evt);
+  }, []);
+
   // Native Hardware Key Event Listener (unified via DeviceEventEmitter 'onHWKeyEvent')
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -3135,12 +3278,18 @@ export const PlayerScreen: React.FC = () => {
       handleRemoteKeyEvent({ ...evt, eventKeyAction: undefined });
     });
 
+    const hwKeyboardSubscription = DeviceEventEmitter.addListener(
+      HARDWARE_KEYBOARD_EVENT,
+      handleHardwareKeyboardEvent,
+    );
+
     return () => {
       activeDownKeys.clear();
       resetRawHorizontalKeyState(rawHorizontalState);
       subscription.remove();
+      hwKeyboardSubscription.remove();
     };
-  }, [handleRemoteKeyEvent]);
+  }, [handleRemoteKeyEvent, handleHardwareKeyboardEvent]);
 
   // Playback Stall Watchdog (evaluates every 500ms while stream playback is intended)
   useEffect(() => {
@@ -3235,7 +3384,18 @@ export const PlayerScreen: React.FC = () => {
         }
         if (eventType) {
           handleRemoteKeyEvent({ eventType });
+          return;
         }
+        handleHardwareKeyboardEvent({
+          key: e.key,
+          code: e.code,
+          eventKeyAction: 0,
+          isRepeat: e.repeat,
+          shiftKey: e.shiftKey,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+        });
       };
       const handleKeyUp = (e: KeyboardEvent) => {
         if (e.code === 'ArrowLeft') {
@@ -3251,7 +3411,7 @@ export const PlayerScreen: React.FC = () => {
         window.removeEventListener('keyup', handleKeyUp);
       };
     }
-  }, [handleRemoteKeyEvent]);
+  }, [handleRemoteKeyEvent, handleHardwareKeyboardEvent]);
 
   // AppState foreground/background lifecycle sync
   useEffect(() => {
@@ -3331,6 +3491,7 @@ export const PlayerScreen: React.FC = () => {
           paused={paused || isScrubbing}
           rate={playbackRate}
           volume={isAudioDucked ? 0.25 : 1}
+          muted={isMuted}
           disableFocus={isNativeMediaSessionSupported}
           showNotificationControls={false}
           selectedAudioTrack={

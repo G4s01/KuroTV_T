@@ -1,4 +1,8 @@
 import { AppStorage } from '@/services/storage';
+import {
+  resolveHardwareKeyboardTyping,
+  type HardwareKeyboardEventPayload,
+} from '@/services/keyboard';
 import type { AnimeItem } from '@/types';
 
 export const SEARCH_TARGET_CARD_WIDTH = 144;
@@ -204,6 +208,21 @@ export function resolvePrintableHardwareKey(
     return { action: 'char', char: keyProp.toUpperCase() };
   }
   return null;
+}
+
+/**
+ * Resolves physical keyboard input from Android `onHardwareKeyboardEvent` for SearchScreen,
+ * normalizing printable Unicode characters to uppercase to match the TV virtual keyboard.
+ */
+export function resolveSearchKeyboardPayload(
+  payload: HardwareKeyboardEventPayload,
+): { action: 'backspace' | 'space' | 'char'; char?: string } | null {
+  const resolved = resolveHardwareKeyboardTyping(payload);
+  if (!resolved) return null;
+  if (resolved.action === 'char' && resolved.char) {
+    return { action: 'char', char: resolved.char.toUpperCase() };
+  }
+  return resolved;
 }
 
 export function isHardwareNavigationKey(

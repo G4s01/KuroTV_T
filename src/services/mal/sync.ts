@@ -1,4 +1,4 @@
-import { AppStorage, StorageKeys } from '../storage';
+import { AppStorage, StorageKeys, type WatchHistoryDeleteTarget } from '../storage';
 import { MalAuthService } from './auth';
 import { MalApiError, MalClient } from './client';
 import {
@@ -19,6 +19,7 @@ import {
 import { resolveMissingAnimeMalMappings } from './mapper';
 import type {
   MalAnimeListEntry,
+  MalAnimeStatusDetails,
   MalAutoSyncResult,
   MalDiffResult,
   MalListCache,
@@ -28,6 +29,8 @@ import type {
   MalSyncProposal,
   MalUnmappedLocalSeries,
 } from './types';
+
+const MAL_CACHE_STALE_MS = 5 * 60 * 1000;
 
 interface LocalWatchedSeriesSummary {
   animeId: string;
@@ -434,15 +437,75 @@ export function computeLocalAppToMalDiffSnapshot(
 
 class MalSyncServiceClass {
   private sessionAutoSyncedKeys = new Set<string>();
+  private sessionCheckedStatusKeys = new Set<string>();
   private flushInFlight: Promise<{ flushed: number; remaining: number }> | null = null;
+  private warmCacheInFlight: Promise<MalListCache | null> | null = null;
 
   clearSessionAutoSyncCacheForTest(): void {
     this.sessionAutoSyncedKeys.clear();
+    this.sessionCheckedStatusKeys.clear();
+    this.warmCacheInFlight = null;
   }
 
   handleSyncScopeChanged(): void {
     this.sessionAutoSyncedKeys.clear();
+    this.sessionCheckedStatusKeys.clear();
     this.flushInFlight = null;
+    this.warmCacheInFlight = null;
+  }
+
+  async warmListCacheIfStale(maxAgeMs = 30 * 60 * 1000): Promise<MalListCache | null> {
+    if (!MalAuthService.isConnected()) return null;
+    const existing = getMalListCache();
+    if (existing && existing.updatedAt > 0 && Date.now() - existing.updatedAt < maxAgeMs) {
+      return existing;
+    }
+    if (this.warmCacheInFlight) {
+      return await this.warmCacheInFlight;
+    }
+    this.warmCacheInFlight = MalClient.fetchAllTrackedLists()
+      .catch(() => existing)
+      .finally(() => {
+        this.warmCacheInFlight = null;
+      });
+    return await this.warmCacheInFlight;
+  }
+
+  private async resolveEntryStatusForAutoSync(
+    malId: number,
+    scopeId: string,
+    options?: { refreshIfStale?: boolean },
+  ): Promise<{
+    entry: MalAnimeListEntry | null;
+    details?: MalAnimeStatusDetails | null;
+    authError?: boolean;
+  }> {
+    const cached = findEntryInMalListCache(malId, scopeId);
+    const listCache = getMalListCache(scopeId);
+    const isCacheStale =
+      !listCache || !listCache.updatedAt || Date.now() - listCache.updatedAt >= MAL_CACHE_STALE_MS;
+    const checkKey = `${scopeId}:${malId}`;
+    const shouldFetch =
+      (!cached || (Boolean(options?.refreshIfStale) && cached.status !== 'watching' && isCacheStale)) &&
+      !this.sessionCheckedStatusKeys.has(checkKey);
+
+    if (!shouldFetch) {
+      return { entry: cached };
+    }
+
+    try {
+      const details = await MalClient.getAnimeUserStatus(malId);
+      this.sessionCheckedStatusKeys.add(checkKey);
+      return {
+        entry: details.listEntry ?? findEntryInMalListCache(malId, scopeId),
+        details,
+      };
+    } catch (err: any) {
+      if (err instanceof MalApiError && err.isAuthError) {
+        return { entry: cached, authError: true };
+      }
+      return { entry: cached };
+    }
   }
 
   getPendingUpdates(scopeId?: string): MalPendingUpdate[] {
@@ -638,7 +701,16 @@ class MalSyncServiceClass {
       return { status: 'deduped' };
     }
 
-    const cached = findEntryInMalListCache(normalizedMalId);
+    const resolvedStatus = await this.resolveEntryStatusForAutoSync(normalizedMalId, scopeId, {
+      refreshIfStale:
+        settings.watchingThresholdEnabled && ep < settings.watchingThresholdEpisodes,
+    });
+    if (resolvedStatus.authError) {
+      return { status: 'auth_error' };
+    }
+
+    const cached = resolvedStatus.entry;
+    const statusDetails = resolvedStatus.details;
     if (cached?.status === 'completed') {
       this.sessionAutoSyncedKeys.add(dedupKey);
       return { status: 'skipped_completed' };
@@ -649,10 +721,13 @@ class MalSyncServiceClass {
     const knownTotal =
       cached && cached.numEpisodes > 0
         ? cached.numEpisodes
-        : parsePositiveTotalEpisodes(params.totalEpisodes) ?? mapping?.totalEpisodes ?? null;
+        : statusDetails && statusDetails.numEpisodes > 0
+          ? statusDetails.numEpisodes
+          : parsePositiveTotalEpisodes(params.totalEpisodes) ?? mapping?.totalEpisodes ?? null;
 
-    const isOngoing = cached?.mediaStatus
-      ? cached.mediaStatus === 'currently_airing' || cached.mediaStatus === 'not_yet_aired'
+    const resolvedMediaStatus = cached?.mediaStatus ?? statusDetails?.mediaStatus;
+    const isOngoing = resolvedMediaStatus
+      ? resolvedMediaStatus === 'currently_airing' || resolvedMediaStatus === 'not_yet_aired'
       : Boolean(params.isOngoingSeries) || Boolean(mapping?.isOngoingSeries);
 
     const baseTargetEpisodes = knownTotal && knownTotal > 0 ? Math.min(ep, knownTotal) : ep;
@@ -697,17 +772,26 @@ class MalSyncServiceClass {
         numWatchedEpisodes: targetEpisodes,
         animeSnapshot: cached || {
           malId: normalizedMalId,
-          title: params.title || `Anime #${normalizedMalId}`,
+          title: statusDetails?.title || params.title || `Anime #${normalizedMalId}`,
           numEpisodes: knownTotal ?? 0,
+          mediaStatus: statusDetails?.mediaStatus,
+          mediaType: statusDetails?.mediaType,
+          mean: statusDetails?.mean,
+          mainPicture: statusDetails?.mainPicture,
+          alternativeTitles: statusDetails?.alternativeTitles,
         },
       });
       this.removeSatisfiedPendingUpdates([
         { malId: normalizedMalId, watchedEpisodes: targetEpisodes },
       ]);
       setMalLastSyncTime(Date.now());
+      if (this.getPendingUpdatesCount() > 0) {
+        void this.flushPendingUpdates().catch(() => {});
+      }
       return { status: 'synced', targetStatus, targetEpisodes };
     } catch (err: any) {
       if (err instanceof MalApiError && err.isAuthError) {
+        this.sessionAutoSyncedKeys.delete(dedupKey);
         return { status: 'auth_error' };
       }
 
@@ -715,7 +799,7 @@ class MalSyncServiceClass {
       this.enqueuePendingUpdate({
         malId: normalizedMalId,
         animeId: params.animeId,
-        title: params.title || cached?.title,
+        title: params.title || cached?.title || statusDetails?.title,
         status: targetStatus,
         watchedEpisodes: targetEpisodes,
         totalEpisodes: knownTotal,
@@ -752,11 +836,16 @@ class MalSyncServiceClass {
   ): Promise<{ flushed: number; remaining: number }> {
     let flushed = 0;
     const satisfied: { malId: number; watchedEpisodes: number }[] = [];
+    const scopeId = getActiveMalProfileScope();
 
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
       try {
-        const cached = findEntryInMalListCache(item.malId);
+        const resolved = await this.resolveEntryStatusForAutoSync(item.malId, scopeId);
+        if (resolved.authError) {
+          break;
+        }
+        const cached = resolved.entry;
         if (
           cached?.status === 'completed' ||
           (cached?.status === 'watching' &&
@@ -772,8 +861,13 @@ class MalSyncServiceClass {
           numWatchedEpisodes: item.watchedEpisodes,
           animeSnapshot: cached || {
             malId: item.malId,
-            title: item.title || `Anime #${item.malId}`,
-            numEpisodes: item.totalEpisodes ?? 0,
+            title: resolved.details?.title || item.title || `Anime #${item.malId}`,
+            numEpisodes: resolved.details?.numEpisodes || item.totalEpisodes || 0,
+            mediaStatus: resolved.details?.mediaStatus,
+            mediaType: resolved.details?.mediaType,
+            mean: resolved.details?.mean,
+            mainPicture: resolved.details?.mainPicture,
+            alternativeTitles: resolved.details?.alternativeTitles,
           },
         });
         flushed++;
@@ -797,6 +891,105 @@ class MalSyncServiceClass {
       flushed,
       remaining: this.getPendingUpdatesCount(),
     };
+  }
+
+  /**
+   * Rimuove episodi/proposte accidentali dalla coda di sincronizzazione MAL
+   * e dal tracciamento locale oltre eventuale soglia già presente su MAL,
+   * senza aggiungere la serie agli ignorati.
+   */
+  removeFromSyncQueue(options: {
+    animeIds: string[];
+    malId?: number | null;
+    keepEpisodesUpTo?: number;
+  }): { removedPendingCount: number; clearedAnimeIds: string[] } {
+    const uniqueAnimeIds = Array.from(
+      new Set((options.animeIds || []).map((id) => id?.trim()).filter(Boolean)),
+    );
+    const animeIdSet = new Set(uniqueAnimeIds);
+    const normalizedMalId =
+      typeof options.malId === 'number' && Number.isFinite(options.malId) && options.malId > 0
+        ? Math.floor(options.malId)
+        : null;
+    const keepEpisodesUpTo =
+      typeof options.keepEpisodesUpTo === 'number' &&
+      Number.isFinite(options.keepEpisodesUpTo) &&
+      options.keepEpisodesUpTo > 0
+        ? Math.floor(options.keepEpisodesUpTo)
+        : 0;
+
+    let removedPendingCount = 0;
+    const currentPending = this.getPendingUpdates();
+    if (currentPending.length > 0 && (normalizedMalId !== null || animeIdSet.size > 0)) {
+      const remaining = currentPending.filter((item) => {
+        const matchesMal = normalizedMalId !== null && item.malId === normalizedMalId;
+        const matchesAnime = Boolean(item.animeId && animeIdSet.has(item.animeId));
+        return !matchesMal && !matchesAnime;
+      });
+      removedPendingCount = currentPending.length - remaining.length;
+      if (removedPendingCount > 0) {
+        this.savePendingUpdates(remaining);
+      }
+    }
+
+    if (normalizedMalId !== null) {
+      const scopeId = getActiveMalProfileScope();
+      const keyPrefix = `${scopeId}:${normalizedMalId}:`;
+      for (const key of Array.from(this.sessionAutoSyncedKeys)) {
+        if (!key.startsWith(keyPrefix)) continue;
+        const epNum = Number(key.slice(keyPrefix.length));
+        if (keepEpisodesUpTo <= 0 || !Number.isFinite(epNum) || epNum > keepEpisodesUpTo) {
+          this.sessionAutoSyncedKeys.delete(key);
+        }
+      }
+    }
+
+    if (uniqueAnimeIds.length > 0) {
+      if (keepEpisodesUpTo <= 0) {
+        AppStorage.removeWatchHistoryItems(uniqueAnimeIds.map((animeId) => ({ animeId })));
+        for (const animeId of uniqueAnimeIds) {
+          AppStorage.clearMalWatchedHighwaterForAnime(animeId);
+          AppStorage.pruneMalPendingUpdatesForAnime(animeId, 0);
+        }
+      } else {
+        const targets: WatchHistoryDeleteTarget[] = [];
+        const seenTargets = new Set<string>();
+        const addTargetEp = (animeId: string, episodeNumber: number) => {
+          if (!Number.isInteger(episodeNumber) || episodeNumber <= keepEpisodesUpTo) return;
+          const dedup = `${animeId}:${episodeNumber}`;
+          if (seenTargets.has(dedup)) return;
+          seenTargets.add(dedup);
+          targets.push({ animeId, episodeNumber });
+        };
+
+        for (const item of AppStorage.getAllWatchProgress()) {
+          if (item?.animeId && animeIdSet.has(item.animeId)) {
+            addTargetEp(item.animeId, item.episodeNumber);
+          }
+        }
+        for (const item of AppStorage.getWatchHistory()) {
+          if (item?.animeId && animeIdSet.has(item.animeId)) {
+            addTargetEp(item.animeId, item.episodeNumber);
+          }
+        }
+        for (const item of AppStorage.getContinueWatching()) {
+          if (item?.animeId && animeIdSet.has(item.animeId)) {
+            addTargetEp(item.animeId, item.episodeNumber);
+          }
+        }
+
+        if (targets.length > 0) {
+          AppStorage.removeWatchHistoryItems(targets);
+        }
+        for (const animeId of uniqueAnimeIds) {
+          AppStorage.recomputeMalWatchedHighwaterForAnime(animeId);
+          AppStorage.pruneMalPendingUpdatesForAnime(animeId, keepEpisodesUpTo);
+        }
+      }
+    }
+
+    notifyMalDataListeners();
+    return { removedPendingCount, clearedAnimeIds: uniqueAnimeIds };
   }
 }
 

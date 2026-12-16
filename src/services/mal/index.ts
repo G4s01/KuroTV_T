@@ -33,6 +33,11 @@ export function registerMalSyncManagerBridge(): void {
       MalSyncService.handleSyncScopeChanged();
       notifyMalSettingsListeners(getMalSettings());
     },
+    onSyncPullSuccess: () => {
+      if (MalAuthService.isConnected() && MalSyncService.getPendingUpdatesCount() > 0) {
+        void MalSyncService.flushPendingUpdates().catch(() => {});
+      }
+    },
   });
 }
 

@@ -6,7 +6,7 @@ import {
   SpatialNavigationView,
 } from 'react-tv-space-navigation';
 import { Microphone } from 'phosphor-react-native';
-import { TVFocusable } from '@/components';
+import { TVFocusable, TVMouseScrollArea } from '@/components';
 import { styles } from '../search.styles';
 
 export interface SearchVoiceAlternativesProps {
@@ -28,7 +28,9 @@ export const SearchVoiceAlternatives: React.FC<SearchVoiceAlternativesProps> = (
   return (
     <View style={styles.voiceAlternativesSection}>
       <Text style={styles.voiceAlternativesLabel}>FORSE INTENDEVI:</Text>
-      <SpatialNavigationScrollView horizontal style={styles.voiceAlternativesScroll}>
+      <TVMouseScrollArea horizontal showHoverArrows style={styles.voiceAlternativesScroll}>
+        {(scrollRef) => (
+      <SpatialNavigationScrollView ref={scrollRef as any} horizontal style={styles.voiceAlternativesScroll}>
         <SpatialNavigationView direction="horizontal" style={styles.voiceAlternativesRow}>
           {alternatives.map((alt) => (
             <TVFocusable
@@ -59,6 +61,8 @@ export const SearchVoiceAlternatives: React.FC<SearchVoiceAlternativesProps> = (
           ))}
         </SpatialNavigationView>
       </SpatialNavigationScrollView>
+        )}
+      </TVMouseScrollArea>
     </View>
   );
 };

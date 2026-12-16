@@ -19,7 +19,7 @@ import {
   Trash,
   YoutubeLogo,
 } from 'phosphor-react-native';
-import { TVFocusable, TVBadge, MalIcon, AniListIcon } from '@/components';
+import { TVFocusable, TVBadge, TVMouseScrollArea, MalIcon, AniListIcon } from '@/components';
 import type { Episode, EpisodeMetadata } from '@/types';
 import { getEpisodeTitleFontSize, getDetailTitleFontSize } from '../helpers';
 import { DetailInfoTable } from './DetailInfoTable';
@@ -196,12 +196,13 @@ export const DetailHeroPanel: React.FC<DetailHeroPanelProps> = ({
         </TVFocusable>
       )}
 
-      <SpatialNavigationScrollView
-        ref={scrollRef}
-        offsetFromStart={220}
-        style={styles.panelScrollView}
-        contentContainerStyle={styles.leftScrollContent}
-      >
+      <TVMouseScrollArea fillContainer scrollViewRef={scrollRef}>
+        <SpatialNavigationScrollView
+          ref={scrollRef}
+          offsetFromStart={220}
+          style={styles.panelScrollView}
+          contentContainerStyle={styles.leftScrollContent}
+        >
         <SpatialNavigationView direction="vertical">
           {focusedEpisode ? (
             <View style={styles.episodeShowcase}>
@@ -737,7 +738,8 @@ export const DetailHeroPanel: React.FC<DetailHeroPanelProps> = ({
             </SpatialNavigationView>
           </View>
         </SpatialNavigationView>
-      </SpatialNavigationScrollView>
+        </SpatialNavigationScrollView>
+      </TVMouseScrollArea>
     </SpatialNavigationView>
   );
 };

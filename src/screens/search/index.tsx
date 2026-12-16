@@ -2,20 +2,15 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { View, Text, DeviceEventEmitter, Platform } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { SpatialNavigationScrollView, SpatialNavigationView } from 'react-tv-space-navigation';
+import { SpatialNavigationScrollView, SpatialNavigationView, type SpatialNavigationNodeRef } from 'react-tv-space-navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { MagnifyingGlass, WarningCircle } from 'phosphor-react-native';
-import { TVScreen, TVEmptyState } from '@/components';
-import { animeSearchQueryOptions, useAnimeSearch, AppStorage, stopNativeVoiceListening } from '@/services';
+import { TVScreen, TVEmptyState, TVMouseScrollArea } from '@/components';
+import { animeSearchQueryOptions, useAnimeSearch, AppStorage, stopNativeVoiceListening, HARDWARE_KEYBOARD_EVENT, type HardwareKeyboardEventPayload } from '@/services';
 import { useDpadPrefetch } from '@/hooks';
 import type { AnimeItem } from '@/types';
 import type { SearchResult } from '@/services/scraper/parsers/search.parser';
-import {
-  computeLocalAutocompleteSuggestions,
-  HARDWARE_NAVIGATION_KEYS,
-  isHardwareNavigationKey,
-  resolvePrintableHardwareKey,
-} from './helpers';
+import { computeLocalAutocompleteSuggestions, HARDWARE_NAVIGATION_KEYS, isHardwareNavigationKey, resolvePrintableHardwareKey, resolveSearchKeyboardPayload } from './helpers';
 import { styles } from './search.styles';
 import { useVoiceDictation } from './use-voice-dictation';
 import {
@@ -49,6 +44,10 @@ export const SearchScreen: React.FC = () => {
 
   const anchorRef = useRef<(preferVoiceMic?: boolean) => void>(() => {});
   const isResultsAnchorRef = useRef(false);
+  const searchBarFocusRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const focusSearchBarOnTyping = useCallback(() => {
+    try { searchBarFocusRef.current?.focus(); } catch {}
+  }, []);
   const handleExecuteSearch = useCallback((explicitQuery?: string) => {
     const target = (explicitQuery ?? query).trim();
     if (target.length === 0) return;
@@ -104,12 +103,20 @@ export const SearchScreen: React.FC = () => {
     setVoiceAlternatives([]); setFocusedAnime(null); setHistoryConfirmModal(null);
   }, [anchorKeyboardFocus, isResultsFocusedRef, setVoiceAlternatives]);
 
-  const hwStateRef = useRef({ execute: handleExecuteSearch, startVoice: voice.startVoiceDictation, retryVoice: voice.retryNativeDictation, overlayVisible: voice.isVoiceOverlayVisible, listeningState: voice.voiceListeningState, systemInputActive: false, screenFocused: isScreenFocused });
+  const hwStateRef = useRef({ execute: handleExecuteSearch, startVoice: voice.startVoiceDictation, retryVoice: voice.retryNativeDictation, overlayVisible: voice.isVoiceOverlayVisible, listeningState: voice.voiceListeningState, systemInputActive: false, historyConfirmOpen: isHistoryConfirmOpen, screenFocused: isScreenFocused });
   useEffect(() => {
-    Object.assign(hwStateRef.current, { execute: handleExecuteSearch, startVoice: voice.startVoiceDictation, retryVoice: voice.retryNativeDictation, overlayVisible: voice.isVoiceOverlayVisible, listeningState: voice.voiceListeningState, screenFocused: isScreenFocused });
-  }, [handleExecuteSearch, voice.startVoiceDictation, voice.retryNativeDictation, voice.isVoiceOverlayVisible, voice.voiceListeningState, isScreenFocused]);
+    Object.assign(hwStateRef.current, { execute: handleExecuteSearch, startVoice: voice.startVoiceDictation, retryVoice: voice.retryNativeDictation, overlayVisible: voice.isVoiceOverlayVisible, listeningState: voice.voiceListeningState, historyConfirmOpen: isHistoryConfirmOpen, screenFocused: isScreenFocused });
+  }, [handleExecuteSearch, voice.startVoiceDictation, voice.retryNativeDictation, voice.isVoiceOverlayVisible, voice.voiceListeningState, isHistoryConfirmOpen, isScreenFocused]);
 
   const handleSystemInputActiveChange = useCallback((active: boolean) => { hwStateRef.current.systemInputActive = active; setIsSystemInputOpen(active); }, []);
+
+  const applyResolvedKey = useCallback((resolved: { action: 'backspace' | 'space' | 'char'; char?: string } | null, anchorBar = false) => {
+    if (!resolved) return;
+    if (anchorBar) focusSearchBarOnTyping();
+    if (resolved.action === 'backspace') handleBackspace();
+    else if (resolved.action === 'space') handleKeyPress(' ');
+    else if (resolved.action === 'char' && resolved.char) handleKeyPress(resolved.char);
+  }, [focusSearchBarOnTyping, handleBackspace, handleKeyPress]);
 
   // Hardware & Physical Keyboard + Remote shortcuts (Mic/Search, Play=Space, Rew=Backspace, FF=Search)
   useEffect(() => {
@@ -117,12 +124,11 @@ export const SearchScreen: React.FC = () => {
     const navigationKeys = HARDWARE_NAVIGATION_KEYS;
     if (Platform.OS === 'web') {
       const handleWebKeyDown = (e: KeyboardEvent) => {
-        if (!hwStateRef.current.screenFocused || e.ctrlKey || e.metaKey || e.altKey || hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive) return;
+        if (!hwStateRef.current.screenFocused || e.ctrlKey || e.metaKey || e.altKey || hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive || hwStateRef.current.historyConfirmOpen) return;
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab', 'Escape'].includes(e.key)) return;
-        if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault?.(); handleBackspace(); return; }
+        if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault?.(); applyResolvedKey({ action: 'backspace' }, true); return; }
         const resolved = resolvePrintableHardwareKey('', e.key, e.code);
-        if (resolved?.action === 'space') { e.preventDefault?.(); handleKeyPress(' '); }
-        else if (resolved?.action === 'char' && resolved.char) { e.preventDefault?.(); handleKeyPress(resolved.char); }
+        if (resolved) { e.preventDefault?.(); applyResolvedKey(resolved, true); }
       };
       window.addEventListener('keydown', handleWebKeyDown);
       return () => window.removeEventListener('keydown', handleWebKeyDown);
@@ -137,23 +143,25 @@ export const SearchScreen: React.FC = () => {
 
       if (eventType === 'voiceSearch') {
         lastVoiceSourceRef.current = 'remote';
-        if (hwStateRef.current.overlayVisible) {
-          void (hwStateRef.current.listeningState === 'error' ? hwStateRef.current.retryVoice() : stopNativeVoiceListening());
-        } else void hwStateRef.current.startVoice();
+        if (hwStateRef.current.overlayVisible) void (hwStateRef.current.listeningState === 'error' ? hwStateRef.current.retryVoice() : stopNativeVoiceListening());
+        else void hwStateRef.current.startVoice();
         return;
       }
-      if (hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive) return;
+      if (hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive || hwStateRef.current.historyConfirmOpen) return;
       if (eventType === 'playPause') { handleKeyPress(' '); return; }
       if (eventType === 'rewind') { handleBackspace(); return; }
       if (eventType === 'fastForward') { hwStateRef.current.execute(); return; }
       if (isHardwareNavigationKey(eventType, event.key, navigationKeys)) return;
-      const resolved = resolvePrintableHardwareKey(eventType, event.key, event.code);
-      if (resolved?.action === 'backspace') handleBackspace();
-      else if (resolved?.action === 'space') handleKeyPress(' ');
-      else if (resolved?.action === 'char' && resolved.char) handleKeyPress(resolved.char);
+      applyResolvedKey(resolvePrintableHardwareKey(eventType, event.key, event.code));
     });
-    return () => sub.remove();
-  }, [handleBackspace, handleKeyPress, lastVoiceSourceRef]);
+
+    const hwKeyboardSub = DeviceEventEmitter.addListener(HARDWARE_KEYBOARD_EVENT, (event: HardwareKeyboardEventPayload) => {
+      if (!hwStateRef.current.screenFocused || hwStateRef.current.overlayVisible || hwStateRef.current.systemInputActive || hwStateRef.current.historyConfirmOpen || event?.isEditingText || event?.eventKeyAction !== 0) return;
+      applyResolvedKey(resolveSearchKeyboardPayload(event), true);
+    });
+
+    return () => { sub.remove(); hwKeyboardSub.remove(); };
+  }, [applyResolvedKey, handleBackspace, handleKeyPress, lastVoiceSourceRef]);
 
   const handleSelectAnime = useCallback((anime: AnimeItem) => {
     const historyTerm = activeSearchQuery.trim() || anime.title;
@@ -212,6 +220,7 @@ export const SearchScreen: React.FC = () => {
               query={query} isFetching={isFetching}
               isVoiceAvailable={voice.isVoiceAvailable} voiceLanguage={voice.voiceLanguage}
               voiceMicRef={voiceMicRef} fallbackKeyRef={fallbackKeyRef}
+              searchBarFocusRef={searchBarFocusRef}
               onKeyPress={handleKeyPress} onChangeQuery={handleChangeQuery}
               onBackspace={handleBackspace} onClear={handleClear} onExecuteSearch={handleExecuteSearch}
               onStartVoice={() => { lastVoiceSourceRef.current = 'mic'; void voice.startVoiceDictation(); }} onToggleVoiceLanguage={voice.toggleVoiceLanguage}
@@ -279,7 +288,9 @@ export const SearchScreen: React.FC = () => {
               />
             </SpatialNavigationView>
           ) : (
-            <SpatialNavigationScrollView offsetFromStart={90} style={styles.resultsScrollView} contentContainerStyle={styles.resultsScrollContent}>
+            <TVMouseScrollArea style={styles.resultsScrollView}>
+              {(scrollRef) => (
+            <SpatialNavigationScrollView ref={scrollRef as any} offsetFromStart={90} style={styles.resultsScrollView} contentContainerStyle={styles.resultsScrollContent}>
               <SpatialNavigationView
                 direction="vertical"
                 key={`search-scroll-content-${isSearchActive ? `results-p${page}` : `idle-${localCompletions.length > 0 ? 'auto' : 'noauto'}`}-${voice.voiceAlternatives.length > 0 ? 'alts' : 'noalts'}-${isInitialLoading ? 'loading' : isError && items.length === 0 ? 'error' : 'empty'}`}
@@ -323,6 +334,8 @@ export const SearchScreen: React.FC = () => {
                 )}
               </SpatialNavigationView>
             </SpatialNavigationScrollView>
+              )}
+            </TVMouseScrollArea>
           )}
         </SpatialNavigationView>
       </SpatialNavigationView>

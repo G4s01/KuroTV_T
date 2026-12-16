@@ -28,4 +28,6 @@ export * from './sync';
 export * from './mal';
 export * from './voice';
 export * from './media-session';
+export * from './keyboard';
+export * from './pointer';
 /* eslint-enable import/export */

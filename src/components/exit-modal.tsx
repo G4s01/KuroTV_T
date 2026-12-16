@@ -3,6 +3,7 @@ import { View, Text, Modal } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { SpatialNavigationRoot, SpatialNavigationView } from 'react-tv-space-navigation';
 import { SignOut, X } from 'phosphor-react-native';
+import { isSecondaryMouseClick } from '@/services';
 import { TVButton } from './tv-button';
 
 export interface ExitModalProps {
@@ -28,7 +29,15 @@ export const ExitModal: React.FC<ExitModalProps> = ({
       onRequestClose={onCancel}
     >
       <SpatialNavigationRoot isActive={visible}>
-        <View style={styles.backdrop}>
+        <View
+          style={styles.backdrop}
+          onClick={(event: any) => {
+            if (isSecondaryMouseClick(event)) {
+              event?.stopPropagation?.();
+              onCancel();
+            }
+          }}
+        >
           <View style={styles.card}>
             <View style={styles.iconCircle}>
               <SignOut size={24} color={theme.colors.primary} weight="bold" />

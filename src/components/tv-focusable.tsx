@@ -4,9 +4,18 @@ import {
   SpatialNavigationFocusableView,
   DefaultFocus,
   SpatialNavigationNodeRef,
+  useSpatialNavigationDeviceType,
 } from 'react-tv-space-navigation';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import {
+  isTextInputFocused,
+  blurCurrentlyFocusedTextInput,
+  extractPointerButton,
+  isPrimaryMouseClick,
+  isMousePointerEvent,
+  hasExceededDragThreshold,
+} from '@/services';
 
 export interface TVFocusableProps {
   onSelect?: () => void;
@@ -38,6 +47,8 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
   children,
 }) => {
   const nodeRef = useRef<SpatialNavigationNodeRef | null>(null);
+  const { deviceTypeRef, setDeviceType } = useSpatialNavigationDeviceType();
+  const pointerDownRef = useRef<{ x: number; y: number; button: number } | null>(null);
 
   useImperativeHandle(
     focusRef,
@@ -82,7 +93,68 @@ export const TVFocusable: React.FC<TVFocusableProps> = ({
       additionalOffset={additionalOffset}
       viewProps={{
         onStartShouldSetResponder: () => true,
-        onResponderRelease: () => onSelect?.(),
+        onResponderTerminate: () => {
+          pointerDownRef.current = null;
+        },
+        onResponderRelease: () => {
+          if (pointerDownRef.current === null) {
+            onSelect?.();
+          } else {
+            setTimeout(() => {
+              pointerDownRef.current = null;
+            }, 0);
+          }
+        },
+        onPointerEnter: (event: any) => {
+          if (!isMousePointerEvent(event)) return;
+          if (deviceTypeRef.current !== 'remotePointer') {
+            setDeviceType('remotePointer');
+          }
+          if (isTextInputFocused()) return;
+          nodeRef.current?.focus();
+        },
+        onPointerDown: (event: any) => {
+          if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
+            setDeviceType('remotePointer');
+          }
+          pointerDownRef.current = {
+            x: Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0),
+            y: Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0),
+            button: extractPointerButton(event),
+          };
+        },
+        onPointerCancel: () => {
+          pointerDownRef.current = null;
+        },
+        onClick: (event: any) => {
+          const down = pointerDownRef.current;
+          pointerDownRef.current = null;
+          const endX = Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.locationX ?? 0);
+          const endY = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.locationY ?? 0);
+          if (down && hasExceededDragThreshold(down.x, down.y, endX, endY)) {
+            return;
+          }
+          const button = extractPointerButton(event);
+          if (button === 2) {
+            if (onLongSelect) {
+              event?.stopPropagation?.();
+              if (isTextInputFocused()) blurCurrentlyFocusedTextInput();
+              nodeRef.current?.focus();
+              onLongSelect();
+            }
+            return;
+          }
+          if (!isPrimaryMouseClick(event)) return;
+          event?.stopPropagation?.();
+          if (deviceTypeRef.current !== 'remotePointer' && isMousePointerEvent(event)) {
+            setDeviceType('remotePointer');
+          }
+          if (isTextInputFocused()) {
+            blurCurrentlyFocusedTextInput();
+          }
+          nodeRef.current?.focus();
+          onSelect?.();
+        },
         accessibilityLabel,
       }}
     >
